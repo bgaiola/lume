@@ -14,7 +14,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use lume_desktop_lib::assistance::{self, Assistance, ManualEvent};
+    use lume_desktop_lib::{assistance::{self, Assistance, ManualEvent}, input::{self, MouseButton, InputPermission}};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -104,9 +104,11 @@ mod macos {
             .unwrap()
             .success());
         for name in ["selected", "picker"] {
-            fixtures
-                .children
-                .push(Command::new(&binary).arg(name).arg(&dir).spawn().unwrap());
+            let bundle = dir.join(format!("{name}.app/Contents"));
+            fs::create_dir_all(bundle.join("MacOS")).unwrap();
+            fs::copy(&binary, bundle.join("MacOS/fixture")).unwrap();
+            fs::write(bundle.join("Info.plist"), format!(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>fixture</string><key>CFBundleIdentifier</key><string>es.lume.test.{name}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>{name}</string></dict></plist>"#)).unwrap();
+            fixtures.children.push(Command::new(bundle.join("MacOS/fixture")).arg(name).arg(&dir).spawn().unwrap());
             wait(
                 || dir.join(format!("{name}.ids")).is_file(),
                 "Fixture did not start",
@@ -171,9 +173,9 @@ mod macos {
         assistance::begin_display_share(true, &source, display_session.into(), display).unwrap();
         assert!(assistance::share_frame(&source, window_session.into()).is_err());
         assert_eq!(
-            assistance::grant_control(true, &source, display_session.into(), permission.into())
+            assistance::grant_control(false, &source, display_session.into(), permission.into())
                 .unwrap_err(),
-            "Display sharing is view only"
+            "Local approval and accessibility permission required"
         );
         assert!(assistance::manual_input(
             false,
@@ -192,6 +194,32 @@ mod macos {
             || colour(&frame(display_session), true),
             "Expected the red application after switching",
         );
+        let attempt = |nonce: &str, event| assistance::manual_input(false, &source, display_session.into(), nonce.into(), event);
+        let points: Vec<f64> = fs::read_to_string(dir.join("selected.points")).unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect();
+        let click = |index: usize| ManualEvent::Click {x: points[index], y: points[index+1], button: MouseButton::Left};
+        let grant = assistance::grant_control(true, &source, display_session.into(), permission.into());
+        if input::check_permission() == InputPermission::Granted {
+            grant.expect("A local consent and normal Accessibility permission must allow this display");
+            assert!(attempt(window_session, click(0)).is_err());
+            assert!(attempt(permission, ManualEvent::Move{x: 1.1, y: 0.5}).is_err());
+            assert!(attempt(permission, ManualEvent::Key{key: "Meta+Q".into()}).is_err());
+            attempt(permission, ManualEvent::Move {x: points[0], y: points[1]}).unwrap();
+            attempt(permission, click(0)).unwrap();
+            wait(|| dir.join("selected.click").is_file(), "AppKit must receive a real click on the synthetic button");
+            attempt(permission, click(2)).unwrap();
+            thread::sleep(Duration::from_millis(200));
+            attempt(permission, ManualEvent::Key { key: "q".into() }).unwrap();
+            wait(|| dir.join("selected.key").is_file(), "AppKit must receive the typed character in the synthetic field");
+            assistance::revoke_control(&source, display_session.into());
+            fs::remove_file(dir.join("selected.click")).unwrap();
+            assert!(attempt(permission, click(0)).is_err());
+            thread::sleep(Duration::from_millis(220));
+            assert!(!dir.join("selected.click").exists());
+            println!("Real AppKit button and text field received click and q; invalid scope, key and revocation verified.");
+        } else {
+            assert_eq!(grant.unwrap_err(), "Local approval and accessibility permission required");
+            println!("Native control refused by normal macOS Accessibility permission; physical delivery unverified on this runner.");
+        }
         activate(&dir, "picker", "active", "active");
         wait(
             || colour(&frame(display_session), false),
@@ -204,7 +232,7 @@ mod macos {
         );
         assistance::begin_share(true, owner, &source, window_session.into(), window).unwrap();
         println!(
-            "Selected monitor followed blue, red, blue. View-only consent and local stop verified."
+            "Selected monitor followed blue, red, blue. Separate consent and local stop verified."
         );
         activate(&dir, "selected", "minimise", "minimised");
         let start = Instant::now();

@@ -19,6 +19,31 @@ window.isReleasedWhenClosed = false
 window.backgroundColor = token == "selected"
     ? NSColor(srgbRed: 0.83, green: 0.13, blue: 0.2, alpha: 1)
     : NSColor(srgbRed: 0.12, green: 0.36, blue: 0.84, alpha: 1)
+// Two real AppKit controls, used only inside this disposable test application.
+final class QAButton: NSObject {
+    @objc func clicked(_ sender: Any) {
+        try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".click"), options: .atomic)
+    }
+}
+let buttonHandler = QAButton()
+let button = NSButton(title: "Test", target: buttonHandler, action: #selector(QAButton.clicked(_:)))
+let field = NSTextField(string: "")
+let content = window.contentView!
+button.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.42, width: 90, height: 28)
+field.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.60, width: 120, height: 28)
+content.addSubview(button)
+content.addSubview(field)
+let fieldObservation = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: nil) { _ in
+    if field.stringValue == "q" {
+        try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".key"), options: .atomic)
+    }
+}
+func onDisplay(_ view: NSView) -> String {
+    let point = window.convertPoint(toScreen: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+    return "\((point.x - screen.frame.minX) / (screen.frame.width - 1)) \((screen.frame.maxY - point.y) / (screen.frame.height - 1))"
+}
+try! Data((onDisplay(button) + " " + onDisplay(field)).utf8)
+    .write(to: work.appendingPathComponent(token + ".points"), options: .atomic)
 let sibling = NSWindow(contentRect: NSRect(x: 90, y: 120, width: 560, height: 330),
                        styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
 sibling.title = "LUME QA sibling"

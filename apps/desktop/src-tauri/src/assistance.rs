@@ -302,8 +302,12 @@ pub fn grant_control(
         .as_mut()
         .filter(|s| s.session == session)
         .ok_or("Session ended")?;
-    if !matches!(share.source, Source::Window { .. }) {
-        return Err("Display sharing is view only".into());
+    #[cfg(target_os = "macos")]
+    {
+        macos::screen_permission(false)?;
+        if let Source::Display { id } = share.source {
+            selected_display(id)?;
+        }
     }
     if input::check_permission() != InputPermission::Granted {
         return Err("Local approval and accessibility permission required".into());
@@ -351,18 +355,30 @@ pub fn manual_input(
     id: String,
     event: ManualEvent,
 ) -> Result<(), String> {
-    let guard = state.0.lock().map_err(|_| "Session unavailable")?;
+    let mut guard = state.0.lock().map_err(|_| "Session unavailable")?;
     let share = guard
-        .as_ref()
+        .as_mut()
         .filter(|s| s.session == session && s.control.as_ref() == Some(&id))
         .ok_or("Permission ended")?;
+    #[cfg(target_os = "macos")]
+    if macos::screen_permission(false).is_err() || input::check_permission() != InputPermission::Granted {
+        share.control = None;
+        return Err("Permission ended".into());
+    }
     let (window_id, pid) = match share.source {
         Source::Window { id, pid } => (id, pid),
         #[cfg(target_os = "macos")]
-        Source::Display { .. } => return Err("Display sharing is view only".into()),
+        Source::Display { id } => {
+            if selected_display(id).is_err() {
+                share.control = None;
+                return Err("Selected display disconnected".into());
+            }
+            if focused && matches!(event, ManualEvent::Key { .. }) {
+                return Ok(());
+            }
+            return macos_display_input(id, event);
+        }
     };
-    #[cfg(target_os = "macos")]
-    macos::screen_permission(false)?;
     if focused {
         return Ok(());
     }
@@ -437,6 +453,41 @@ pub fn manual_input(
 }
 
 #[cfg(target_os = "macos")]
+fn macos_display_input(display_id: u32, event: ManualEvent) -> Result<(), String> {
+    extern "C" {
+        fn lume_display_pointer(display: u32, x: f64, y: f64, button: i32) -> bool;
+        fn lume_display_key(display: u32, code: u16, text: *const u16, length: usize) -> bool;
+    }
+    match event {
+        ManualEvent::Move { x, y } | ManualEvent::Click { x, y, .. } => {
+            if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                return Err("Invalid position".into());
+            }
+            let button = match event {
+                ManualEvent::Click { button: MouseButton::Left, .. } => 0,
+                ManualEvent::Click { button: MouseButton::Right, .. } => 1,
+                ManualEvent::Click { button: MouseButton::Middle, .. } => 2,
+                _ => -1,
+            };
+            unsafe { lume_display_pointer(display_id, x, y, button) }
+        }
+        ManualEvent::Key { key } => {
+            let code = match key.as_str() {
+                "Backspace" => 51, "Enter" => 36, "Delete" => 117,
+                "ArrowLeft" => 123, "ArrowRight" => 124, "ArrowDown" => 125, "ArrowUp" => 126,
+                "Home" => 115, "End" => 119,
+                _ if key.chars().count() == 1 && !key.chars().any(char::is_control) => 0,
+                _ => return Err("Unsupported key".into()),
+            };
+            let text: Vec<u16> = if code == 0 { key.encode_utf16().collect() } else { Vec::new() };
+            unsafe { lume_display_key(display_id, code, text.as_ptr(), text.len()) }
+        }
+    };
+    // A protected or unfocused target ignores input without revoking the active grant.
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
 mod macos {
     use std::ffi::c_void;
 
@@ -503,7 +554,7 @@ mod tests {
     use super::*;
     #[cfg(target_os = "macos")]
     #[test]
-    fn display_never_accepts_control_and_local_stop_revokes_the_source() {
+    fn display_needs_local_control_approval_and_stop_revokes_the_source() {
         let session = "12345678-1234-1234-1234-123456789012".to_owned();
         let state = Assistance(Mutex::new(Some(Share {
             session: session.clone(),
@@ -511,8 +562,8 @@ mod tests {
             control: None,
         })));
         assert_eq!(
-            grant_control(true, &state, session.clone(), session.clone()).unwrap_err(),
-            "Display sharing is view only"
+            grant_control(false, &state, session.clone(), session.clone()).unwrap_err(),
+            "Local approval and accessibility permission required"
         );
         assert!(manual_input(
             false,
