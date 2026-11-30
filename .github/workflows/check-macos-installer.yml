@@ -1,56 +1,45 @@
-name: Package signed Apple Silicon pilot
+name: Verify signed Mac pilot before notarization
 on:
   push:
     branches: [qa/macos-0.3.4-installer-final]
 permissions:
-  # Draft release downloads require repository push access.
+  # GitHub requires push access even for downloading assets from a draft.
   contents: write
 jobs:
-  package:
+  verify:
     runs-on: macos-15
     timeout-minutes: 6
     steps:
-      - name: Retrieve only the signed bundle from private pilot staging
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the signed disk image with the repository token
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          gh api repos/bgaiola/lume/releases/assets/814228396 -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/pilot.zip"
-          echo "214816c7ae4b27b5c222ae5c32548f7ced63210f66bae0a9d1d7e45ae5053f71  $RUNNER_TEMP/pilot.zip" | shasum -a 256 -c -
-      - name: Verify Developer ID, open the app, and build the disk image
+          mkdir -p "$RUNNER_TEMP/LUME/Assinatura"
+          gh api repos/bgaiola/lume/releases/assets/814231139 -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/LUME/Assinatura/Lume_0.3.4_aarch64.dmg"
+      - name: Use the same helper as the owner, then open the installed app
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          layout="$RUNNER_TEMP/layout"
-          mkdir "$layout"
-          ditto -x -k "$RUNNER_TEMP/pilot.zip" "$layout"
-          app="$layout/Lume.app"
-          requirement='anchor apple generic and identifier "app.lume.desktop" and certificate leaf[subject.OU] = "2763H2PJK8" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
-          codesign --verify --deep --strict -R="$requirement" "$app"
-          codesign -dv --verbose=4 "$app" 2> "$RUNNER_TEMP/signature"
-          grep -E '^(Authority|Timestamp|TeamIdentifier|CodeDirectory)' "$RUNNER_TEMP/signature"
-          grep -q '^Timestamp=' "$RUNNER_TEMP/signature"
-          grep -q '(runtime)' "$RUNNER_TEMP/signature"
-          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
-          /usr/bin/lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.3.4
-          open "$app"
-          sleep 5
-          pgrep -f "$app/Contents/MacOS/$exe" >/dev/null
-          ln -s /Applications "$layout/Applications"
-          dmg="$RUNNER_TEMP/Lume_0.3.4_aarch64.dmg"
-          hdiutil create -volname Lume -fs HFS+ -format UDZO -srcfolder "$layout" "$dmg"
+          folder="$RUNNER_TEMP/LUME"
+          cp scripts/qa/Validar-LUME-0.3.4.command "$folder/"
+          "$folder/Validar-LUME-0.3.4.command" --check
+          test ! -e "$folder/Antonio/Lume_0.3.4_aarch64.dmg"
+          dmg="$folder/Assinatura/Lume_0.3.4_aarch64.dmg"
           hdiutil verify "$dmg"
-          mount="$RUNNER_TEMP/lume-mount"
+          codesign -dv --verbose=4 "$dmg" 2>&1 | grep -E '^(Authority|Timestamp|TeamIdentifier)='
+          mount="$RUNNER_TEMP/lume-mounted"
           mkdir "$mount"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
           trap 'hdiutil detach "$mount"' EXIT
-          codesign --verify --deep --strict -R="$requirement" "$mount/Lume.app"
-          test "$(readlink "$mount/Applications")" = /Applications
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pilot-dmg-before-notarization
-          path: ${{ runner.temp }}/Lume_0.3.4_aarch64.dmg
-          if-no-files-found: error
-          retention-days: 2
+          ditto "$mount/Lume.app" /Applications/Lume.app
+          codesign --verify --deep --strict /Applications/Lume.app
+          open /Applications/Lume.app
+          sleep 5
+          swift scripts/qa/verify-installed-customer-window.swift
+          printf 'changed' >> "$dmg"
+          if "$folder/Validar-LUME-0.3.4.command" --check; then exit 1; fi
+          test ! -e "$folder/Antonio/Lume_0.3.4_aarch64.dmg"
