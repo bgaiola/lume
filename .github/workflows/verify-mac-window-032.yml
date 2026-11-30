@@ -13,7 +13,8 @@ jobs:
         with:
           persist-credentials: false
       - run: bash scripts/qa-mac-target.sh
-      - run: bash scripts/qa-mac-chrome.sh
+      - if: always()
+        run: bash scripts/qa-mac-chrome.sh
   build:
     if: startsWith(github.event.head_commit.message, 'fix:')
     needs: probe
