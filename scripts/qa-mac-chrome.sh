@@ -22,6 +22,11 @@ s=s.replace('    BOOL needsActivation = ', '''    fprintf(stderr,"hit role %s su
     BOOL needsActivation = ''')
 s=s.replace('        if (match) {', '''        if(fractions) fprintf(stderr,"row candidate %s layer %d name %s CG %.0f %.0f %.0f %.0f ax %.0f %.0f %.0f %.0f\\n", [row[(__bridge id)kCGWindowOwnerName] UTF8String],layer,[row[(__bridge id)kCGWindowName] UTF8String],rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height);
         if (match) {''')
+s=s.replace('AXUIElementSetMessagingTimeout(elementRef(system), 0.15);\n        AXUIElementRef hit', 'AXUIElementSetMessagingTimeout(elementRef(system), 1.2);\n        AXUIElementRef hit')
+s=s.replace('if (AXUIElementCopyElementAtPosition(elementRef(system), point.x, point.y, &hit) != kAXErrorSuccess)', '''NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+        AXError error = AXUIElementCopyElementAtPosition(elementRef(system), point.x, point.y, &hit);
+        fprintf(stderr,"first live hit AX status %d elapsed %.3fs at %.0f %.0f\\n",error,NSProcessInfo.processInfo.systemUptime-start,point.x,point.y);
+        if(error!=kAXErrorSuccess)''')
 p.write_text(s)
 END
 cat > main.m <<'EOF'
