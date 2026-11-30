@@ -85,6 +85,11 @@ focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
         try? FileManager.default.removeItem(at: signal)
         return true
     }
+    if consume("cursor") {
+        let point = NSEvent.mouseLocation
+        let fractions = "\((point.x - screen.frame.minX) / (screen.frame.width - 1)) \((screen.frame.maxY - point.y) / (screen.frame.height - 1))"
+        try? Data(fractions.utf8).write(to: work.appendingPathComponent(token + ".pointer"), options: .atomic)
+    }
     if consume("small"), let window {
         window.setFrame(NSRect(x: screen.frame.maxX - 260, y: screen.frame.minY + 105, width: 240, height: 190), display: true)
         app.activate(ignoringOtherApps: true)

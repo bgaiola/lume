@@ -373,6 +373,24 @@ mod macos {
                 },
             )
             .unwrap();
+            fs::write(dir.join("selected.cursor"), []).unwrap();
+            wait(
+                || {
+                    let Some(reading) = fs::read_to_string(dir.join("selected.pointer")).ok()
+                    else {
+                        return false;
+                    };
+                    let coords: Vec<f64> = reading
+                        .split_whitespace()
+                        .filter_map(|n| n.parse().ok())
+                        .collect();
+                    let target = points();
+                    coords.len() == 2
+                        && (coords[0] - target[0]).abs() < 0.003
+                        && (coords[1] - target[1]).abs() < 0.003
+                },
+                "The physical cursor must reach the requested point on the approved display",
+            );
             attempt(permission, click(0)).unwrap();
             wait(
                 || dir.join("selected.click").is_file(),
@@ -491,7 +509,20 @@ mod macos {
             || colour(&frame(display_session), false),
             "Expected the blue application again",
         );
+        if input::check_permission() == InputPermission::Granted {
+            // End an actively controlled session as well as a session whose control was revoked.
+            assistance::grant_control(true, &source, display_session.into(), permission.into())
+                .unwrap();
+        }
         assistance::end_share(&source, display_session.into());
+        assert!(assistance::manual_input(
+            false,
+            &source,
+            display_session.into(),
+            permission.into(),
+            ManualEvent::Move { x: 0.5, y: 0.5 }
+        )
+        .is_err());
         assert_eq!(
             assistance::share_frame(&source, display_session.into()).unwrap_err(),
             "Session ended"
