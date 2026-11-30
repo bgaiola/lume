@@ -1,0 +1,81 @@
+name: Check chat and fullscreen with Mobile Safari on Apple Silicon
+on:
+  push:
+    branches:
+      - qa/macos-034-room-ui-baseline
+      - qa/macos-034-room-ui-final
+permissions:
+  contents: read
+jobs:
+  safari:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Boot the iPhone and prepare the Apple UI test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 /tmp/lume-monitor-qa
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/sim-devices.json"
+          udid=$(python3 - "$RUNNER_TEMP/sim-devices.json" <<'PY'
+          import json,sys
+          devices=json.load(open(sys.argv[1]))['devices']
+          phones=[(runtime,d) for runtime,choices in devices.items() if '.iOS-' in runtime for d in choices if d.get('isAvailable') and d['name'].startswith('iPhone')]
+          runtime,device=max(phones,key=lambda x:tuple(int(n) for n in x[0].split('iOS-')[-1].split('-')))
+          print(device['udid'])
+          PY
+          )
+          echo "LUME_QA_SIM_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          ruby -e "require 'xcodeproj'" || gem install --user-install xcodeproj --no-document
+          ruby scripts/qa/room-034/make-ios.rb "$RUNNER_TEMP/Ui"
+      - name: Build the release's bundled screens and run the real signalling service in loopback
+        run: |
+          set -eu
+          pnpm install --frozen-lockfile
+          pnpm -w desktop:web --local
+          pnpm -w exec turbo run build --filter=@lume/signaling
+          pnpm -w exec playwright-core install webkit
+          command -v turnserver >/dev/null || brew install coturn
+      - name: Touch the fullscreen and chat actions in the shipping Mobile Safari browser
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=/tmp/lume-monitor-qa
+          mkdir -p "$f"
+          xcrun simctl bootstatus "$LUME_QA_SIM_UDID" -b
+          turnserver -n --no-tls --no-dtls --no-cli --fingerprint --lt-cred-mech --realm=localhost --user=lumeqa:lume-qa-loopback-only --allow-loopback-peers --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --denied-peer-ip=0.0.0.0-255.255.255.255 --allowed-peer-ip=127.0.0.1 --log-file="$f/turn.log" > "$f/turn.out" 2>&1 &
+          turnpid=$!
+          LUME_QA_TURN=127.0.0.1:3478 node scripts/qa/room-034/local-room.cjs > "$f/room.log" 2>&1 &
+          roompid=$!
+          node scripts/qa/room-034/customer.cjs > "$f/customer.log" 2>&1 &
+          customerpid=$!
+          trap 'kill "$turnpid" "$roompid" "$customerpid" 2>/dev/null || true' EXIT
+          for i in {1..80}; do test -f "$f/server-ready" && break; sleep 1; done
+          test -f "$f/server-ready"
+          xcrun simctl openurl "$LUME_QA_SIM_UDID" http://127.0.0.1:5173/session/Q7T2K
+          for i in {1..60}; do test -f "$f/customer-sharing" && break; sleep 1; done
+          if ! test -f "$f/customer-sharing"; then cat "$f/customer.log"; exit 1; fi
+          result=0
+          xcodebuild -project "$RUNNER_TEMP/Ui/Room.xcodeproj" -scheme Room -destination "id=$LUME_QA_SIM_UDID" -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/UiCache" test > "$f/xctest.log" 2>&1 || result=$?
+          cat "$f/room.log"
+          if [[ "$result" != 0 ]]; then
+            rg -n '(error:|failed|Missing|must enter|must return|PASS|Test Case|Tap )' "$f/xctest.log" | tail -35
+            cat "$f/customer.log"
+            exit "$result"
+          fi
+          test -f "$f/immersive"
+          touch "$f/host-checked"
+          wait "$customerpid"
+          test -f "$f/customer-passed"
+          cat "$f/customer.log"
+          rg 'PASS Mobile Safari' "$f/xctest.log"
