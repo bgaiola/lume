@@ -44,10 +44,11 @@ fn main() -> Result<(), String> {
         || fs::read_to_string(work.join("isolated-ci")).ok().as_deref() != Some("ephemeral-mac-loopback") {
         return Err("Requires the disposable loopback CI machine".into());
     }
-    let list = serde_json::to_value(assistance::share_displays()?).map_err(|e| e.to_string())?;
-    let displays = list.as_array().ok_or("No test display")?;
-    if displays.len() != 1 {return Err("Requires exactly one virtual monitor".into());}
-    let display = displays[0]["id"].as_u64().ok_or("No display ID")? as u32;
+    let displays = xcap::Monitor::all().map_err(|e| e.to_string())?;
+    if displays.len() != 1 || assistance::share_displays()?.len() != 1 {
+        return Err("Requires exactly one virtual monitor".into());
+    }
+    let display = displays[0].id().map_err(|e| e.to_string())?;
     let session = "f44b4084-5436-49fc-bf94-3ae0be2ec999";
     let state = Assistance::default();
     show(work, "selected")?;
