@@ -27,6 +27,9 @@ let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let window = NSWindow(contentRect: NSRect(x: 90, y: 120, width: 560, height: 330),
                       styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+if let screen = NSScreen.main {
+    window.setFrame(screen.frame, display: true)
+}
 window.title = "LUME QA " + token
 window.isReleasedWhenClosed = false
 window.backgroundColor = token == "selected"

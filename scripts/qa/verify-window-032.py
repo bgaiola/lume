@@ -49,13 +49,13 @@ def call(command, **args):
     return response["Ok"]
 
 
-def render_frame():
+def render_frame(colour="red"):
     result = call("share_frame", session=session)
     if not result:
         return False
     fixture_frame = work / "selected-frame.jpg"
     fixture_frame.write_bytes(base64.b64decode(result, validate=True))
-    subprocess.run([work / "verify-colour", fixture_frame], check=True)
+    subprocess.run([work / "verify-colour", fixture_frame, colour], check=True)
     return True
 
 
@@ -112,7 +112,9 @@ try:
     results=set()
     start=time.monotonic()
     while time.monotonic() - start < 14:
-        results.add(missing_frame())
+        result = missing_frame()
+        assert result == "privacy marker", "Native returned " + result + " instead of a pause"
+        results.add(result)
         time.sleep(.3)
     print("Native share_frame for 14 s while minimised:", sorted(results), flush=True)
     focus("selected")
@@ -120,10 +122,51 @@ try:
              lambda: any(w["id"] == selected_id for w in call("share_windows")))
     wait_for("Original native grant did not recover the original red window after minimisation", render_frame)
     print("Native session still has the same window and original pixels after 14 s. The renderer deadline is 12 s.", flush=True)
+    existing_session = session
+    displays = call("share_displays")
+    assert displays, "A real active display must be available"
+    print("Active CI monitors:", len(displays), flush=True)
+    target_display = displays[0]["id"]
+    assert isinstance(displays[0]["title"], str) and len(displays[0]["title"].strip()) > 0
+    def refused(command, expected, **args):
+        try:
+            call(command, **args)
+        except RuntimeError as error:
+            assert expected in str(error), str(error)
+            return
+        raise AssertionError(command + " unexpectedly succeeded")
+    unknown_display = next(i for i in range(4294967295,4294967000,-1)
+                           if i not in {d["id"] for d in displays})
+    refused("begin_display_share", "Selected display disconnected", session=existing_session,
+            displayId=unknown_display, focused=True)
+    refused("begin_display_share", "Local selection required", session=existing_session,
+            displayId=target_display, focused=False)
+    focus("picker")
+    wait_for("Refused display selection changed window consent",
+             lambda: call("share_frame", session=existing_session) == "")
+    session = str(uuid.uuid4())
+    call("begin_display_share", session=session, displayId=target_display, focused=True)
+    refused("share_frame", "Session ended", session=existing_session)
+    permission = str(uuid.uuid4())
+    refused("grant_control", "Display sharing is view only",
+            session=session, id=permission, focused=True)
+    refused("manual_input", "Permission ended", session=session, id=permission,
+            focused=False, event={"kind":"move","x":.5,"y":.5})
+    wait_for("Monitor did not show blue frontmost window", lambda: render_frame("blue"))
+    focus("selected")
+    wait_for("Monitor did not follow the user to the red window", render_frame)
+    focus("picker")
+    wait_for("Monitor did not follow the user back to the blue window", lambda: render_frame("blue"))
+    call("end_share", session=session)
+    refused("share_frame", "Session ended", session=session)
+    print("Whole-display grant: blue, red, blue across applications, foreign session and unknown display refused, input refused and local stop effective.",flush=True)
+    session = str(uuid.uuid4())
+    call("begin_share", session=session, windowId=selected_id, focused=True)
     selected.terminate()
     selected.wait(timeout=5)
     wait_for("Closed fixture window still has an identity", lambda: os_identity() == "unlisted")
-    print("After the fixture process exits, the exact owner and window ID are absent.",flush=True)
+    refused("share_frame", "Session ended", session=session)
+    print("Closing the real selected window invalidated its native session.", flush=True)
     call("end_share", session=session)
     try:
         call("share_frame", session=session)
