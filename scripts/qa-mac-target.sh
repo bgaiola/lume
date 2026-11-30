@@ -55,6 +55,12 @@ s=s.replace('            CGEventRef cg = event.CGEvent;', '''            CGEvent
                     cg = (CGEventRef)CFAutorelease(CGEventCreateMouseEvent(NULL, (CGEventType)(i==0 ? downs[button] : ups[button]), dest.location, (CGMouseButton)button));
                 }
             }''',1)
+s=s.replace('            CGEventSetLocation(cg, dest.location);','''            const char *variant = getenv("QA_MODE") ?: "default";
+            fprintf(stderr,"sender %s NS %.1f %.1f quartz %.1f %.1f\\n",variant,event.locationInWindow.x,event.locationInWindow.y,CGEventGetLocation(cg).x,CGEventGetLocation(cg).y);
+            if(strcmp(variant,"native-unmodified") && strcmp(variant,"carbon")) CGEventSetLocation(cg,dest.location);''')
+s=s.replace('CGEventPostToPid(dest.pid, cg);','''if(getenv("QA_MODE") && !strcmp(getenv("QA_MODE"),"psn")){
+                ProcessSerialNumber psn={0,0};if(GetProcessForPID(dest.pid,&psn)==noErr)CGEventPostToPSN(&psn,cg);
+            } else CGEventPostToPid(dest.pid,cg);''',1)
 p.write_text(s)
 END
 cat > main.m <<'EOF'
@@ -86,8 +92,9 @@ int main(int argc,char **argv) {
     setenv("QA_WARP","1",1);
     fprintf(stderr,"drawing targeted warp=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
     fprintf(stderr,"drawing after warp=%d\n",access("selected.drawing",F_OK)==0);
-    for (int j=0;j<2;j++) {
-        char *mode = j==0 ? "raw" : "carbon";
+    char *modes[] = {"raw","carbon","native-unmodified","psn"};
+    for (int j=0;j<4;j++) {
+        char *mode = modes[j];
         setenv("QA_MODE",mode,1); unlink("selected.drawing");
         fprintf(stderr,"%s posted=%d\n",mode,lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
         fprintf(stderr,"%s drawn=%d\n",mode,access("selected.drawing",F_OK)==0);
