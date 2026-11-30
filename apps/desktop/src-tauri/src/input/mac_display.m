@@ -1,7 +1,9 @@
-// Inputs are posted to an eligible application PID, never to the global event queue.
+// Button and keyboard events are posted only to the selected eligible application.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import <pwd.h>
+#import <sys/sysctl.h>
 #import <unistd.h>
 
 // Called only after the person presses Permitir in the bundled Lume window.
@@ -117,6 +119,23 @@ static id pressedControl(id item) {
     return nil;
 }
 
+static BOOL isSystemCursor(NSDictionary *row, pid_t owner, int layer) {
+    if (layer != CGWindowLevelForKey(kCGCursorWindowLevelKey) ||
+        ![row[(__bridge id)kCGWindowOwnerName] isEqualToString:@"Window Server"]) return NO;
+    // On Tahoe the pointer itself can be a WindowServer window above the clicked
+    // pixel. Never treat another process' window at this level as a cursor.
+    int query[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, owner };
+    struct kinfo_proc info = {0};
+    size_t size = sizeof(info);
+    if (sysctl(query, 4, &info, &size, NULL, 0) != 0 || size != sizeof(info) ||
+        strcmp(info.kp_proc.p_comm, "WindowServer") != 0) return NO;
+    struct passwd account;
+    struct passwd *found = NULL;
+    char buffer[2048];
+    return getpwnam_r("_windowserver", &account, buffer, sizeof(buffer), &found) == 0 &&
+           found && info.kp_eproc.e_ucred.cr_uid == found->pw_uid;
+}
+
 static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, struct Destination *out, id __autoreleasing *hit) {
     if (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || !CGDisplayIsActive(display) ||
         CGDisplayIsAsleep(display) || IsSecureEventInputEnabled()) return NO;
@@ -186,6 +205,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
         if (fractions && !CGRectContainsPoint(rect, point)) continue;
         pid_t owner = [row[(__bridge id)kCGWindowOwnerPID] intValue];
         int layer = [row[(__bridge id)kCGWindowLayer] intValue];
+        if (fractions && isSystemCursor(row, owner, layer)) continue;
         if (fractions && layer == CGWindowLevelForKey(kCGDockWindowLevelKey) && CGRectEqualToRect(rect, screen)) {
             // macOS Tahoe's Dock publishes a full-display surface even over normal apps.
             // AX already hit the actual ordinary application at this point. Only this

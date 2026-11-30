@@ -115,7 +115,7 @@ mod macos {
                 "--disable-search-engine-choice-screen",
                 "--start-maximized",
             ])
-            .arg(format!("--app=file://{}", html.display()))
+            .arg(format!("file://{}", html.display()))
             .spawn()
             .unwrap();
         let pid = chrome.id();
@@ -137,6 +137,10 @@ mod macos {
             .find(|m| m.id().ok() == Some(display))
             .unwrap();
         let stage = window(&title).unwrap();
+        println!(
+            "Chrome window {}x{} on monitor {}x{}.",
+            stage.width().unwrap(), stage.height().unwrap(), monitor.width().unwrap(), monitor.height().unwrap()
+        );
         let tap = |height: f64| {
             let px = f64::from(stage.x().unwrap() - monitor.x().unwrap())
                 + f64::from(stage.width().unwrap()) * 0.50;
