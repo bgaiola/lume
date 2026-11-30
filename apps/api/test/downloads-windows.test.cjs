@@ -1,0 +1,52 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { NestFactory } = require('@nestjs/core');
+const { DownloadsModule } = require('../dist/modules/downloads/downloads.module');
+
+const english = 'Lume_0.3.0_x64_en-US.msi';
+const spanish = 'Lume_0.3.0_x64_es-ES.msi';
+const mac = 'Lume_0.3.0_aarch64.dmg';
+const linux = 'Lume_0.3.0_amd64.deb';
+const release = 'https://example.invalid/download/';
+const gitHub = 'https://api.github.com/repos/bgaiola/lume/releases/latest';
+
+for (const available of [
+  [english, mac, linux, spanish],
+  [english, mac, linux],
+]) {
+  const preferred = available.includes(spanish) ? spanish : english;
+  test('Windows download offers ' + preferred, async (t) => {
+    const localDownloads = path.resolve(__dirname, '../public/downloads');
+    const exists = fs.existsSync;
+    t.mock.method(fs, 'existsSync', (file) =>
+      typeof file === 'string' && path.dirname(file) === localDownloads ? false : exists(file),
+    );
+    const request = global.fetch;
+    t.mock.method(global, 'fetch', async (url) => {
+      assert.equal(url, gitHub);
+      return Response.json({
+        assets: available.map((name) => ({ name, browser_download_url: release + name })),
+      });
+    });
+    const app = await NestFactory.create(DownloadsModule, { logger: false });
+    try {
+      await app.listen(0, '127.0.0.1');
+      const origin = await app.getUrl();
+      for (const [platform, expected] of Object.entries({
+        'windows-x64': preferred,
+        'macos-arm64': mac,
+        'linux-x64': linux,
+      })) {
+        const response = await request(origin + '/downloads/desktop/' + platform, {
+          redirect: 'manual',
+        });
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get('location'), release + expected);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+}

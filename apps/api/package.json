@@ -9,7 +9,7 @@
     "start": "node dist/main.js",
     "lint": "eslint \"src/**/*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "echo 'no tests in this package' && exit 0",
+    "test": "pnpm run build && node --test test/*.test.cjs",
     "clean": "rm -rf dist .turbo *.tsbuildinfo",
     "db:generate": "dotenv -e ../../.env -- prisma generate",
     "db:migrate": "dotenv -e ../../.env -- prisma migrate dev",

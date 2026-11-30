@@ -116,6 +116,12 @@ export class DownloadsService {
     // Serve the stale list rather than nothing when GitHub is unreachable:
     // a slightly old installer beats a dead button.
     const assets = this.releaseCache?.assets ?? [];
+    if (platform === 'windows-x64') {
+      const spanish = assets.find(
+        (asset) => matcher.test(asset.name) && /_es-ES\.msi$/i.test(asset.name),
+      );
+      if (spanish) return spanish.url;
+    }
     return assets.find((a) => matcher.test(a.name))?.url ?? null;
   }
 
