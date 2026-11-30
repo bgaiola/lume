@@ -35,7 +35,7 @@ async function openTestSignIn(page) {
   throw new Error('No mail for this test account in the local test mailbox.');
 }
 
-function installWindowFixture() {
+function installCaptureFixture() {
   // Simulate the OS capture bridge. Encoding JPEG, painting the app canvas, encoding
   // and decoding WebRTC and presenting the remote video all run in the real browsers.
   window.testWindow = {
@@ -44,12 +44,26 @@ function installWindowFixture() {
     failedReads: 0,
     holdRecovery: false,
     privateWindow: false,
+    starts: [],
+    ends: [],
   };
   window.lumeDesktop = {
-    async invoke(command) {
+    async invoke(command, args) {
+      const capture = window.testWindow;
+      if (command === 'share_displays')
+        return [
+          { id: 11, title: 'Primer monitor' },
+          { id: 27, title: 'Segundo monitor' },
+        ];
+      if (command === 'begin_display_share' || command === 'begin_share') {
+        capture.starts.push({ command, ...args });
+        return;
+      }
+      if (command === 'end_share') capture.ends.push(args.session);
       if (command === 'share_windows') return [{ id: 19, title: 'Prueba', app: 'Lume QA' }];
       if (command !== 'share_frame') return;
-      if (window.testWindow.privateWindow) return new ArrayBuffer(0);
+      if (capture.privateWindow && capture.starts.at(-1)?.command === 'begin_share')
+        return new ArrayBuffer(0);
       if (window.testWindow.failOnce) {
         window.testWindow.failOnce = false;
         window.testWindow.failedReads++;
@@ -111,6 +125,61 @@ async function expectVisibleFrame(page, colour) {
   );
 }
 
+async function createRoom(panel) {
+  await panel.getByRole('link', { name: 'Nueva sesión' }).last().tap();
+  const created = panel.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/sessions',
+  );
+  await panel.getByRole('button', { name: 'Crear sesión' }).tap();
+  const { session, joinUrl } = await (await created).json();
+  assert.ok(isLocal(joinUrl));
+  await panel.waitForURL('**/session/' + session.code, { timeout: 6_000 });
+  return { session, joinUrl };
+}
+
+async function chooseSource(customer, invite, value) {
+  await customer.goto(new URL('/', invite.joinUrl).href);
+  await customer.getByLabel('Código de sesión').fill(invite.session.code);
+  await customer.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await customer.locator('#share-window').selectOption(value, { timeout: 5_000 });
+  assert.equal(await customer.evaluate(() => window.testWindow.starts.length), 0);
+  await customer.getByRole('button', { name: 'Compartir pantalla' }).click();
+  await customer.waitForFunction(() => window.testWindow.peer?.connectionState === 'connected');
+}
+
+async function checkMonitor(panel, customer) {
+  await chooseSource(customer, await createRoom(panel), 'display:27');
+  const [start] = await customer.evaluate(() => window.testWindow.starts);
+  assert.deepEqual(start, {
+    command: 'begin_display_share',
+    session: start.session,
+    displayId: 27,
+  });
+  assert.ok(start.session);
+  await customer.evaluate(() => window.testWindow.sendFrames());
+  await expectVisibleFrame(panel, 'green');
+  await panel
+    .getByRole('button', { name: 'Capturar pantalla' })
+    .and(panel.locator(':enabled'))
+    .waitFor();
+  const control = panel.getByRole('button', { name: 'Solicitar control' });
+  assert.ok(await control.isDisabled(), 'The monitor is view-only.');
+  await customer.evaluate(() => {
+    window.testWindow.privateWindow = true;
+    window.testWindow.colour = '#d02020';
+  });
+  await expectVisibleFrame(panel, 'red');
+  await panel.getByText('En vivo', { exact: true }).waitFor();
+  await customer.getByRole('button', { name: 'Finalizar compartición' }).click();
+  await customer.waitForFunction(
+    (session) => window.testWindow.ends.includes(session),
+    start.session,
+  );
+  await panel.getByRole('heading', { name: /Esperando al cliente/ }).waitFor();
+  assert.equal(await panel.locator('video').evaluate((v) => v.srcObject), null);
+}
+
 const mobile = await webkit.launch();
 let desktop;
 try {
@@ -135,19 +204,13 @@ try {
       },
     });
   });
-  await desktopContext.addInitScript(installWindowFixture);
+  await desktopContext.addInitScript(installCaptureFixture);
   const panel = await technician.newPage();
   const customer = await desktopContext.newPage();
   await openTestSignIn(panel);
-  await panel.getByRole('link', { name: 'Nueva sesión' }).last().tap();
-  const created = panel.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/sessions',
-  );
-  await panel.getByRole('button', { name: 'Crear sesión' }).tap();
-  const { session, joinUrl } = await (await created).json();
-  assert.ok(isLocal(joinUrl));
-  await panel.waitForURL('**/session/' + session.code, { timeout: 6_000 });
+  await checkMonitor(panel, customer);
+  await panel.goto(new URL('/dashboard', panelUrl).href);
+  const { session, joinUrl } = await createRoom(panel);
   assert.equal(await panel.getByRole('dialog').count(), 0);
   for (const [button, expected] of [
     ['Copiar código', session.code],
@@ -159,12 +222,7 @@ try {
   await panel.getByRole('img', { name: 'Código QR de la invitación' }).waitFor();
   await panel.getByLabel('Visor de la sesión').getByText(session.code, { exact: true }).waitFor();
   await panel.getByText(joinUrl, { exact: true }).waitFor();
-  await customer.goto(new URL('/', joinUrl).href);
-  await customer.getByLabel('Código de sesión').fill(session.code);
-  await customer.getByRole('button', { name: 'Entrar', exact: true }).click();
-  await customer.getByLabel('Elige la ventana que verá el técnico').selectOption('19');
-  await customer.getByRole('button', { name: 'Compartir pantalla' }).click();
-  await customer.waitForFunction(() => window.testWindow.peer?.connectionState === 'connected');
+  await chooseSource(customer, { session, joinUrl }, 'window:19');
   await panel.getByRole('status').filter({ hasText: 'Esperando la primera imagen' }).waitFor();
   assert.equal(await panel.locator('video').evaluate((video) => video.videoWidth), 0);
   assert.equal(

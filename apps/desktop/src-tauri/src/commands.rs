@@ -1,4 +1,4 @@
-use crate::assistance::{self, Assistance, Choice, ManualEvent};
+use crate::assistance::{self, Assistance, Choice, DisplayChoice, ManualEvent};
 use tauri::{ipc::Response, State, WebviewWindow};
 
 fn local(window: &WebviewWindow) -> Result<(), String> {
@@ -38,6 +38,21 @@ fn customer_window_focused(window: &WebviewWindow) -> Result<bool, String> {
 pub fn share_windows(window: WebviewWindow) -> Result<Vec<Choice>, String> {
     local(&window)?;
     assistance::share_windows(std::process::id())
+}
+#[tauri::command]
+pub fn share_displays(window: WebviewWindow) -> Result<Vec<DisplayChoice>, String> {
+    local(&window)?;
+    assistance::share_displays()
+}
+#[tauri::command]
+pub fn begin_display_share(
+    window: WebviewWindow,
+    state: State<Assistance>,
+    session: String,
+    display_id: u32,
+) -> Result<(), String> {
+    local(&window)?;
+    assistance::begin_display_share(customer_window_focused(&window)?, &state, session, display_id)
 }
 #[tauri::command]
 pub fn begin_share(

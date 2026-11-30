@@ -65,7 +65,7 @@ export function CustomerPermissions({
       send({ type: 'frame', state });
     };
     const ready = () => {
-      send({ type: 'ready', control: Boolean(native) });
+      send({ type: 'ready', control: native?.kind === 'window' });
       if (native) {
         frame(native.frameState);
       }
@@ -87,7 +87,11 @@ export function CustomerPermissions({
       }
       const grants = current.current;
       if (m.type === 'request') {
-        if (grants.pending || (m.kind === 'control' && !native) || grants[m.kind]) {
+        if (
+          grants.pending ||
+          (m.kind === 'control' && native?.kind !== 'window') ||
+          grants[m.kind]
+        ) {
           send({ ...m, type: 'decision', allow: false });
           return;
         }
@@ -196,7 +200,9 @@ export function CustomerPermissions({
       )}
       {capture && (
         <p>
-          Pon delante la ventana compartida para que el técnico guarde una imagen.{' '}
+          {native?.kind === 'display'
+            ? 'Has autorizado una captura de este monitor.'
+            : 'Pon delante la ventana compartida para que el técnico guarde una imagen.'}{' '}
           <button className="action-stop" onClick={() => stop('capture')}>
             Cancelar captura
           </button>
@@ -235,7 +241,11 @@ export function CustomerPermissions({
         <p>Para que el técnico vea la imagen, pon delante la ventana que has elegido.</p>
       )}
       {frameState === 'recovering' && (
-        <p>Lume está recuperando la imagen. Comprueba que la ventana compartida sigue abierta.</p>
+        <p>
+          {native?.kind === 'display'
+            ? 'Lume está recuperando la imagen. Comprueba que el monitor sigue conectado.'
+            : 'Lume está recuperando la imagen. Comprueba que la ventana compartida sigue abierta.'}
+        </p>
       )}
       {notice && <p>{notice}</p>}
     </section>

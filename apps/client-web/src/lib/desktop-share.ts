@@ -10,8 +10,12 @@ export interface ShareWindow {
   app: string;
 }
 export const shareWindows = () => bridge!.invoke<ShareWindow[]>('share_windows');
+export const shareDisplays = () =>
+  bridge!.invoke<{ id: number; title: string }[]>('share_displays');
+export type ShareSource = { kind: 'display' | 'window'; id: number };
 
 export interface NativeShare {
+  readonly kind: ShareSource['kind'];
   stream: MediaStream;
   readonly frameState: CaptureFrameState;
   readonly captureFailed: boolean;
@@ -23,7 +27,7 @@ export interface NativeShare {
 }
 
 const recoveryTimeoutMs = 12_000;
-export async function openWindowShare(windowId: number): Promise<NativeShare> {
+export async function openNativeShare(source: ShareSource): Promise<NativeShare> {
   const session = crypto.randomUUID();
   const invoke = <T>(name: string, args = {}) => bridge!.invoke<T>(name, { session, ...args });
   const canvas = document.createElement('canvas');
@@ -130,7 +134,11 @@ export async function openWindowShare(windowId: number): Promise<NativeShare> {
       timer = window.setTimeout(tick, frameState === 'recovering' ? 350 : 90);
     }
   };
-  await invoke('begin_share', { windowId });
+  if (source.kind === 'display') {
+    await invoke('begin_display_share', { displayId: source.id });
+  } else {
+    await invoke('begin_share', { windowId: source.id });
+  }
   try {
     window.addEventListener('pagehide', stop);
     canvas.width = 480;
@@ -139,6 +147,7 @@ export async function openWindowShare(windowId: number): Promise<NativeShare> {
     stream = canvas.captureStream(10);
     void tick();
     return {
+      kind: source.kind,
       stream,
       get frameState() {
         return frameState;

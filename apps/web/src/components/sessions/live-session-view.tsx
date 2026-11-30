@@ -230,7 +230,7 @@ export function LiveSessionView({
     capturePaused && isConnected
       ? captureState === 'paused'
         ? 'Imagen en pausa. En el ordenador, vuelve a poner delante la ventana compartida.'
-        : 'Recuperando la imagen de la ventana compartida…'
+        : 'Recuperando la imagen compartida…'
       : isConnected
         ? 'Esperando la primera imagen…'
         : STATE_COPY[state];

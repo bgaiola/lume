@@ -16,7 +16,12 @@ import { SharingScreen } from './components/sharing-screen';
 import { canShareScreen, UnsupportedBrowserScreen } from './components/unsupported-browser-screen';
 import { WelcomeScreen } from './components/welcome-screen';
 import { WindowPicker } from './components/window-picker';
-import { isDesktop, openWindowShare, type NativeShare } from './lib/desktop-share';
+import {
+  isDesktop,
+  openNativeShare,
+  type NativeShare,
+  type ShareSource,
+} from './lib/desktop-share';
 
 import { ApiClientError, fetchSessionInfo, joinSession } from '@/lib/api';
 import { env } from '@/lib/env';
@@ -47,7 +52,7 @@ export function App() {
   // Bumped by the retry buttons to re-run the session lookup without a
   // full page reload, which would lose the screen-share permission prompt.
   const native = useRef<NativeShare | null>(null);
-  const [windowId, setWindowId] = useState<number | null>(null);
+  const [source, setSource] = useState<ShareSource | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<AppState>(() => {
     if (!hasPath) {
@@ -69,7 +74,7 @@ export function App() {
     if (code === null) {
       return;
     }
-    setWindowId(null);
+    setSource(null);
     setState({ kind: 'loading-info' });
     setAttempt((n) => n + 1);
   };
@@ -107,12 +112,13 @@ export function App() {
   }, []);
 
   const handleStart = async (info: SessionInfoResponse): Promise<void> => {
+    if (isDesktop && !source) {return;}
     setState({ kind: 'welcome', info, isStarting: true });
 
     let stream: MediaStream;
     try {
-      if (isDesktop && windowId !== null) {
-        native.current = await openWindowShare(windowId);
+      if (isDesktop && source) {
+        native.current = await openNativeShare(source);
         stream = native.current.stream;
       } else {
         stream = await navigator.mediaDevices.getDisplayMedia({
@@ -124,7 +130,9 @@ export function App() {
       const message =
         err instanceof Error && err.name === 'NotAllowedError'
           ? 'Has cancelado la compartición. Pulsa de nuevo cuando quieras intentarlo.'
-          : 'No se ha podido acceder a la pantalla.';
+          : String(err).includes('Screen recording permission')
+            ? 'Activa Lume en Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y audio del sistema. Después, vuelve a abrir Lume.'
+            : 'No se ha podido acceder a la pantalla. Comprueba que sigue disponible y vuelve a seleccionarla.';
       setState({ kind: 'welcome', info, isStarting: false, errorMessage: message });
       return;
     }
@@ -238,8 +246,14 @@ export function App() {
   if (state.kind === 'welcome') {
     return (
       <WelcomeScreen
-        picker={isDesktop ? <WindowPicker value={windowId} onChange={setWindowId} /> : undefined}
-        disabled={isDesktop && windowId === null}
+        picker={
+          isDesktop ? (
+            <fieldset disabled={state.isStarting}>
+              <WindowPicker value={source} onChange={setSource} />
+            </fieldset>
+          ) : undefined
+        }
+        disabled={isDesktop && source === null}
         info={state.info}
         onStart={() => void handleStart(state.info)}
         isStarting={state.isStarting}

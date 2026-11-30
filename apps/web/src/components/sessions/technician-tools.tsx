@@ -356,8 +356,9 @@ export function TechnicianTools({
       )}
       {ready === false && (
         <p className="text-xs text-ink-secondary">
-          Para usar el ratón y el teclado, el cliente necesita abrir la sesión en la aplicación
-          Lume.
+          {frameState.current !== null
+            ? 'El cliente está compartiendo el monitor en modo de solo visualización.'
+            : 'Para usar el ratón y el teclado, el cliente necesita compartir una ventana desde la aplicación Lume.'}
         </p>
       )}
       <p role="status" className="text-sm">

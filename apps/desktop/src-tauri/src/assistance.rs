@@ -2,15 +2,34 @@ use crate::input::{self, ButtonAction, InputPermission, KeyAction, MouseButton};
 use image::{codecs::jpeg::JpegEncoder, DynamicImage};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+use xcap::Monitor;
 use xcap::Window;
 
 #[derive(Default)]
 pub struct Assistance(Mutex<Option<Share>>);
 struct Share {
     session: String,
-    window_id: u32,
-    pid: u32,
+    source: Source,
     control: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Window {
+        id: u32,
+        pid: u32,
+    },
+    #[cfg(target_os = "macos")]
+    Display {
+        id: u32,
+    },
+}
+
+#[derive(Serialize)]
+pub struct DisplayChoice {
+    id: u32,
+    title: String,
 }
 
 #[derive(Serialize)]
@@ -48,6 +67,68 @@ pub fn share_windows(owner_pid: u32) -> Result<Vec<Choice>, String> {
         .collect())
 }
 
+#[cfg(target_os = "macos")]
+fn displays() -> Result<Vec<Monitor>, String> {
+    Monitor::all().map_err(|_| "Display list unavailable".into())
+}
+
+pub fn share_displays() -> Result<Vec<DisplayChoice>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        displays()?
+            .into_iter()
+            .enumerate()
+            .map(|(index, display)| {
+                let id = display.id().map_err(|_| "Display unavailable")?;
+                let title = match display.name() {
+                    Ok(name) if !name.trim().is_empty() => {
+                        format!("Pantalla {} · {}", index + 1, name)
+                    }
+                    _ => format!("Pantalla {}", index + 1),
+                };
+                Ok(DisplayChoice { id, title })
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(Vec::new())
+}
+
+#[cfg(target_os = "macos")]
+fn selected_display(id: u32) -> Result<Monitor, String> {
+    displays()?
+        .into_iter()
+        .find(|d| d.id().ok() == Some(id))
+        .ok_or_else(|| "Selected display disconnected".into())
+}
+
+pub fn begin_display_share(
+    focused: bool,
+    state: &Assistance,
+    session: String,
+    display_id: u32,
+) -> Result<(), String> {
+    if !focused || session.len() != 36 {
+        return Err("Local selection required".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        selected_display(display_id)?;
+        macos::screen_permission(true)?;
+        *state.0.lock().map_err(|_| "Session unavailable")? = Some(Share {
+            session,
+            source: Source::Display { id: display_id },
+            control: None,
+        });
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (state, display_id);
+        Err("Display sharing requires macOS".into())
+    }
+}
+
 pub fn begin_share(
     focused: bool,
     owner_pid: u32,
@@ -58,6 +139,8 @@ pub fn begin_share(
     if !focused || session.len() != 36 {
         return Err("Local selection required".into());
     }
+    #[cfg(target_os = "macos")]
+    macos::screen_permission(true)?;
     let selected = available()?
         .into_iter()
         .find(|w| w.id().ok() == Some(window_id))
@@ -68,21 +151,20 @@ pub fn begin_share(
     }
     *state.0.lock().map_err(|_| "Session unavailable")? = Some(Share {
         session,
-        window_id,
-        pid,
+        source: Source::Window { id: window_id, pid },
         control: None,
     });
     Ok(())
 }
 
-fn matches_window(w: &Window, share: &Share) -> bool {
-    w.id().ok() == Some(share.window_id) && w.pid().ok() == Some(share.pid)
-}
-
 fn selected_window_visible(windows: &[Window], index: usize) -> Result<bool, String> {
     let target = &windows[index];
-    if !target.is_focused().map_err(|_| "Window focus unavailable")?
-        || target.is_minimized().map_err(|_| "Window state unavailable")?
+    if !target
+        .is_focused()
+        .map_err(|_| "Window focus unavailable")?
+        || target
+            .is_minimized()
+            .map_err(|_| "Window state unavailable")?
     {
         return Ok(false);
     }
@@ -100,26 +182,87 @@ fn selected_window_visible(windows: &[Window], index: usize) -> Result<bool, Str
 }
 
 pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, String> {
-    let (id, pid) = {
+    let source = {
         let guard = state.0.lock().map_err(|_| "Session unavailable")?;
-        let share = guard
+        guard
             .as_ref()
             .filter(|s| s.session == session)
-            .ok_or("Session ended")?;
-        (share.window_id, share.pid)
+            .ok_or("Session ended")?
+            .source
     };
-    let bytes = {
-        let windows = available()?;
-        let index = windows.iter()
-            .position(|w| w.id().ok() == Some(id) && w.pid().ok() == Some(pid))
-            .ok_or("Window closed")?;
-        // An empty response is an explicit privacy pause. A black JPEG may be real content.
-        if !selected_window_visible(&windows, index)? {
-            return Ok(Vec::new());
+    #[cfg(target_os = "macos")]
+    let close = |message: &str| -> String {
+        if let Ok(mut guard) = state.0.lock() {
+            if guard
+                .as_ref()
+                .is_some_and(|s| s.session == session && s.source == source)
+            {
+                *guard = None;
+            }
         }
-        let frame = DynamicImage::ImageRgba8(
-            windows[index].capture_image().map_err(|_| "Window capture failed")?,
-        );
+        format!("Session ended: {message}")
+    };
+    #[cfg(target_os = "macos")]
+    macos::screen_permission(false).map_err(|message| close(message))?;
+    let pixels = match source {
+        Source::Window { id, pid } => {
+            let windows = available()?;
+            match windows
+                .iter()
+                .position(|w| w.id().ok() == Some(id) && w.pid().ok() == Some(pid))
+            {
+                Some(index) if selected_window_visible(&windows, index)? => Some(
+                    windows[index]
+                        .capture_image()
+                        .map_err(|_| "Window capture failed")?,
+                ),
+                Some(_) => None,
+                None => {
+                    #[cfg(target_os = "macos")]
+                    if macos::owned_window_exists(id, pid)? {
+                        None
+                    } else {
+                        return Err(close("Window closed"));
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    return Err("Window closed".into());
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Source::Display { id } => {
+            let display = selected_display(id).map_err(|err| {
+                if err == "Selected display disconnected" {
+                    close(&err)
+                } else {
+                    err
+                }
+            })?;
+            // xcap uses a global rectangle on macOS. Drop frames if displays moved during capture.
+            let bounds = || -> Result<_, &str> {
+                Ok((
+                    display.x().map_err(|_| "Display bounds unavailable")?,
+                    display.y().map_err(|_| "Display bounds unavailable")?,
+                    display.width().map_err(|_| "Display bounds unavailable")?,
+                    display.height().map_err(|_| "Display bounds unavailable")?,
+                ))
+            };
+            let original = bounds()?;
+            if original.2 == 0 || original.3 == 0 {
+                return Err("Display bounds unavailable".into());
+            }
+            let pixels = display
+                .capture_image()
+                .map_err(|_| "Display capture failed")?;
+            if original != bounds()? {
+                return Err("Display layout changed".into());
+            }
+            Some(pixels)
+        }
+    };
+    // An empty response is an explicit privacy pause. A black JPEG may be real content.
+    let bytes = if let Some(pixels) = pixels {
+        let frame = DynamicImage::ImageRgba8(pixels);
         let frame = if frame.width() > 1600 || frame.height() > 1000 {
             frame.thumbnail(1600, 1000)
         } else {
@@ -130,9 +273,16 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
             .encode_image(&frame.to_rgb8())
             .map_err(|_| "Frame encoding failed")?;
         data
+    } else {
+        Vec::new()
     };
+    #[cfg(target_os = "macos")]
+    macos::screen_permission(false).map_err(|message| close(message))?;
     let guard = state.0.lock().map_err(|_| "Session unavailable")?;
-    if !guard.as_ref().is_some_and(|s| s.session == session && s.window_id == id && s.pid == pid) {
+    if !guard
+        .as_ref()
+        .is_some_and(|s| s.session == session && s.source == source)
+    {
         return Err("Session ended".into());
     }
     Ok(bytes)
@@ -144,7 +294,7 @@ pub fn grant_control(
     session: String,
     id: String,
 ) -> Result<(), String> {
-    if !focused || id.len() != 36 || input::check_permission() != InputPermission::Granted {
+    if !focused || id.len() != 36 {
         return Err("Local approval and accessibility permission required".into());
     }
     let mut guard = state.0.lock().map_err(|_| "Session unavailable")?;
@@ -152,6 +302,12 @@ pub fn grant_control(
         .as_mut()
         .filter(|s| s.session == session)
         .ok_or("Session ended")?;
+    if !matches!(share.source, Source::Window { .. }) {
+        return Err("Display sharing is view only".into());
+    }
+    if input::check_permission() != InputPermission::Granted {
+        return Err("Local approval and accessibility permission required".into());
+    }
     share.control = Some(id);
     Ok(())
 }
@@ -200,13 +356,20 @@ pub fn manual_input(
         .as_ref()
         .filter(|s| s.session == session && s.control.as_ref() == Some(&id))
         .ok_or("Permission ended")?;
+    let (window_id, pid) = match share.source {
+        Source::Window { id, pid } => (id, pid),
+        #[cfg(target_os = "macos")]
+        Source::Display { .. } => return Err("Display sharing is view only".into()),
+    };
+    #[cfg(target_os = "macos")]
+    macos::screen_permission(false)?;
     if focused {
         return Ok(());
     }
     let windows = available()?;
     let index = windows
         .iter()
-        .position(|w| matches_window(w, share))
+        .position(|w| w.id().ok() == Some(window_id) && w.pid().ok() == Some(pid))
         .ok_or("Window closed")?;
     let target = &windows[index];
     if !selected_window_visible(&windows, index)? {
@@ -271,6 +434,68 @@ pub fn manual_input(
         input::mouse_button(button, ButtonAction::Click).map_err(|_| "Pointer unavailable")?;
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::ffi::c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+        fn CGWindowListCopyWindowInfo(options: u32, relative: u32) -> *const c_void;
+        static kCGWindowNumber: *const c_void;
+        static kCGWindowOwnerPID: *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFArrayGetCount(array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
+        fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFNumberGetValue(number: *const c_void, kind: isize, value: *mut c_void) -> u8;
+        fn CFRelease(object: *const c_void);
+    }
+    pub fn screen_permission(request: bool) -> Result<(), &'static str> {
+        // The request is made only during an explicit local selection, never on a polling tick.
+        if unsafe {
+            CGPreflightScreenCaptureAccess() || (request && CGRequestScreenCaptureAccess())
+        } {
+            Ok(())
+        } else {
+            Err("Screen recording permission required")
+        }
+    }
+
+    pub fn owned_window_exists(id: u32, pid: u32) -> Result<bool, &'static str> {
+        // A minimised window is absent from xcap's picker. Ask WindowServer only about
+        // the originally approved ID, and verify its owner. Never capture an offscreen window.
+        const INCLUDE_WINDOW: u32 = 1 << 3;
+        const SIGNED_64: isize = 4;
+        unsafe {
+            let rows = CGWindowListCopyWindowInfo(INCLUDE_WINDOW, id);
+            if rows.is_null() {
+                return Err("Window list unavailable");
+            }
+            let exists = (0..CFArrayGetCount(rows)).any(|index| {
+                let row = CFArrayGetValueAtIndex(rows, index);
+                let number = |key| {
+                    let raw = CFDictionaryGetValue(row, key);
+                    let mut value: i64 = 0;
+                    if raw.is_null()
+                        || CFNumberGetValue(raw, SIGNED_64, (&mut value as *mut i64).cast()) == 0
+                    {
+                        None
+                    } else {
+                        u32::try_from(value).ok()
+                    }
+                };
+                number(kCGWindowNumber) == Some(id) && number(kCGWindowOwnerPID) == Some(pid)
+            });
+            CFRelease(rows);
+            Ok(exists)
+        }
+    }
 }
 
 #[cfg(test)]
