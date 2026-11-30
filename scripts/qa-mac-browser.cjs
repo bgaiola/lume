@@ -28,7 +28,7 @@ const { setTimeout: wait } = require('node:timers/promises');
     await page.getByLabel('Código de sesión').fill(code);
     await page.getByRole('button',{name:'Entrar',exact:true}).click();
     await page.getByRole('button',{name:'Compartir pantalla',exact:true}).click();
-    await page.getByRole('heading',{name:'Pantalla compartida',exact:true}).waitFor({timeout:45000});
+    await page.getByRole('status').filter({hasText:'Pantalla compartida'}).waitFor({timeout:45000});
     await wait(3000);
     await page.getByRole('button',{name:'Finalizar compartición',exact:true}).click();
     await page.getByText('Sesión finalizada.',{exact:true}).waitFor();
