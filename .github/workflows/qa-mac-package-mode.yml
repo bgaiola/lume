@@ -1,33 +1,15 @@
-name: Observe first launch of quarantined Mac app
+name: Test macOS client download with a real browser
 on:
   push:
-    branches: [qa/macos-permissions-034]
+    branches: [qa/macos-browser-download-034]
 permissions:
   contents: read
 jobs:
-  observe:
-    name: macOS 26 • ${{ matrix.flag }} • ${{ matrix.nodes }}
+  verify:
     runs-on: macos-26
     timeout-minutes: 8
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {flag: '0083', nodes: tree}
-          - {flag: '0183', nodes: tree}
-          - {flag: '0187', nodes: tree}
-          - {flag: '0187', nodes: files}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download official DMG and verify digest
-        run: |
-          curl -fsSL --max-time 45 https://github.com/bgaiola/lume/releases/download/macos-arm64-v0.3.4-r2/Lume_0.3.4-r2_aarch64.dmg -o "$RUNNER_TEMP/Lume.dmg"
-          echo "b7e077de8eed807b525e073013066e14c1e92da9de5dd9b7f835896c4e9927a9  $RUNNER_TEMP/Lume.dmg" | shasum -a 256 -c -
-          xcrun stapler validate "$RUNNER_TEMP/Lume.dmg"
-      - name: Observe normal launch
-        env:
-          QA_FLAGS: ${{ matrix.flag }}
-          QA_NODES: ${{ matrix.nodes }}
-        run: bash scripts/macos/quarantine-launch-check.sh
+      - run: bash scripts/macos/check-browser-download.sh
