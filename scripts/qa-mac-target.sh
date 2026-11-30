@@ -39,6 +39,22 @@ s=s.replace('            CGEventPostToPid(dest.pid, cg);', '            fprintf(
 s=s.replace('        NSPoint local = ', '        if (getenv("QA_WARP")) { CGWarpMouseCursorPosition(dest.location); usleep(30000); }\n        NSPoint local = ')
 s=s.replace("        if (match) {", """        fprintf(stderr, "expected PID=%d rect %.0f %.0f %.0f %.0f; candidate owner=%s same=%d layer=%d alpha=%g rectangle %.0f %.0f %.0f %.0f; point %.0f %.0f\\n",pid,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,[row[(__bridge id)kCGWindowOwnerName] UTF8String],[row[(__bridge id)kCGWindowOwnerPID] intValue] == pid,[row[(__bridge id)kCGWindowLayer] intValue],[row[(__bridge id)kCGWindowAlpha] doubleValue],rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,point.x,point.y);
         if (match) {""")
+s=s.replace('            CGEventRef cg = event.CGEvent;', '''            CGEventRef cg = event.CGEvent;
+            if (getenv("QA_WARP") && getenv("QA_MODE") && i >= 0) {
+                const char *mode = getenv("QA_MODE");
+                if (!strcmp(mode, "carbon")) {
+                    EventRef ce = (EventRef)event.eventRef;
+                    if (ce) {
+                        HIPoint relative = {dest.location.x - dest.bounds.origin.x, dest.location.y - dest.bounds.origin.y};
+                        OSStatus param = SetEventParameter(ce,kEventParamWindowMouseLocation,typeHIPoint,sizeof(relative),&relative);
+                        NSEvent *rebuilt = [NSEvent eventWithEventRef:ce];
+                        fprintf(stderr,"Carbon param %d ref %d new %d\\n",param,!!ce,!!rebuilt);
+                        if(rebuilt.CGEvent) cg=rebuilt.CGEvent;
+                    }
+                } else if(!strcmp(mode,"raw")) {
+                    cg = (CGEventRef)CFAutorelease(CGEventCreateMouseEvent(NULL, (CGEventType)(i==0 ? downs[button] : ups[button]), dest.location, (CGMouseButton)button));
+                }
+            }''',1)
 p.write_text(s)
 END
 cat > main.m <<'EOF'
@@ -70,6 +86,12 @@ int main(int argc,char **argv) {
     setenv("QA_WARP","1",1);
     fprintf(stderr,"drawing targeted warp=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
     fprintf(stderr,"drawing after warp=%d\n",access("selected.drawing",F_OK)==0);
+    for (int j=0;j<2;j++) {
+        char *mode = j==0 ? "raw" : "carbon";
+        setenv("QA_MODE",mode,1); unlink("selected.drawing");
+        fprintf(stderr,"%s posted=%d\n",mode,lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
+        fprintf(stderr,"%s drawn=%d\n",mode,access("selected.drawing",F_OK)==0);
+    }
   }
   return 0;
 }
