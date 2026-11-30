@@ -1,0 +1,80 @@
+name: Exercise Lume's Mac customer window with a local WebKit technician
+on:
+  push:
+    branches: [qa/macos-0.3.3-loopback]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 36
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: macos-arm64
+      - run: pnpm install --frozen-lockfile
+      - name: Build the same Mac app with isolated fixture endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$GITHUB_ACTIONS" = true
+          test "$GITHUB_REF_NAME" = qa/macos-0.3.3-loopback
+          test ! -e /Applications/LumeQA.app
+          tools="$GITHUB_WORKSPACE/scripts/qa/loopback"
+          python3 "$tools/loopback-config.py"
+          pnpm --filter @lume/desktop bundle --bundles app --config "$RUNNER_TEMP/qa-loopback.json"
+          app="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/bundle/macos/LumeQA.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.3.3
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = es.lume.qa.loopback
+          ditto "$app" /Applications/LumeQA.app
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/LumeQA.app
+      - name: Prepare and start the synthetic monitor fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd scripts/qa/loopback
+          scratch=/tmp/lume-monitor-qa
+          mkdir -m 700 "$scratch"
+          printf '%s' ephemeral-mac-loopback > "$scratch/isolated-ci"
+          swiftc fixture-window.swift -o "$scratch/fixture-window"
+          if ! "$scratch/fixture-window" permissions; then
+            echo 'Screen Recording is not granted on this clean Mac.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          "$scratch/fixture-window" selected "$scratch" </dev/null > "$scratch/red.log" 2>&1 &
+          "$scratch/fixture-window" alternate "$scratch" </dev/null > "$scratch/blue.log" 2>&1 &
+          ruby -rxcodeproj -e '' || gem install --user-install --no-document xcodeproj -v 1.27.0
+          ruby make-xcui.rb
+          pnpm -w exec turbo run build --filter=@lume/signaling
+          pnpm -w exec playwright-core install webkit
+      - name: See red, blue, then red again through the app's actual customer interface and WebRTC
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=/tmp/lume-monitor-qa
+          LUME_QA_WAIT_MS=240000 node scripts/qa/loopback/technician.cjs > "$scratch/technician.log" 2>&1 &
+          technician=$!
+          trap 'kill "$technician" 2>/dev/null || true' EXIT
+          cd scripts/qa/loopback
+          xcodebuild test -project Ui/Proof.xcodeproj -scheme Proof -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO -maximum-parallel-testing-workers 1 -derivedDataPath "$scratch/build" -resultBundlePath "$scratch/proof" > "$scratch/xcui.log" 2>&1 || {
+            tail -100 "$scratch/xcui.log"
+            tail -35 "$scratch/technician.log"
+            exit 1
+          }
+          wait "$technician"
+          tail -20 "$scratch/technician.log"
+          test -f "$scratch/red-returned"
+          echo 'The customer selected and shared the synthetic display inside the installed Tauri test build. The loopback WebKit technician decoded red, blue and red pixels across an app switch of at least 16 seconds.' >> "$GITHUB_STEP_SUMMARY"
