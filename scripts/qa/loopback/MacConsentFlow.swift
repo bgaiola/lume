@@ -60,13 +60,17 @@ final class MacConsentFlow: XCTestCase {
         // Only open the app chooser on the disposable Mac. Security dialogs and
         // protected fields belong to the account owner and are never handled.
         let addItems = settings.buttons.matching(NSPredicate(format: "label ==[c] %@ OR title ==[c] %@ OR identifier ==[c] %@ OR label BEGINSWITH[c] %@", "Add", "Add", "Add", "Add application"))
-        guard addItems.count == 1 else { print("No unambiguous Add button in this pane"); return }
-        let add = addItems.firstMatch
+        let recordingSwitch = settings.switches["LumeQA_Toggle"]
+        XCTAssertTrue(recordingSwitch.exists)
+        let addButtonsBelowScreenRow = addItems.allElementsBoundByIndex.filter { $0.frame.minY > recordingSwitch.frame.maxY }
+        guard let add = addButtonsBelowScreenRow.min(by: { $0.frame.minY < $1.frame.minY }) else { print("No Add button below the screen row"); return }
         guard add.isEnabled else { print("Add button is locked"); return }
         add.click()
         Thread.sleep(forTimeInterval: 2)
         print("Visible settings after the Add button: " + String(settings.debugDescription.prefix(18000)))
         let agent = XCUIApplication(bundleIdentifier: "com.apple.SecurityAgent")
-        if agent.exists { print("A macOS authorization window is present; the operator must authenticate.") }
+        if agent.exists && agent.windows.count > 0 {
+            print("A macOS authorization window is present; the operator must authenticate. " + String(agent.debugDescription.prefix(5000)))
+        }
     }
 }
