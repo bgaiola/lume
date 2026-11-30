@@ -74,6 +74,7 @@ struct Destination {
     pid_t pid;
     CGWindowID window;
     CGPoint location;
+    CGRect bounds;
     BOOL needsActivation;
 };
 
@@ -115,7 +116,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
         [attribute(elementRef(window), kAXModalAttribute) boolValue] ||
         [attribute(elementRef(window), CFSTR("AXSheets")) count] > 0) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
     CGRect bounds = CGRectZero;
-    if (axBounds(elementRef(window), &bounds)) fprintf(stderr,"LUME QA rect synthetic display %.0f %.0f %.0f %.0f, window %.0f %.0f %.0f %.0f\n",screen.origin.x,screen.origin.y,screen.size.width,screen.size.height,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height);
+    if (axBounds(elementRef(window), &bounds)) fprintf(stderr,"LUME QA bounds %.0f %.0f %.0f %.0f in %.0f %.0f %.0f %.0f\n",bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,screen.origin.x,screen.origin.y,screen.size.width,screen.size.height);
     if (!axBounds(elementRef(window), &bounds) || !CGRectContainsRect(screen, bounds)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
 
     if (fractions) {
@@ -145,7 +146,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
     if (!target || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != front.processIdentifier ||
         !CGRectEqualToRect(screen, CGDisplayBounds(display))) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
     if (needsActivation && (!front || (front.processIdentifier != getpid() && !eligibleApplication(front)))) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    *out = (struct Destination){ pid, target, point, needsActivation };
+    *out = (struct Destination){ pid, target, point, bounds, needsActivation };
     return YES;
 }
 
@@ -165,24 +166,29 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button, void
         if (dest.needsActivation) {
             // The first click activates a visible normal application. It cannot press a control.
             // A subsequent click will resolve its target afresh after WindowServer changes focus.
-            NSRunningApplication *target = [NSRunningApplication runningApplicationWithProcessIdentifier:dest.pid];
-            return eligibleApplication(target) && [target activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+            id app = CFBridgingRelease(AXUIElementCreateApplication(dest.pid));
+            return app && AXUIElementSetAttributeValue(elementRef(app), kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess;
         }
-        const CGEventType downs[] = { kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown };
-        const CGEventType ups[] = { kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp };
+        const NSEventType downs[] = { NSEventTypeLeftMouseDown, NSEventTypeRightMouseDown, NSEventTypeOtherMouseDown };
+        const NSEventType ups[] = { NSEventTypeLeftMouseUp, NSEventTypeRightMouseUp, NSEventTypeOtherMouseUp };
         if (button < 0 || button > 2) return false;
-        CGEventRef down = CGEventCreateMouseEvent(NULL, downs[button], dest.location, (CGMouseButton)button);
-        CGEventRef up = CGEventCreateMouseEvent(NULL, ups[button], dest.location, (CGMouseButton)button);
-        if (!down || !up) { if (down) CFRelease(down); if (up) CFRelease(up); return false; }
+        // A Quartz mouse event created without an AppKit window number can be ignored by
+        // the receiving NSApplication. Bind both coordinate systems to the approved window.
+        NSPoint local = NSMakePoint(dest.location.x - CGRectGetMinX(dest.bounds),
+                                    CGRectGetMaxY(dest.bounds) - dest.location.y);
         for (int i = 0; i < 2; i++) {
-            CGEventRef event = i == 0 ? down : up;
-            CGEventSetFlags(event, 0);
-            CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
-            CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer, dest.window);
-            CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, dest.window);
-            fprintf(stderr,"LUME QA posted target click type=%d\n",(int)CGEventGetType(event));
-            CGEventPostToPid(dest.pid, event);
-            CFRelease(event);
+            NSEvent *event = [NSEvent mouseEventWithType:i == 0 ? downs[button] : ups[button]
+                location:local modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                windowNumber:dest.window context:nil eventNumber:0 clickCount:1 pressure:i == 0 ? 1 : 0];
+            CGEventRef cg = event.CGEvent;
+            if (!cg) return false;
+            CGEventSetLocation(cg, dest.location);
+            CGEventSetFlags(cg, 0);
+            CGEventSetIntegerValueField(cg, kCGMouseEventButtonNumber, button);
+            CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer, dest.window);
+            CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, dest.window);
+            fprintf(stderr,"LUME QA posted target event type=%d\n",(int)CGEventGetType(cg));
+            CGEventPostToPid(dest.pid, cg);
         }
         return true;
     }
@@ -220,6 +226,7 @@ bool lume_display_key(uint32_t display, uint16_t code, const uint16_t *text, siz
             if (!cg) return false;
             CGEventSetFlags(cg, 0);
             if (length) CGEventKeyboardSetUnicodeString(cg, length, text);
+            fprintf(stderr,"LUME QA posted target event type=%d\n",(int)CGEventGetType(cg));
             CGEventPostToPid(dest.pid, cg);
         }
         return true;

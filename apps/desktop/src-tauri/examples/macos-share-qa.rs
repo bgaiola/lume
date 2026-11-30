@@ -281,6 +281,13 @@ mod macos {
                 || dir.join("selected.key").is_file(),
                 "AppKit must receive the typed character in the synthetic field",
             );
+            fs::write(dir.join("selected.outside"), []).unwrap();
+            wait(|| fs::read_to_string(dir.join("selected.placement")).ok().as_deref() == Some("outside"), "Move the fixture partly beyond the approved monitor");
+            attempt(permission, ManualEvent::Key { key: "x".into() }).unwrap();
+            thread::sleep(Duration::from_millis(250));
+            assert!(!dir.join("selected.forbidden-key").exists());
+            fs::write(dir.join("selected.restore"), []).unwrap();
+            wait(|| !dir.join("selected.placement").exists(), "Restore the fixture entirely to the approved monitor");
             fs::remove_file(dir.join("selected.click")).unwrap();
             fs::write(dir.join("selected.sheet"), []).unwrap();
             wait(

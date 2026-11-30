@@ -13,7 +13,7 @@ var window: NSWindow! = NSWindow(contentRect: NSRect(x: 90, y: 120, width: 560, 
                       styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
 guard let screen = NSScreen.main,
       let screenID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { exit(2) }
-window.setFrame(screen.frame, display: true)
+window.setFrame(screen.visibleFrame.insetBy(dx: 12, dy: 12), display: true)
 window.title = "LUME QA " + token
 window.isReleasedWhenClosed = false
 window.backgroundColor = token == "selected"
@@ -34,6 +34,9 @@ field.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 
 content.addSubview(button)
 content.addSubview(field)
 let fieldObservation = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: nil) { _ in
+    if field.stringValue.contains("x") {
+        try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".forbidden-key"), options: .atomic)
+    }
     if field.stringValue == "q" {
         try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".key"), options: .atomic)
     }
@@ -65,7 +68,18 @@ focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
         app.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
-    if consume("large"), let window { window.setFrame(screen.frame, display: true) }
+    if consume("large"), let window { window.setFrame(screen.visibleFrame.insetBy(dx: 12, dy: 12), display: true) }
+    if consume("outside"), let window {
+        var rect = screen.visibleFrame.insetBy(dx: 12, dy: 12)
+        rect.origin.x = screen.frame.minX - 100
+        window.setFrame(rect, display: true)
+        let outside = !screen.frame.contains(window.frame)
+        try? Data((outside ? "outside" : "inside").utf8).write(to: work.appendingPathComponent(token + ".placement"), options: .atomic)
+    }
+    if consume("restore"), let window {
+        window.setFrame(screen.visibleFrame.insetBy(dx: 12, dy: 12), display: true)
+        try? FileManager.default.removeItem(at: work.appendingPathComponent(token + ".placement"))
+    }
     if consume("sheet"), let window {
         let alert = NSAlert()
         alert.messageText = "Synthetic consent"

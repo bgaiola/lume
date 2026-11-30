@@ -457,6 +457,16 @@ pub fn manual_input(
 }
 
 #[cfg(target_os = "macos")]
+fn same_display_grant(share: &Share, session: &str, display: u32, grant: &Arc<str>) -> bool {
+    share.session == session
+        && share.source == (Source::Display { id: display })
+        && share
+            .control
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, grant))
+}
+
+#[cfg(target_os = "macos")]
 fn macos_display_input(
     state: &Assistance,
     session: &str,
@@ -481,14 +491,10 @@ fn macos_display_input(
         let Ok(lock) = pending.state.0.lock() else {
             return false;
         };
-        if !lock.as_ref().is_some_and(|s| {
-            s.session == pending.session
-                && s.control.as_ref().is_some_and(|active| Arc::ptr_eq(active, pending.grant))
-                && s.source
-                    == (Source::Display {
-                        id: pending.display,
-                    })
-        }) {
+        if !lock
+            .as_ref()
+            .is_some_and(|s| same_display_grant(s, pending.session, pending.display, pending.grant))
+        {
             return false;
         }
         pending.dispatch_guard = Some(lock);
@@ -656,6 +662,24 @@ mod tests {
         .is_err());
         end_share(&state, session.clone());
         assert_eq!(share_frame(&state, session).unwrap_err(), "Session ended");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_input_resolved_before_revocation_cannot_use_a_new_grant_or_display() {
+        let first = Arc::<str>::from("permission");
+        let mut share = Share {
+            session: "session".into(),
+            source: Source::Display { id: 12 },
+            control: Some(first.clone()),
+        };
+        assert!(same_display_grant(&share, "session", 12, &first));
+        assert!(!same_display_grant(&share, "other", 12, &first));
+        assert!(!same_display_grant(&share, "session", 13, &first));
+        share.control = None;
+        assert!(!same_display_grant(&share, "session", 12, &first));
+        share.control = Some(Arc::from("permission"));
+        assert!(!same_display_grant(&share, "session", 12, &first));
     }
 
     #[cfg(not(target_os = "macos"))]
