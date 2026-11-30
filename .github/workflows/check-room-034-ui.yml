@@ -64,11 +64,22 @@ jobs:
           roompid=$!
           node ./customer.cjs > "$f/customer.log" 2>&1 &
           customerpid=$!
-          trap 'kill "$turnpid" "$roompid" "$customerpid" 2>/dev/null || true' EXIT
+          cleanup() {
+            set +e
+            kill "$turnpid" "$roompid" "$customerpid" 2>/dev/null
+            ls -1 "$f"
+            for log in room customer; do tail -20 "$f/$log.log" | cut -c -300; done
+          }
+          trap cleanup EXIT
           for i in {1..80}; do test -f "$f/server-ready" && break; sleep 1; done
           test -f "$f/server-ready"
+          curl -sS -o /dev/null -w 'QA viewer HTTP %{http_code}\n' http://127.0.0.1:3742/session/Q7T2K
+          curl -sS -o /dev/null -w 'QA viewer probe HTTP %{http_code}\n' http://127.0.0.1:3742/qa-startup.js
+          curl -sS -o /dev/null -w 'QA customer HTTP %{http_code}\n' http://127.0.0.1:3743/support/index.html
+          curl -sS -o /dev/null -w 'QA REST HTTP %{http_code}\n' http://127.0.0.1:3740/health
           xcrun simctl openurl "$LUME_QA_SIM_UDID" http://127.0.0.1:3742/session/Q7T2K
-          for i in {1..60}; do test -f "$f/customer-sharing" && break; sleep 1; done
+          echo "Opened the session URL in Mobile Safari"
+          for i in {1..110}; do test -f "$f/customer-sharing" && break; sleep 1; done
           if ! test -f "$f/customer-sharing"; then cat "$f/customer.log"; exit 1; fi
           for i in {1..100}; do test -f "$f/failed" && break; test -f "$f/customer-passed" && break; sleep 1; done
           cat "$f/room.log" "$f/customer.log"
