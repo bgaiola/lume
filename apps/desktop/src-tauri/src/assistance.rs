@@ -486,8 +486,12 @@ fn macos_display_input(
     // app is replying. Only the final delivery shares a short lock with local stop/revoke.
     type Allow = extern "C" fn(*mut c_void) -> bool;
     extern "C" fn allow(raw: *mut c_void) -> bool {
-        // The native function calls this synchronously, at most once, on this Rust stack.
+        // Native calls are synchronous on this Rust stack. Release the movement guard
+        // before waiting for WindowServer and request a new guard for the button.
         let pending = unsafe { &mut *raw.cast::<Pending<'_>>() };
+        if pending.dispatch_guard.is_some() {
+            return false;
+        }
         let Ok(lock) = pending.state.0.lock() else {
             return false;
         };
@@ -499,6 +503,10 @@ fn macos_display_input(
         }
         pending.dispatch_guard = Some(lock);
         true
+    }
+    extern "C" fn release(raw: *mut c_void) {
+        let pending = unsafe { &mut *raw.cast::<Pending<'_>>() };
+        pending.dispatch_guard.take();
     }
     let mut pending = Pending {
         state,
@@ -516,6 +524,7 @@ fn macos_display_input(
             button: i32,
             context: *mut c_void,
             allow: Allow,
+            release: extern "C" fn(*mut c_void),
         ) -> bool;
         fn lume_display_key(
             display: u32,
@@ -546,7 +555,7 @@ fn macos_display_input(
                 } => 2,
                 _ => -1,
             };
-            unsafe { lume_display_pointer(display_id, x, y, button, context, allow) }
+            unsafe { lume_display_pointer(display_id, x, y, button, context, allow, release) }
         }
         ManualEvent::Key { key } => {
             let code = match key.as_str() {

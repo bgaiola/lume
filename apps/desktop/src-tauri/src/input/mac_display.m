@@ -1,7 +1,9 @@
-// Inputs are posted to an eligible application PID, never to the global event queue.
+// Button and keyboard events are posted only to the selected eligible application.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import <pwd.h>
+#import <sys/sysctl.h>
 #import <unistd.h>
 
 // Called only after the person presses Permitir in the bundled Lume window.
@@ -41,10 +43,19 @@ static NSRunningApplication *readFocusedApplication(void) {
     // Read the live accessibility focus. NSWorkspace.frontmostApplication can keep
     // reporting the previous process on an input worker without an AppKit run loop.
     id system = CFBridgingRelease(AXUIElementCreateSystemWide());
+    if (system) AXUIElementSetMessagingTimeout(elementRef(system), 0.15);
     id focused = attribute(elementRef(system), kAXFocusedApplicationAttribute);
     pid_t pid = 0;
-    if (!elementRef(focused) || AXUIElementGetPid(elementRef(focused), &pid) != kAXErrorSuccess) return nil;
-    return [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (!elementRef(focused) || AXUIElementGetPid(elementRef(focused), &pid) != kAXErrorSuccess) {
+        // A newly opened Chromium window can have no accessibility focus yet. Use
+        // the live Launch Services identity rather than a worker's cached front app.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSDictionary *active = NSWorkspace.sharedWorkspace.activeApplication;
+#pragma clang diagnostic pop
+        pid = [active[@"NSApplicationProcessIdentifier"] intValue];
+    }
+    return pid > 0 ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
 }
 
 static NSRunningApplication *focusedApplication(void) {
@@ -108,6 +119,23 @@ static id pressedControl(id item) {
     return nil;
 }
 
+static BOOL isSystemCursor(NSDictionary *row, pid_t owner, int layer) {
+    if (layer != CGWindowLevelForKey(kCGCursorWindowLevelKey) ||
+        ![row[(__bridge id)kCGWindowOwnerName] isEqualToString:@"Window Server"]) return NO;
+    // On Tahoe the pointer itself can be a WindowServer window above the clicked
+    // pixel. Never treat another process' window at this level as a cursor.
+    int query[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, owner };
+    struct kinfo_proc info = {0};
+    size_t size = sizeof(info);
+    if (sysctl(query, 4, &info, &size, NULL, 0) != 0 || size != sizeof(info) ||
+        strcmp(info.kp_proc.p_comm, "WindowServer") != 0) return NO;
+    struct passwd account;
+    struct passwd *found = NULL;
+    char buffer[2048];
+    return getpwnam_r("_windowserver", &account, buffer, sizeof(buffer), &found) == 0 &&
+           found && info.kp_eproc.e_ucred.cr_uid == found->pw_uid;
+}
+
 static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, struct Destination *out, id __autoreleasing *hit) {
     if (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || !CGDisplayIsActive(display) ||
         CGDisplayIsAsleep(display) || IsSecureEventInputEnabled()) return NO;
@@ -135,6 +163,9 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
     id axApp = CFBridgingRelease(AXUIElementCreateApplication(pid));
     if (!elementRef(axApp)) return NO;
     AXUIElementSetMessagingTimeout(elementRef(axApp), 0.15);
+    // Browsers build their accessibility tree on demand when a client asks for the
+    // application's role. The individual hit or focused field must still pass every check.
+    attribute(elementRef(axApp), kAXRoleAttribute);
     id focusedWindow = attribute(elementRef(axApp), kAXFocusedWindowAttribute);
     id window = fractions ? ownerWindow(hitItem) : focusedWindow;
     BOOL needsActivation = pid != front.processIdentifier;
@@ -174,6 +205,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
         if (fractions && !CGRectContainsPoint(rect, point)) continue;
         pid_t owner = [row[(__bridge id)kCGWindowOwnerPID] intValue];
         int layer = [row[(__bridge id)kCGWindowLayer] intValue];
+        if (fractions && isSystemCursor(row, owner, layer)) continue;
         if (fractions && layer == CGWindowLevelForKey(kCGDockWindowLevelKey) && CGRectEqualToRect(rect, screen)) {
             // macOS Tahoe's Dock publishes a full-display surface even over normal apps.
             // AX already hit the actual ordinary application at this point. Only this
@@ -197,53 +229,134 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
 
 typedef bool (*GrantCheck)(void *);
 static BOOL canDispatch(CGDirectDisplayID display, void *context, GrantCheck granted) {
-    return CGDisplayIsActive(display) && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() &&
+    return CGDisplayIsActive(display) && !CGDisplayIsAsleep(display) && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() &&
            !IsSecureEventInputEnabled() && granted(context);
 }
 
-bool lume_display_pointer(uint32_t display, double x, double y, int button, void *context, GrantCheck granted) {
+typedef void (*ReleaseGrant)(void *);
+
+struct TaggedMove {
+    int64_t tag;
+    CGEventRef received;
+};
+
+static CGEventRef receiveMove(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *raw) {
+    struct TaggedMove *move = raw;
+    if (type == kCGEventMouseMoved && !move->received &&
+        CGEventGetIntegerValueField(event, kCGEventSourceUserData) == move->tag) {
+        move->received = CGEventCreateCopy(event);
+        CFRunLoopStop(CFRunLoopGetCurrent());
+    }
+    return event;
+}
+
+static BOOL pointerIsFree(void) {
+    return !CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft) &&
+           !CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonRight) &&
+           !CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonCenter);
+}
+
+// WindowServer attaches the window-relative coordinates to a real pointer movement.
+// Directly constructing a foreign-window NSEvent leaves AppKit's local position at (-1,-1).
+// Observe only our tagged move for this PID. No key or button goes to the session event queue.
+static CGEventRef copyWindowMove(CGDirectDisplayID display, struct Destination dest,
+                                void *context, GrantCheck granted, ReleaseGrant release) {
+    struct TaggedMove move = {0};
+    arc4random_buf(&move.tag, sizeof(move.tag));
+    if (!move.tag) return NULL;
+    CFMachPortRef port = CGEventTapCreateForPid(dest.pid, kCGTailAppendEventTap, kCGEventTapOptionListenOnly,
+        CGEventMaskBit(kCGEventMouseMoved), receiveMove, &move);
+    if (!port) return NULL;
+    CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, port, 0);
+    CGEventRef motion = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, dest.location, kCGMouseButtonLeft);
+    CFRunLoopRef loop = CFRunLoopGetCurrent();
+    CFStringRef mode = CFSTR("LumeManualPointer");
+    if (source && motion) {
+        CFRunLoopAddSource(loop, source, mode);
+        CGEventSetIntegerValueField(motion, kCGEventSourceUserData, move.tag);
+        if (pointerIsFree() && canDispatch(display, context, granted)) {
+            BOOL positioned = CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
+            if (positioned) CGEventPost(kCGSessionEventTap, motion);
+            release(context);
+            if (positioned) CFRunLoopRunInMode(mode, 0.18, false);
+        }
+        CFRunLoopRemoveSource(loop, source, mode);
+    }
+    CFMachPortInvalidate(port);
+    CFRelease(port);
+    if (source) CFRelease(source);
+    if (motion) CFRelease(motion);
+    return move.received;
+}
+
+static BOOL coordinateClick(CGDirectDisplayID display, CGPoint fractions, struct Destination dest,
+                            int button, void *context, GrantCheck granted, ReleaseGrant release) {
+    if (button < 0 || button > 2) return NO;
+    CGEventRef motion = copyWindowMove(display, dest, context, granted, release);
+    if (!motion) return NO;
+    struct Destination current;
+    BOOL matches = CGPointEqualToPoint(CGEventGetLocation(motion), dest.location) &&
+        CGEventGetIntegerValueField(motion, kCGEventTargetUnixProcessID) == dest.pid &&
+        CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointer) == dest.window &&
+        CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent) == dest.window &&
+        destination(display, &fractions, &current, NULL) && !current.needsActivation &&
+        current.pid == dest.pid && current.window == dest.window &&
+        CGRectEqualToRect(current.bounds, dest.bounds) && CGPointEqualToPoint(current.location, dest.location);
+    CGEventRef down = matches ? CGEventCreateCopy(motion) : NULL;
+    CGEventRef up = matches ? CGEventCreateCopy(motion) : NULL;
+    CFRelease(motion);
+    BOOL sent = NO;
+    if (down && up) {
+        const CGEventType downs[] = { kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown };
+        const CGEventType ups[] = { kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp };
+        CGEventSetType(down, downs[button]);
+        CGEventSetType(up, ups[button]);
+        CGEventRef events[] = { down, up };
+        for (size_t i = 0; i < 2; i++) {
+            CGEventSetFlags(events[i], 0);
+            CGEventSetIntegerValueField(events[i], kCGMouseEventClickState, 1);
+            CGEventSetIntegerValueField(events[i], kCGMouseEventButtonNumber, button);
+        }
+        if (pointerIsFree() && canDispatch(display, context, granted)) {
+            CGEventPostToPid(dest.pid, down);
+            CGEventPostToPid(dest.pid, up);
+            sent = YES;
+        }
+    }
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
+    return sent;
+}
+
+bool lume_display_pointer(uint32_t display, double x, double y, int button,
+                          void *context, GrantCheck granted, ReleaseGrant release) {
     @autoreleasepool {
         struct Destination dest;
         CGPoint fraction = CGPointMake(x, y);
         id hit = nil;
         if (!destination(display, &fraction, &dest, &hit)) return false;
-        id press = button == 0 && !dest.needsActivation ? pressedControl(hit) : nil;
-        if (!canDispatch(display, context, granted)) return false;
-        // Warping alone never clicks, drags or releases a physical user's mouse button.
-        if (button == -1) return CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
+        if (button == -1) {
+            return pointerIsFree() && canDispatch(display, context, granted) &&
+                CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
+        }
         if (dest.needsActivation) {
             // The first click activates a visible normal application. It cannot press a control.
             // A subsequent click will resolve its target afresh after WindowServer changes focus.
             id app = CFBridgingRelease(AXUIElementCreateApplication(dest.pid));
-            return app && AXUIElementSetAttributeValue(elementRef(app), kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess;
+            if (!app || !canDispatch(display, context, granted)) return false;
+            AXUIElementSetMessagingTimeout(elementRef(app), 0.15);
+            return AXUIElementSetAttributeValue(elementRef(app), kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess;
         }
-        if (press) {
-            // AppKit buttons track the physical pointer while held. The native action
-            // is a single click on the exact accessibility object under the user's finger.
-            AXUIElementSetMessagingTimeout(elementRef(press), 0.15);
-            return AXUIElementPerformAction(elementRef(press), kAXPressAction) == kAXErrorSuccess;
+        id press = button == 0 ? pressedControl(hit) : nil;
+        NSString *role = button == 0 ? attribute(elementRef(hit), kAXRoleAttribute) : nil;
+        if (press || [role isEqualToString:@"AXTextField"] || [role isEqualToString:@"AXTextArea"]) {
+            AXUIElementRef item = elementRef(press ?: hit);
+            AXUIElementSetMessagingTimeout(item, 0.15);
+            if (!canDispatch(display, context, granted)) return false;
+            return press ? AXUIElementPerformAction(item, kAXPressAction) == kAXErrorSuccess :
+                AXUIElementSetAttributeValue(item, kAXFocusedAttribute, kCFBooleanTrue) == kAXErrorSuccess;
         }
-        const NSEventType downs[] = { NSEventTypeLeftMouseDown, NSEventTypeRightMouseDown, NSEventTypeOtherMouseDown };
-        const NSEventType ups[] = { NSEventTypeLeftMouseUp, NSEventTypeRightMouseUp, NSEventTypeOtherMouseUp };
-        if (button < 0 || button > 2) return false;
-        // A Quartz mouse event created without an AppKit window number can be ignored by
-        // the receiving NSApplication. Bind both coordinate systems to the approved window.
-        NSPoint local = NSMakePoint(dest.location.x - CGRectGetMinX(dest.bounds),
-                                    CGRectGetMaxY(dest.bounds) - dest.location.y);
-        for (int i = 0; i < 2; i++) {
-            NSEvent *event = [NSEvent mouseEventWithType:i == 0 ? downs[button] : ups[button]
-                location:local modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
-                windowNumber:dest.window context:nil eventNumber:0 clickCount:1 pressure:i == 0 ? 1 : 0];
-            CGEventRef cg = event.CGEvent;
-            if (!cg) return false;
-            CGEventSetLocation(cg, dest.location);
-            CGEventSetFlags(cg, 0);
-            CGEventSetIntegerValueField(cg, kCGMouseEventButtonNumber, button);
-            CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointer, dest.window);
-            CGEventSetIntegerValueField(cg, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, dest.window);
-            CGEventPostToPid(dest.pid, cg);
-        }
-        return true;
+        return coordinateClick(display, fraction, dest, button, context, granted, release);
     }
 }
 

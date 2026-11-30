@@ -115,7 +115,7 @@ mod macos {
                 "--disable-search-engine-choice-screen",
                 "--start-maximized",
             ])
-            .arg(format!("--app=file://{}", html.display()))
+            .arg(format!("file://{}", html.display()))
             .spawn()
             .unwrap();
         let pid = chrome.id();
@@ -137,6 +137,10 @@ mod macos {
             .find(|m| m.id().ok() == Some(display))
             .unwrap();
         let stage = window(&title).unwrap();
+        println!(
+            "Chrome window {}x{} on monitor {}x{}.",
+            stage.width().unwrap(), stage.height().unwrap(), monitor.width().unwrap(), monitor.height().unwrap()
+        );
         let tap = |height: f64| {
             let px = f64::from(stage.x().unwrap() - monitor.x().unwrap())
                 + f64::from(stage.width().unwrap()) * 0.50;
@@ -373,6 +377,24 @@ mod macos {
                 },
             )
             .unwrap();
+            fs::write(dir.join("selected.cursor"), []).unwrap();
+            wait(
+                || {
+                    let Some(reading) = fs::read_to_string(dir.join("selected.pointer")).ok()
+                    else {
+                        return false;
+                    };
+                    let coords: Vec<f64> = reading
+                        .split_whitespace()
+                        .filter_map(|n| n.parse().ok())
+                        .collect();
+                    let target = points();
+                    coords.len() == 2
+                        && (coords[0] - target[0]).abs() < 0.003
+                        && (coords[1] - target[1]).abs() < 0.003
+                },
+                "The physical cursor must reach the requested point on the approved display",
+            );
             attempt(permission, click(0)).unwrap();
             wait(
                 || dir.join("selected.click").is_file(),
@@ -385,11 +407,11 @@ mod macos {
                 || dir.join("selected.key").is_file(),
                 "AppKit must receive the typed character in the synthetic field",
             );
-            attempt(permission, click(4)).unwrap();
-            wait(
-                || dir.join("selected.drawing").is_file(),
-                "A custom drawing view must receive the real mouse event",
+            assert!(
+                !dir.join("selected.wrong-field").exists(),
+                "The typed key must reach the field touched, not the previously focused field"
             );
+            attempt(permission, click(4)).unwrap();
             attempt(permission, click(2)).unwrap();
             thread::sleep(Duration::from_millis(200));
             fs::write(dir.join("selected.outside"), []).unwrap();
@@ -491,7 +513,20 @@ mod macos {
             || colour(&frame(display_session), false),
             "Expected the blue application again",
         );
+        if input::check_permission() == InputPermission::Granted {
+            // End an actively controlled session as well as a session whose control was revoked.
+            assistance::grant_control(true, &source, display_session.into(), permission.into())
+                .unwrap();
+        }
         assistance::end_share(&source, display_session.into());
+        assert!(assistance::manual_input(
+            false,
+            &source,
+            display_session.into(),
+            permission.into(),
+            ManualEvent::Move { x: 0.5, y: 0.5 }
+        )
+        .is_err());
         assert_eq!(
             assistance::share_frame(&source, display_session.into()).unwrap_err(),
             "Session ended"
@@ -500,6 +535,12 @@ mod macos {
         println!(
             "Selected monitor followed blue, red, blue. Separate consent and local stop verified."
         );
+        if input::check_permission() == InputPermission::Granted {
+            assert!(
+                dir.join("selected.drawing").is_file(),
+                "A custom drawing view must receive the real mouse event"
+            );
+        }
         activate(&dir, "selected", "minimise", "minimised");
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(14) {

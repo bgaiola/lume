@@ -31,18 +31,28 @@ let buttonHandler = QAButton()
 let button = NSButton(title: "Test", target: buttonHandler, action: #selector(QAButton.clicked(_:)))
 final class DrawingSurface: NSView {
     override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        guard event.window === window,
+              abs(local.x - bounds.midX) < 2, abs(local.y - bounds.midY) < 2 else { return }
         try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".drawing"), options: .atomic)
     }
 }
 let drawing = DrawingSurface()
 let field = NSTextField(string: "")
+let otherField = NSTextField(string: "")
 let content = window.contentView!
 button.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.42, width: 90, height: 28)
 field.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.60, width: 120, height: 28)
 drawing.frame = NSRect(x: content.bounds.width * 0.48, y: content.bounds.height * 0.36, width: 96, height: 96)
+otherField.frame = NSRect(x: content.bounds.width * 0.68, y: content.bounds.height * 0.60, width: 120, height: 28)
+content.addSubview(otherField)
 content.addSubview(drawing)
 content.addSubview(button)
 content.addSubview(field)
+window.initialFirstResponder = otherField
+let otherFieldObservation = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: otherField, queue: nil) { _ in
+    try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".wrong-field"), options: .atomic)
+}
 let fieldObservation = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: nil) { _ in
     if field.stringValue.contains("x") {
         try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".forbidden-key"), options: .atomic)
@@ -84,6 +94,11 @@ focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
         guard FileManager.default.fileExists(atPath: signal.path) else { return false }
         try? FileManager.default.removeItem(at: signal)
         return true
+    }
+    if consume("cursor") {
+        let point = NSEvent.mouseLocation
+        let fractions = "\((point.x - screen.frame.minX) / (screen.frame.width - 1)) \((screen.frame.maxY - point.y) / (screen.frame.height - 1))"
+        try? Data(fractions.utf8).write(to: work.appendingPathComponent(token + ".pointer"), options: .atomic)
     }
     if consume("small"), let window {
         window.setFrame(NSRect(x: screen.frame.maxX - 260, y: screen.frame.minY + 105, width: 240, height: 190), display: true)
