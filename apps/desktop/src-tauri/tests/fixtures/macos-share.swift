@@ -36,13 +36,20 @@ final class DrawingSurface: NSView {
 }
 let drawing = DrawingSurface()
 let field = NSTextField(string: "")
+let otherField = NSTextField(string: "")
 let content = window.contentView!
 button.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.42, width: 90, height: 28)
 field.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.60, width: 120, height: 28)
 drawing.frame = NSRect(x: content.bounds.width * 0.48, y: content.bounds.height * 0.36, width: 96, height: 96)
+otherField.frame = NSRect(x: content.bounds.width * 0.68, y: content.bounds.height * 0.60, width: 120, height: 28)
+content.addSubview(otherField)
 content.addSubview(drawing)
 content.addSubview(button)
 content.addSubview(field)
+window.initialFirstResponder = otherField
+let otherFieldObservation = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: otherField, queue: nil) { _ in
+    try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".wrong-field"), options: .atomic)
+}
 let fieldObservation = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: nil) { _ in
     if field.stringValue.contains("x") {
         try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".forbidden-key"), options: .atomic)

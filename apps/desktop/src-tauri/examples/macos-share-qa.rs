@@ -403,11 +403,11 @@ mod macos {
                 || dir.join("selected.key").is_file(),
                 "AppKit must receive the typed character in the synthetic field",
             );
-            attempt(permission, click(4)).unwrap();
-            wait(
-                || dir.join("selected.drawing").is_file(),
-                "A custom drawing view must receive the real mouse event",
+            assert!(
+                !dir.join("selected.wrong-field").exists(),
+                "The typed key must reach the field touched, not the previously focused field"
             );
+            attempt(permission, click(4)).unwrap();
             attempt(permission, click(2)).unwrap();
             thread::sleep(Duration::from_millis(200));
             fs::write(dir.join("selected.outside"), []).unwrap();
@@ -531,6 +531,12 @@ mod macos {
         println!(
             "Selected monitor followed blue, red, blue. Separate consent and local stop verified."
         );
+        if input::check_permission() == InputPermission::Granted {
+            assert!(
+                dir.join("selected.drawing").is_file(),
+                "A custom drawing view must receive the real mouse event"
+            );
+        }
         activate(&dir, "selected", "minimise", "minimised");
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(14) {

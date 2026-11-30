@@ -41,10 +41,19 @@ static NSRunningApplication *readFocusedApplication(void) {
     // Read the live accessibility focus. NSWorkspace.frontmostApplication can keep
     // reporting the previous process on an input worker without an AppKit run loop.
     id system = CFBridgingRelease(AXUIElementCreateSystemWide());
+    if (system) AXUIElementSetMessagingTimeout(elementRef(system), 0.15);
     id focused = attribute(elementRef(system), kAXFocusedApplicationAttribute);
     pid_t pid = 0;
-    if (!elementRef(focused) || AXUIElementGetPid(elementRef(focused), &pid) != kAXErrorSuccess) return nil;
-    return [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (!elementRef(focused) || AXUIElementGetPid(elementRef(focused), &pid) != kAXErrorSuccess) {
+        // A newly opened Chromium window can have no accessibility focus yet. Use
+        // the live Launch Services identity rather than a worker's cached front app.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSDictionary *active = NSWorkspace.sharedWorkspace.activeApplication;
+#pragma clang diagnostic pop
+        pid = [active[@"NSApplicationProcessIdentifier"] intValue];
+    }
+    return pid > 0 ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
 }
 
 static NSRunningApplication *focusedApplication(void) {
@@ -208,6 +217,8 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button, void
         id hit = nil;
         if (!destination(display, &fraction, &dest, &hit)) return false;
         id press = button == 0 && !dest.needsActivation ? pressedControl(hit) : nil;
+        NSString *role = button == 0 && !dest.needsActivation ? attribute(elementRef(hit), kAXRoleAttribute) : nil;
+        BOOL focusText = [role isEqualToString:@"AXTextField"] || [role isEqualToString:@"AXTextArea"];
         if (!canDispatch(display, context, granted)) return false;
         // Warping alone never clicks, drags or releases a physical user's mouse button.
         if (button == -1) return CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
@@ -216,6 +227,11 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button, void
             // A subsequent click will resolve its target afresh after WindowServer changes focus.
             id app = CFBridgingRelease(AXUIElementCreateApplication(dest.pid));
             return app && AXUIElementSetAttributeValue(elementRef(app), kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess;
+        }
+        if (focusText) {
+            // Focus the exact editable element that the finger hit before sending keys.
+            AXUIElementSetMessagingTimeout(elementRef(hit), 0.15);
+            return AXUIElementSetAttributeValue(elementRef(hit), kAXFocusedAttribute, kCFBooleanTrue) == kAXErrorSuccess;
         }
         if (press) {
             // AppKit buttons track the physical pointer while held. The native action
