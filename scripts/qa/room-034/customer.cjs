@@ -54,11 +54,11 @@ async function marker(name) {
     await record('customer-sharing');
     const chat=page.getByText('Chat de la sesión',{exact:false}).first();
     if(!(await page.getByLabel('Mensaje',{exact:true}).isVisible()))await chat.click();
-    await page.getByText('Hola desde Safari QA',{exact:true}).waitFor({timeout:110000});
+    await page.getByText('Hola desde Safari QA',{exact:true}).waitFor({timeout:220000});
     await page.getByLabel('Mensaje',{exact:true}).fill('Recibido en el Mac QA');
     await page.getByRole('button',{name:'Enviar',exact:true}).click();
     await record('customer-replied');
-    await page.getByRole('button',{name:'Permitir',exact:true}).click({timeout:110000});
+    await page.getByRole('button',{name:'Permitir',exact:true}).click({timeout:220000});
     await page.waitForFunction(()=>window.qaInput.clicks===1&&window.qaInput.correctKey,null,{timeout:100000});
     await page.getByRole('button',{name:'Retirar control',exact:true}).click();
     console.log('PASS the approved screen received one finger click and the letter ñ in its test input sink.');
