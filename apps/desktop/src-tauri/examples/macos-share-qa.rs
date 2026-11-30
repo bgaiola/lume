@@ -81,6 +81,105 @@ mod macos {
         }
     }
 
+    fn check_chrome(
+        dir: &Path,
+        fixtures: &mut Vec<Child>,
+        display: u32,
+        state: &Assistance,
+        session: &str,
+        grant: &str,
+    ) {
+        use xcap::{Monitor, Window};
+        let binary = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        if !binary.is_file() {
+            println!("Chrome was unavailable on this test Mac.");
+            return;
+        }
+        let title = format!("LUME browser fixture {}", std::process::id());
+        let html = dir.join("browser.html");
+        fs::write(&html, format!(r#"<!doctype html><meta charset="utf-8"><title>{title}</title>
+        <style>*{{box-sizing:border-box}} body{{margin:0}} button,input{{display:block;width:100%;height:50vh}}</style>
+        <button onclick="document.title='{title} clicked'">Test button</button>
+        <input aria-label="Test field" oninput="if(this.value==='q')document.title='{title} typed'">"#)).unwrap();
+        let chrome = Command::new(binary)
+            .arg(format!(
+                "--user-data-dir={}",
+                dir.join("chrome-profile").display()
+            ))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--disable-component-update",
+                "--disable-search-engine-choice-screen",
+                "--start-maximized",
+            ])
+            .arg(format!("--app=file://{}", html.display()))
+            .spawn()
+            .unwrap();
+        let pid = chrome.id();
+        fixtures.push(chrome);
+        let window = |name: &str| {
+            Window::all().unwrap_or_default().into_iter().find(|w| {
+                w.pid().ok() == Some(pid)
+                    && w.is_focused().unwrap_or(false)
+                    && w.title().is_ok_and(|t| t.contains(name))
+            })
+        };
+        wait(
+            || window(&title).is_some(),
+            "The isolated Chrome profile must show its own test page",
+        );
+        let monitor = Monitor::all()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id().ok() == Some(display))
+            .unwrap();
+        let stage = window(&title).unwrap();
+        let tap = |height: f64| {
+            let px = f64::from(stage.x().unwrap() - monitor.x().unwrap())
+                + f64::from(stage.width().unwrap()) * 0.50;
+            let py = f64::from(stage.y().unwrap() - monitor.y().unwrap())
+                + f64::from(stage.height().unwrap()) * height;
+            assistance::manual_input(
+                false,
+                state,
+                session.into(),
+                grant.into(),
+                ManualEvent::Click {
+                    x: px / f64::from(monitor.width().unwrap() - 1),
+                    y: py / f64::from(monitor.height().unwrap() - 1),
+                    button: MouseButton::Left,
+                },
+            )
+            .unwrap();
+        };
+        tap(0.35);
+        wait(
+            || window(&format!("{title} clicked")).is_some(),
+            "The maximised Chrome page must receive the click",
+        );
+        tap(0.75);
+        thread::sleep(Duration::from_millis(200));
+        assistance::manual_input(
+            false,
+            state,
+            session.into(),
+            grant.into(),
+            ManualEvent::Key { key: "q".into() },
+        )
+        .unwrap();
+        wait(
+            || window(&format!("{title} typed")).is_some(),
+            "The Chrome test field must receive the typed character",
+        );
+        let chrome = fixtures.last_mut().unwrap();
+        chrome.kill().unwrap();
+        chrome.wait().unwrap();
+        println!("Maximised Chrome received the click and q on its isolated local page.");
+    }
+
     pub fn run() {
         assert_eq!(
             std::env::args().nth(1).as_deref(),
@@ -207,11 +306,19 @@ mod macos {
             assistance::manual_input(false, &source, display_session.into(), nonce.into(), event)
         };
         let points = || -> Vec<f64> {
-            fs::read_to_string(dir.join("selected.points")).unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect()
+            fs::read_to_string(dir.join("selected.points"))
+                .unwrap()
+                .split_whitespace()
+                .map(|p| p.parse().unwrap())
+                .collect()
         };
         let click = |index: usize| {
             let at = points();
-            ManualEvent::Click {x: at[index], y: at[index + 1], button: MouseButton::Left}
+            ManualEvent::Click {
+                x: at[index],
+                y: at[index + 1],
+                button: MouseButton::Left,
+            }
         };
         let grant =
             assistance::grant_control(true, &source, display_session.into(), permission.into());
@@ -279,12 +386,23 @@ mod macos {
                 "AppKit must receive the typed character in the synthetic field",
             );
             fs::write(dir.join("selected.outside"), []).unwrap();
-            wait(|| fs::read_to_string(dir.join("selected.placement")).ok().as_deref() == Some("outside"), "Move the fixture partly beyond the approved monitor");
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.placement"))
+                        .ok()
+                        .as_deref()
+                        == Some("outside")
+                },
+                "Move the fixture partly beyond the approved monitor",
+            );
             attempt(permission, ManualEvent::Key { key: "x".into() }).unwrap();
             thread::sleep(Duration::from_millis(250));
             assert!(!dir.join("selected.forbidden-key").exists());
             fs::write(dir.join("selected.restore"), []).unwrap();
-            wait(|| !dir.join("selected.placement").exists(), "Restore the fixture entirely to the approved monitor");
+            wait(
+                || !dir.join("selected.placement").exists(),
+                "Restore the fixture entirely to the approved monitor",
+            );
             fs::remove_file(dir.join("selected.click")).unwrap();
             fs::write(dir.join("selected.sheet"), []).unwrap();
             wait(
@@ -308,18 +426,46 @@ mod macos {
                 "Only the fixture dismisses its synthetic sheet",
             );
             fs::write(dir.join("selected.zoom"), []).unwrap();
-            wait(|| fs::read_to_string(dir.join("selected.zoomed")).ok().as_deref() == Some("true"), "AppKit must maximise its window");
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.zoomed"))
+                        .ok()
+                        .as_deref()
+                        == Some("true")
+                },
+                "AppKit must maximise its window",
+            );
             attempt(permission, click(0)).unwrap();
-            wait(|| dir.join("selected.click").is_file(), "The maximised window must receive a click");
+            wait(
+                || dir.join("selected.click").is_file(),
+                "The maximised window must receive a click",
+            );
             fs::remove_file(dir.join("selected.click")).unwrap();
             fs::write(dir.join("selected.fullscreen-switch"), []).unwrap();
-            wait(|| dir.join("selected.fullscreen").is_file(), "AppKit must enter a real full-screen Space");
+            wait(
+                || dir.join("selected.fullscreen").is_file(),
+                "AppKit must enter a real full-screen Space",
+            );
             attempt(permission, click(0)).unwrap();
-            wait(|| dir.join("selected.click").is_file(), "The full-screen window must receive a click");
+            wait(
+                || dir.join("selected.click").is_file(),
+                "The full-screen window must receive a click",
+            );
             fs::remove_file(dir.join("selected.click")).unwrap();
             fs::write(dir.join("selected.fullscreen-switch"), []).unwrap();
-            wait(|| !dir.join("selected.fullscreen").exists(), "AppKit must leave full screen");
+            wait(
+                || !dir.join("selected.fullscreen").exists(),
+                "AppKit must leave full screen",
+            );
             println!("AppKit maximised and full-screen windows received the test click.");
+            check_chrome(
+                &dir,
+                &mut fixtures.children,
+                display,
+                &source,
+                display_session,
+                permission,
+            );
             fs::write(dir.join("picker.large"), []).unwrap();
             assistance::revoke_control(&source, display_session.into());
             assert!(attempt(permission, click(0)).is_err());

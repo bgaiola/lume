@@ -37,6 +37,16 @@ static BOOL axBounds(AXUIElementRef window, CGRect *result) {
            !CGRectIsEmpty(*result);
 }
 
+static NSRunningApplication *focusedApplication(void) {
+    // Read the live accessibility focus. NSWorkspace.frontmostApplication can keep
+    // reporting the previous process on an input worker without an AppKit run loop.
+    id system = CFBridgingRelease(AXUIElementCreateSystemWide());
+    id focused = attribute(elementRef(system), kAXFocusedApplicationAttribute);
+    pid_t pid = 0;
+    if (!elementRef(focused) || AXUIElementGetPid(elementRef(focused), &pid) != kAXErrorSuccess) return nil;
+    return [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+}
+
 static BOOL eligibleApplication(NSRunningApplication *app) {
     if (!app || app.processIdentifier == getpid() || app.activationPolicy != NSApplicationActivationPolicyRegular) return NO;
     NSString *bundle = app.bundleIdentifier.lowercaseString;
@@ -83,7 +93,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
         CGDisplayIsAsleep(display) || IsSecureEventInputEnabled()) return NO;
     CGRect screen = CGDisplayBounds(display);
     if (CGRectIsEmpty(screen)) return NO;
-    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    NSRunningApplication *front = focusedApplication();
     NSRunningApplication *app = front;
     id hitItem = nil;
     CGPoint point = CGPointZero;
@@ -157,7 +167,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
         if (match) { target = [row[(__bridge id)kCGWindowNumber] unsignedIntValue]; break; }
         if (fractions) return NO;
     }
-    if (!target || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != front.processIdentifier ||
+    if (!target || focusedApplication().processIdentifier != front.processIdentifier ||
         !CGRectEqualToRect(screen, CGDisplayBounds(display))) return NO;
     if (needsActivation && (!front || (front.processIdentifier != getpid() && !eligibleApplication(front)))) return NO;
     *out = (struct Destination){ pid, target, point, bounds, needsActivation };
