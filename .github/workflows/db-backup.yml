@@ -43,7 +43,7 @@ jobs:
           gpg --batch --import .github/backup-recipient.asc
           fingerprint=$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr"{print $10;exit}')
           test -n "$fingerprint"
-          docker run --rm -e PGDATABASE postgres:16-alpine pg_dump -Fc --no-owner --no-privileges > "$work/database.dump"
+          docker run --rm -e PGDATABASE postgres:16-alpine sh -c 'exec pg_dump --dbname="$PGDATABASE" -Fc --no-owner --no-privileges' > "$work/database.dump"
           unset PGDATABASE
           docker run --rm -i --network none postgres:16-alpine pg_restore --list < "$work/database.dump" > "$work/contents"
           grep -qE ' TABLE public Session ' "$work/contents"
