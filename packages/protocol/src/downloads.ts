@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 import { emailSchema } from './common';
 
-export const macosArm64ReleaseVersion = '0.3.4';
+// The DMG revision can change independently of the signed app version.
+export const macosArm64ReleaseVersion = '0.3.4-r2';
 
 /**
  * Platforms the desktop bundle pipeline emits. The web UI maps these

@@ -10,7 +10,7 @@ const spanish = 'Lume_0.3.0_x64_es-ES.msi';
 const mac = 'Lume_0.3.0_aarch64.dmg';
 const linux = 'Lume_0.3.0_amd64.deb';
 const release = 'https://example.invalid/download/';
-const publishedMac = 'https://github.com/bgaiola/lume/releases/download/macos-arm64-v0.3.4/Lume_0.3.4_aarch64.dmg';
+const publishedMac = 'https://github.com/bgaiola/lume/releases/download/macos-arm64-v0.3.4-r2/Lume_0.3.4-r2_aarch64.dmg';
 const gitHub = 'https://api.github.com/repos/bgaiola/lume/releases/latest';
 
 for (const available of [
