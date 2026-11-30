@@ -28,6 +28,17 @@ touch picker.small
 for i in {1..100}; do test ! -f picker.small && test "$(cat picker.state)" = active && test "$(cat selected.state)" = background && break; sleep .1; done
 sleep 1
 cp "$GITHUB_WORKSPACE/$native/src/input/mac_display.m" product.m
+python3 - <<'END'
+from pathlib import Path
+p=Path('product.m');s=p.read_text().replace('return NO;','return (fprintf(stderr,"guard line %d\\n",__LINE__), NO);').replace('return false;','return (fprintf(stderr,"block %d\\n",__LINE__), false);').replace('return NULL;', 'return (fprintf(stderr,"missing %d\\n",__LINE__), NULL);')
+s=s.replace('if (pointerIsFree() && canDispatch', 'fprintf(stderr,"physical button free=%d\\n",pointerIsFree()); if (pointerIsFree() && canDispatch')
+s=s.replace('            CFRunLoopRunInMode(mode, 0.18, false);','            int reason=CFRunLoopRunInMode(mode, 0.18, false); fprintf(stderr,"run loop reason %d receipt %d\\n",reason,!!move.received);')
+s=s.replace('    BOOL matches = ','''    fprintf(stderr,"receipt pid %lld expected %d under %lld handles %lld expected %u at %.1f %.1f expected %.1f %.1f\\n",(long long)CGEventGetIntegerValueField(motion, kCGEventTargetUnixProcessID), dest.pid,(long long)CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointer),(long long)CGEventGetIntegerValueField(motion,kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent),dest.window,CGEventGetLocation(motion).x,CGEventGetLocation(motion).y,dest.location.x,dest.location.y);
+    BOOL matches = ''')
+s=s.replace('    if (down && up)', '    fprintf(stderr,"final same target %d\\n",matches); if(down && up)')
+s=s.replace('    if (!bundle.length', '    if (![bundle hasPrefix:@"es.lume.test."]) return NO;\n    if (!bundle.length')
+p.write_text(s)
+END
 cat > main.m <<'EOF'
 #import <Foundation/Foundation.h>
 #import <ApplicationServices/ApplicationServices.h>
