@@ -36,6 +36,7 @@ s=s.replace("return NO;",'return (fprintf(stderr,"blocked at %d\\n",__LINE__), N
 s=s.replace('    if (!bundle.length', '    if (![bundle hasPrefix:@"es.lume.test."]) return NO;\n    if (!bundle.length')
 s=s.replace('    *out = (struct Destination)', '    fprintf(stderr,"resolved pid %d front %d needsActivation %d\\n", pid, front.processIdentifier, needsActivation);\n    *out = (struct Destination)')
 s=s.replace('            CGEventPostToPid(dest.pid, cg);', '            fprintf(stderr,"pressed cg type=%d loc %.0f %.0f win field %lld nswin %ld\\n",(int)CGEventGetType(cg),CGEventGetLocation(cg).x,CGEventGetLocation(cg).y,(long long)CGEventGetIntegerValueField(cg,kCGMouseEventWindowUnderMousePointer),(long)event.windowNumber);\n            CGEventPostToPid(dest.pid, cg);')
+s=s.replace('        NSPoint local = ', '        if (getenv("QA_WARP")) { CGWarpMouseCursorPosition(dest.location); usleep(30000); }\n        NSPoint local = ')
 s=s.replace("        if (match) {", """        fprintf(stderr, "expected PID=%d rect %.0f %.0f %.0f %.0f; candidate owner=%s same=%d layer=%d alpha=%g rectangle %.0f %.0f %.0f %.0f; point %.0f %.0f\\n",pid,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,[row[(__bridge id)kCGWindowOwnerName] UTF8String],[row[(__bridge id)kCGWindowOwnerPID] intValue] == pid,[row[(__bridge id)kCGWindowLayer] intValue],[row[(__bridge id)kCGWindowAlpha] doubleValue],rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,point.x,point.y);
         if (match) {""")
 p.write_text(s)
@@ -66,6 +67,9 @@ int main(int argc,char **argv) {
     fprintf(stderr,"field confirmed=%d\n",access("selected.key",F_OK)==0);
     fprintf(stderr,"drawing click=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
     fprintf(stderr,"drawing confirmed=%d\n",access("selected.drawing",F_OK)==0);
+    setenv("QA_WARP","1",1);
+    fprintf(stderr,"drawing targeted warp=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
+    fprintf(stderr,"drawing after warp=%d\n",access("selected.drawing",F_OK)==0);
   }
   return 0;
 }
