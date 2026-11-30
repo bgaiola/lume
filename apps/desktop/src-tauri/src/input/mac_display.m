@@ -142,8 +142,17 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
         NSDictionary *rawBounds = row[(__bridge id)kCGWindowBounds];
         if (!rawBounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rawBounds, &rect)) return NO;
         if (fractions && !CGRectContainsPoint(rect, point)) continue;
-        BOOL match = [row[(__bridge id)kCGWindowOwnerPID] intValue] == pid &&
-                     [row[(__bridge id)kCGWindowLayer] intValue] == 0 &&
+        pid_t owner = [row[(__bridge id)kCGWindowOwnerPID] intValue];
+        int layer = [row[(__bridge id)kCGWindowLayer] intValue];
+        if (fractions && layer == CGWindowLevelForKey(kCGDockWindowLevelKey) && CGRectEqualToRect(rect, screen)) {
+            // macOS Tahoe's Dock publishes a full-display surface even over normal apps.
+            // AX already hit the actual ordinary application at this point. Only this
+            // Apple-owned full-display surface is transparent to this secondary z-order check.
+            NSRunningApplication *overlay = [NSRunningApplication runningApplicationWithProcessIdentifier:owner];
+            if ([overlay.bundleIdentifier isEqualToString:@"com.apple.dock"] &&
+                [overlay.bundleURL.path isEqualToString:@"/System/Library/CoreServices/Dock.app"]) continue;
+        }
+        BOOL match = owner == pid && layer == 0 &&
                      CGRectEqualToRect(rect, bounds);
         if (match) { target = [row[(__bridge id)kCGWindowNumber] unsignedIntValue]; break; }
         if (fractions) return NO;
