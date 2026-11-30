@@ -36,6 +36,7 @@ jobs:
           if (!$exe) { throw 'Lume application missing after setup' }
           $app = Start-Process $exe.FullName -PassThru
           try {
+            Add-Type -AssemblyName UIAutomationTypes
             Add-Type -AssemblyName UIAutomationClient
             $automation = [System.Windows.Automation.AutomationElement]
             $scope = [System.Windows.Automation.TreeScope]::Descendants
@@ -59,6 +60,7 @@ jobs:
           if ($remove.ExitCode -ne 0 -or (Test-Path $exe.FullName)) { throw 'Uninstall failed' }
           Write-Host 'Uninstall verified.'
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: Lume-Windows-x64-es
           path: apps/desktop/src-tauri/target/release/bundle/msi/*_x64_es-ES.msi
