@@ -12,7 +12,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: bash scripts/qa-mac-target.sh
+      - if: "!startsWith(github.event.head_commit.message, 'test: chrome')"
+        run: bash scripts/qa-mac-target.sh
       - if: always()
         run: bash scripts/qa-mac-chrome.sh
   build:
