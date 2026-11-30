@@ -54,6 +54,29 @@ let identity = "\(window.windowNumber) \(screenID.uint32Value)"
 try! Data(identity.utf8).write(to: work.appendingPathComponent(token + ".ids"), options: .atomic)
 var focusTimer: Timer?
 focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
+    func consume(_ action: String) -> Bool {
+        let signal = work.appendingPathComponent(token + "." + action)
+        guard FileManager.default.fileExists(atPath: signal.path) else { return false }
+        try? FileManager.default.removeItem(at: signal)
+        return true
+    }
+    if consume("small"), let window {
+        window.setFrame(NSRect(x: screen.frame.maxX - 260, y: screen.frame.minY + 105, width: 240, height: 190), display: true)
+        app.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+    if consume("large"), let window { window.setFrame(screen.frame, display: true) }
+    if consume("sheet"), let window {
+        let alert = NSAlert()
+        alert.messageText = "Synthetic consent"
+        alert.beginSheetModal(for: window) { _ in }
+        try? Data("open".utf8).write(to: work.appendingPathComponent(token + ".sheet-open"), options: .atomic)
+    }
+    if consume("unsheet"), let window, let sheet = window.attachedSheet {
+        window.endSheet(sheet)
+        sheet.orderOut(nil)
+        try? FileManager.default.removeItem(at: work.appendingPathComponent(token + ".sheet-open"))
+    }
     let replacement = work.appendingPathComponent(token + ".replacement")
     if FileManager.default.fileExists(atPath: replacement.path) {
         try? FileManager.default.removeItem(at: replacement)

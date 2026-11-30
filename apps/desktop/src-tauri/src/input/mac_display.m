@@ -4,6 +4,14 @@
 #import <Carbon/Carbon.h>
 #import <unistd.h>
 
+// Called only after the person presses Permitir in the bundled Lume window.
+void lume_request_accessibility(void) {
+    @autoreleasepool {
+        NSDictionary *options = @{ (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES };
+        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
+    }
+}
+
 static id attribute(AXUIElementRef element, CFStringRef name) {
     CFTypeRef value = NULL;
     if (!element || AXUIElementCopyAttributeValue(element, name, &value) != kAXErrorSuccess) return nil;
@@ -98,7 +106,10 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
     AXUIElementSetMessagingTimeout(elementRef(axApp), 0.15);
     id focusedWindow = attribute(elementRef(axApp), kAXFocusedWindowAttribute);
     id window = fractions ? ownerWindow(hitItem) : focusedWindow;
-    BOOL needsActivation = pid != front.processIdentifier || !sameElement(window, focusedWindow);
+    BOOL needsActivation = pid != front.processIdentifier;
+    // Activating a process selects its own key window; never bring forward a different
+    // window (which might be on another display) in place of the one actually touched.
+    if (!sameElement(window, focusedWindow)) return NO;
     if (!elementRef(window) ||
         ![attribute(elementRef(window), kAXSubroleAttribute) isEqual:@"AXStandardWindow"] ||
         [attribute(elementRef(window), kAXModalAttribute) boolValue] ||
@@ -137,11 +148,17 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
     return YES;
 }
 
-bool lume_display_pointer(uint32_t display, double x, double y, int button) {
+typedef bool (*GrantCheck)(void *);
+static BOOL canDispatch(CGDirectDisplayID display, void *context, GrantCheck granted) {
+    return CGDisplayIsActive(display) && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() &&
+           !IsSecureEventInputEnabled() && granted(context);
+}
+
+bool lume_display_pointer(uint32_t display, double x, double y, int button, void *context, GrantCheck granted) {
     @autoreleasepool {
         struct Destination dest;
         CGPoint fraction = CGPointMake(x, y);
-        if (!destination(display, &fraction, &dest)) return false;
+        if (!destination(display, &fraction, &dest) || !canDispatch(display, context, granted)) return false;
         // Warping alone never clicks, drags or releases a physical user's mouse button.
         if (button == -1) return CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
         if (dest.needsActivation) {
@@ -169,10 +186,10 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button) {
     }
 }
 
-bool lume_display_key(uint32_t display, uint16_t code, const uint16_t *text, size_t length) {
+bool lume_display_key(uint32_t display, uint16_t code, const uint16_t *text, size_t length, void *context, GrantCheck granted) {
     @autoreleasepool {
         struct Destination dest;
-        if (!destination(display, NULL, &dest)) return false;
+        if (!destination(display, NULL, &dest) || !canDispatch(display, context, granted)) return false;
         NSString *characters;
         if (length) {
             characters = [NSString stringWithCharacters:text length:length];

@@ -87,7 +87,18 @@ pub fn grant_control(
     id: String,
 ) -> Result<(), String> {
     local(&window)?;
-    assistance::grant_control(customer_window_focused(&window)?, &state, session, id)
+    let focused = customer_window_focused(&window)?;
+    let result = assistance::grant_control(focused, &state, session, id);
+    #[cfg(target_os = "macos")]
+    if focused
+        && result.as_ref().is_err_and(|e| e == "Local approval and accessibility permission required")
+    {
+        extern "C" {
+            fn lume_request_accessibility();
+        }
+        unsafe { lume_request_accessibility() };
+    }
+    result
 }
 #[tauri::command]
 pub fn revoke_control(state: State<Assistance>, session: String) {
@@ -98,19 +109,21 @@ pub fn end_share(state: State<Assistance>, session: String) {
     assistance::end_share(&state, session);
 }
 #[tauri::command]
-pub fn manual_input(
+pub async fn manual_input(
     window: WebviewWindow,
-    state: State<Assistance>,
     session: String,
     id: String,
     event: ManualEvent,
 ) -> Result<(), String> {
+    use tauri::Manager;
     local(&window)?;
-    assistance::manual_input(
-        customer_window_focused(&window)?,
-        &state,
-        session,
-        id,
-        event,
-    )
+    let focused = customer_window_focused(&window)?;
+    let app = window.app_handle().clone();
+    // Hit testing can wait on another application. The local Stop button must remain usable.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Assistance>();
+        assistance::manual_input(focused, &state, session, id, event)
+    })
+    .await
+    .map_err(|_| "Input unavailable".to_owned())?
 }

@@ -1,7 +1,7 @@
 use crate::input::{self, ButtonAction, InputPermission, KeyAction, MouseButton};
 use image::{codecs::jpeg::JpegEncoder, DynamicImage};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use xcap::Monitor;
 use xcap::Window;
@@ -11,7 +11,7 @@ pub struct Assistance(Mutex<Option<Share>>);
 struct Share {
     session: String,
     source: Source,
-    control: Option<String>,
+    control: Option<Arc<str>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -312,7 +312,7 @@ pub fn grant_control(
     if input::check_permission() != InputPermission::Granted {
         return Err("Local approval and accessibility permission required".into());
     }
-    share.control = Some(id);
+    share.control = Some(Arc::from(id));
     Ok(())
 }
 
@@ -358,25 +358,29 @@ pub fn manual_input(
     let mut guard = state.0.lock().map_err(|_| "Session unavailable")?;
     let share = guard
         .as_mut()
-        .filter(|s| s.session == session && s.control.as_ref() == Some(&id))
+        .filter(|s| s.session == session && s.control.as_deref() == Some(id.as_str()))
         .ok_or("Permission ended")?;
     #[cfg(target_os = "macos")]
-    if macos::screen_permission(false).is_err() || input::check_permission() != InputPermission::Granted {
+    if macos::screen_permission(false).is_err()
+        || input::check_permission() != InputPermission::Granted
+    {
         share.control = None;
         return Err("Permission ended".into());
     }
     let (window_id, pid) = match share.source {
         Source::Window { id, pid } => (id, pid),
         #[cfg(target_os = "macos")]
-        Source::Display { id } => {
-            if selected_display(id).is_err() {
+        Source::Display { id: display_id } => {
+            if selected_display(display_id).is_err() {
                 share.control = None;
                 return Err("Selected display disconnected".into());
             }
             if focused && matches!(event, ManualEvent::Key { .. }) {
                 return Ok(());
             }
-            return macos_display_input(id, event);
+            let grant = share.control.clone().ok_or("Permission ended")?;
+            drop(guard);
+            return macos_display_input(state, &session, &grant, display_id, event);
         }
     };
     if focused {
@@ -453,10 +457,68 @@ pub fn manual_input(
 }
 
 #[cfg(target_os = "macos")]
-fn macos_display_input(display_id: u32, event: ManualEvent) -> Result<(), String> {
+fn macos_display_input(
+    state: &Assistance,
+    session: &str,
+    grant: &Arc<str>,
+    display_id: u32,
+    event: ManualEvent,
+) -> Result<(), String> {
+    use std::{ffi::c_void, sync::MutexGuard};
+    struct Pending<'a> {
+        state: &'a Assistance,
+        session: &'a str,
+        grant: &'a Arc<str>,
+        display: u32,
+        dispatch_guard: Option<MutexGuard<'a, Option<Share>>>,
+    }
+    // AX hit testing can involve another application. Revocation can complete while that
+    // app is replying. Only the final delivery shares a short lock with local stop/revoke.
+    type Allow = extern "C" fn(*mut c_void) -> bool;
+    extern "C" fn allow(raw: *mut c_void) -> bool {
+        // The native function calls this synchronously, at most once, on this Rust stack.
+        let pending = unsafe { &mut *raw.cast::<Pending<'_>>() };
+        let Ok(lock) = pending.state.0.lock() else {
+            return false;
+        };
+        if !lock.as_ref().is_some_and(|s| {
+            s.session == pending.session
+                && s.control.as_ref().is_some_and(|active| Arc::ptr_eq(active, pending.grant))
+                && s.source
+                    == (Source::Display {
+                        id: pending.display,
+                    })
+        }) {
+            return false;
+        }
+        pending.dispatch_guard = Some(lock);
+        true
+    }
+    let mut pending = Pending {
+        state,
+        session,
+        grant,
+        display: display_id,
+        dispatch_guard: None,
+    };
+    let context = (&mut pending as *mut Pending<'_>).cast::<c_void>();
     extern "C" {
-        fn lume_display_pointer(display: u32, x: f64, y: f64, button: i32) -> bool;
-        fn lume_display_key(display: u32, code: u16, text: *const u16, length: usize) -> bool;
+        fn lume_display_pointer(
+            display: u32,
+            x: f64,
+            y: f64,
+            button: i32,
+            context: *mut c_void,
+            allow: Allow,
+        ) -> bool;
+        fn lume_display_key(
+            display: u32,
+            code: u16,
+            text: *const u16,
+            length: usize,
+            context: *mut c_void,
+            allow: Allow,
+        ) -> bool;
     }
     match event {
         ManualEvent::Move { x, y } | ManualEvent::Click { x, y, .. } => {
@@ -464,23 +526,42 @@ fn macos_display_input(display_id: u32, event: ManualEvent) -> Result<(), String
                 return Err("Invalid position".into());
             }
             let button = match event {
-                ManualEvent::Click { button: MouseButton::Left, .. } => 0,
-                ManualEvent::Click { button: MouseButton::Right, .. } => 1,
-                ManualEvent::Click { button: MouseButton::Middle, .. } => 2,
+                ManualEvent::Click {
+                    button: MouseButton::Left,
+                    ..
+                } => 0,
+                ManualEvent::Click {
+                    button: MouseButton::Right,
+                    ..
+                } => 1,
+                ManualEvent::Click {
+                    button: MouseButton::Middle,
+                    ..
+                } => 2,
                 _ => -1,
             };
-            unsafe { lume_display_pointer(display_id, x, y, button) }
+            unsafe { lume_display_pointer(display_id, x, y, button, context, allow) }
         }
         ManualEvent::Key { key } => {
             let code = match key.as_str() {
-                "Backspace" => 51, "Enter" => 36, "Delete" => 117,
-                "ArrowLeft" => 123, "ArrowRight" => 124, "ArrowDown" => 125, "ArrowUp" => 126,
-                "Home" => 115, "End" => 119,
+                "Backspace" => 51,
+                "Enter" => 36,
+                "Delete" => 117,
+                "ArrowLeft" => 123,
+                "ArrowRight" => 124,
+                "ArrowDown" => 125,
+                "ArrowUp" => 126,
+                "Home" => 115,
+                "End" => 119,
                 _ if key.chars().count() == 1 && !key.chars().any(char::is_control) => 0,
                 _ => return Err("Unsupported key".into()),
             };
-            let text: Vec<u16> = if code == 0 { key.encode_utf16().collect() } else { Vec::new() };
-            unsafe { lume_display_key(display_id, code, text.as_ptr(), text.len()) }
+            let text: Vec<u16> = if code == 0 {
+                key.encode_utf16().collect()
+            } else {
+                Vec::new()
+            };
+            unsafe { lume_display_key(display_id, code, text.as_ptr(), text.len(), context, allow) }
         }
     };
     // A protected or unfocused target ignores input without revoking the active grant.

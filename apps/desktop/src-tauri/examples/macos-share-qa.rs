@@ -14,7 +14,10 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use lume_desktop_lib::{assistance::{self, Assistance, ManualEvent}, input::{self, MouseButton, InputPermission}};
+    use lume_desktop_lib::{
+        assistance::{self, Assistance, ManualEvent},
+        input::{self, InputPermission, MouseButton},
+    };
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -108,7 +111,13 @@ mod macos {
             fs::create_dir_all(bundle.join("MacOS")).unwrap();
             fs::copy(&binary, bundle.join("MacOS/fixture")).unwrap();
             fs::write(bundle.join("Info.plist"), format!(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>fixture</string><key>CFBundleIdentifier</key><string>es.lume.test.{name}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>{name}</string></dict></plist>"#)).unwrap();
-            fixtures.children.push(Command::new(bundle.join("MacOS/fixture")).arg(name).arg(&dir).spawn().unwrap());
+            fixtures.children.push(
+                Command::new(bundle.join("MacOS/fixture"))
+                    .arg(name)
+                    .arg(&dir)
+                    .spawn()
+                    .unwrap(),
+            );
             wait(
                 || dir.join(format!("{name}.ids")).is_file(),
                 "Fixture did not start",
@@ -194,30 +203,117 @@ mod macos {
             || colour(&frame(display_session), true),
             "Expected the red application after switching",
         );
-        let attempt = |nonce: &str, event| assistance::manual_input(false, &source, display_session.into(), nonce.into(), event);
-        let points: Vec<f64> = fs::read_to_string(dir.join("selected.points")).unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect();
-        let click = |index: usize| ManualEvent::Click {x: points[index], y: points[index+1], button: MouseButton::Left};
-        let grant = assistance::grant_control(true, &source, display_session.into(), permission.into());
+        let attempt = |nonce: &str, event| {
+            assistance::manual_input(false, &source, display_session.into(), nonce.into(), event)
+        };
+        let points: Vec<f64> = fs::read_to_string(dir.join("selected.points"))
+            .unwrap()
+            .split_whitespace()
+            .map(|p| p.parse().unwrap())
+            .collect();
+        let click = |index: usize| ManualEvent::Click {
+            x: points[index],
+            y: points[index + 1],
+            button: MouseButton::Left,
+        };
+        let grant =
+            assistance::grant_control(true, &source, display_session.into(), permission.into());
         if input::check_permission() == InputPermission::Granted {
-            grant.expect("A local consent and normal Accessibility permission must allow this display");
+            grant.expect(
+                "A local consent and normal Accessibility permission must allow this display",
+            );
             assert!(attempt(window_session, click(0)).is_err());
-            assert!(attempt(permission, ManualEvent::Move{x: 1.1, y: 0.5}).is_err());
-            assert!(attempt(permission, ManualEvent::Key{key: "Meta+Q".into()}).is_err());
-            attempt(permission, ManualEvent::Move {x: points[0], y: points[1]}).unwrap();
+            assert!(attempt(permission, ManualEvent::Move { x: 1.1, y: 0.5 }).is_err());
+            assert!(attempt(
+                permission,
+                ManualEvent::Key {
+                    key: "Meta+Q".into()
+                }
+            )
+            .is_err());
+            // Start with a different app in front, exactly as after a local consent in Lume.
+            // A first tap in the exposed window may activate it, but must not press the button.
+            activate(&dir, "picker", "small", "active");
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.state"))
+                        .ok()
+                        .as_deref()
+                        == Some("background")
+                },
+                "Red must start behind blue",
+            );
+            assistance::manual_input(
+                true,
+                &source,
+                display_session.into(),
+                permission.into(),
+                click(0),
+            )
+            .unwrap();
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.state"))
+                        .ok()
+                        .as_deref()
+                        == Some("active")
+                },
+                "First tap must focus the exposed red window",
+            );
+            assert!(!dir.join("selected.click").exists());
+            attempt(
+                permission,
+                ManualEvent::Move {
+                    x: points[0],
+                    y: points[1],
+                },
+            )
+            .unwrap();
             attempt(permission, click(0)).unwrap();
-            wait(|| dir.join("selected.click").is_file(), "AppKit must receive a real click on the synthetic button");
+            wait(
+                || dir.join("selected.click").is_file(),
+                "AppKit must receive a real click on the synthetic button",
+            );
             attempt(permission, click(2)).unwrap();
             thread::sleep(Duration::from_millis(200));
             attempt(permission, ManualEvent::Key { key: "q".into() }).unwrap();
-            wait(|| dir.join("selected.key").is_file(), "AppKit must receive the typed character in the synthetic field");
-            assistance::revoke_control(&source, display_session.into());
+            wait(
+                || dir.join("selected.key").is_file(),
+                "AppKit must receive the typed character in the synthetic field",
+            );
             fs::remove_file(dir.join("selected.click")).unwrap();
+            fs::write(dir.join("selected.sheet"), []).unwrap();
+            wait(
+                || dir.join("selected.sheet-open").exists(),
+                "Synthetic consent sheet must open",
+            );
+            attempt(permission, click(0)).unwrap();
+            attempt(
+                permission,
+                ManualEvent::Key {
+                    key: "Enter".into(),
+                },
+            )
+            .unwrap();
+            thread::sleep(Duration::from_millis(300));
+            assert!(!dir.join("selected.click").exists());
+            assert!(dir.join("selected.sheet-open").exists());
+            fs::write(dir.join("selected.unsheet"), []).unwrap();
+            wait(
+                || !dir.join("selected.sheet-open").exists(),
+                "Only the fixture dismisses its synthetic sheet",
+            );
+            fs::write(dir.join("picker.large"), []).unwrap();
+            assistance::revoke_control(&source, display_session.into());
             assert!(attempt(permission, click(0)).is_err());
             thread::sleep(Duration::from_millis(220));
             assert!(!dir.join("selected.click").exists());
             println!("Real AppKit button and text field received click and q; invalid scope, key and revocation verified.");
         } else {
-            assert_eq!(grant.unwrap_err(), "Local approval and accessibility permission required");
+            assert_eq!(
+                grant.unwrap_err(),
+                "Local approval and accessibility permission required"
+            );
             println!("Native control refused by normal macOS Accessibility permission; physical delivery unverified on this runner.");
         }
         activate(&dir, "picker", "active", "active");
