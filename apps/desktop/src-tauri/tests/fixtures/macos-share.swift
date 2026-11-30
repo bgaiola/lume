@@ -38,6 +38,13 @@ final class DrawingSurface: NSView {
     }
 }
 let drawing = DrawingSurface()
+let windowObserver = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+    if FileManager.default.fileExists(atPath: work.appendingPathComponent(token + ".expect-drawing").path),
+       event.windowNumber != window.windowNumber {
+        try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".wrong-window"), options: .atomic)
+    }
+    return event
+}
 let field = NSTextField(string: "")
 let otherField = NSTextField(string: "")
 let content = window.contentView!
