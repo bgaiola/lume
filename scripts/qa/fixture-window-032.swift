@@ -41,8 +41,14 @@ sibling.title = "LUME QA sibling"
 sibling.backgroundColor = .systemGreen
 sibling.isReleasedWhenClosed = false
 window.makeKeyAndOrderFront(nil)
+try! Data(String(window.windowNumber).utf8).write(to: work.appendingPathComponent(token + ".id"), options: .atomic)
 var focusTimer: Timer?
 focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
+    let close = work.appendingPathComponent(token + ".close")
+    if FileManager.default.fileExists(atPath: close.path) {
+        try? FileManager.default.removeItem(at: close)
+        window.close()
+    }
     let minimise = work.appendingPathComponent(token + ".minimise")
     if FileManager.default.fileExists(atPath: minimise.path) {
         try? FileManager.default.removeItem(at: minimise)

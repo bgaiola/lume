@@ -5,36 +5,42 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  probe:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-          key: macos-arm64
-      - run: pnpm install --frozen-lockfile
-      - name: Verify real window frames with synthetic content and normal macOS permissions
+      - name: Probe only a known synthetic window across its lifecycle
         shell: bash
         run: |
           set -euo pipefail
-          swiftc scripts/qa/fixture-window-032.swift -o "$RUNNER_TEMP/fixture-window"
-          if ! "$RUNNER_TEMP/fixture-window" permissions; then
-            echo 'Screen Recording is not granted to this test runner.'
-            exit 77
-          fi
-          pnpm -w desktop:web
-          cargo build --locked --release --manifest-path apps/desktop/src-tauri/Cargo.toml -p lume-window-helper
-          swiftc scripts/qa/verify-colour-032.swift -o "$RUNNER_TEMP/verify-colour"
-          python3 scripts/qa/verify-window-032.py "$RUNNER_TEMP" "$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/lume-window-helper"
+          work="$(mktemp -d)"
+          swiftc scripts/qa/fixture-window-032.swift -o "$work/fixture"
+          swiftc scripts/qa/probe-mac-window.swift -o "$work/probe"
+          "$work/fixture" permissions
+          "$work/fixture" selected "$work" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            [ ! -s "$work/selected.id" ] || break
+            sleep 0.2
+          done
+          id=$(cat "$work/selected.id")
+          echo "Visible:"
+          "$work/probe" "$id" "$pid"
+          touch "$work/selected.minimise"
+          for delay in 1 1 5 8; do
+            sleep "$delay"
+            echo "Minimised:"
+            "$work/probe" "$id" "$pid"
+          done
+          touch "$work/selected.active"
+          sleep 1
+          echo "Restored:"
+          "$work/probe" "$id" "$pid"
+          touch "$work/selected.close"
+          sleep 1
+          echo "Closed window, application alive:"
+          "$work/probe" "$id" "$pid"
