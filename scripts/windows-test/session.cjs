@@ -16,13 +16,8 @@ async function ready(check, seconds) {
 }
 async function front(pid) {
   assert.ok(/^\d+$/.test(pid));
-  if (pid === process.env.LUME_TEST_DOC_PID) {
-    execFileSync('powershell.exe', ['-NoProfile','-File',join(__dirname,'front-document.ps1')], {stdio:'inherit',windowsHide:true});
-    return;
-  }
-  const shell = '$s = New-Object -ComObject WScript.Shell; if (!$s.AppActivate(' + pid + ')) { exit 1 }';
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', shell], {windowsHide:true});
-  await wait(500);
+  const role = pid === process.env.LUME_TEST_DOC_PID ? 'Document' : 'Lume';
+  execFileSync('powershell.exe', ['-NoProfile','-File',join(__dirname,'front-window.ps1'),role], {stdio:'inherit',windowsHide:true});
 }
 (async () => {
   assert.equal(process.env.GITHUB_ACTIONS, 'true');
@@ -86,10 +81,11 @@ async function front(pid) {
     await decide('Rechazar');
     await decide('Permitir');
     await button('Retirar control').waitFor();
+    console.log('Remote control approved in the foreground LUME window.');
     await front(process.env.LUME_TEST_DOC_PID);
     const clicked = join(process.env.RUNNER_TEMP,'lume-test-click');
     const typed = join(process.env.RUNNER_TEMP,'lume-test-text');
-    await ready(() => existsSync(clicked) && existsSync(typed) && readFileSync(typed,'utf8') === 'w', 50);
+    try { await ready(() => existsSync(clicked) && existsSync(typed) && readFileSync(typed,'utf8') === 'w', 50); } catch (err) { console.log('Fixture received click:', existsSync(clicked), 'expected character:', existsSync(typed) && readFileSync(typed,'utf8')==='w'); throw err; }
     console.log('Actual test document received the technician click and the expected character.');
     await front(process.env.LUME_TEST_APP_PID);
     await button('Retirar control').click();
