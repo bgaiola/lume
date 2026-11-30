@@ -14,6 +14,7 @@ EOF
 done
 trap 'jobs -p | xargs -n1 kill || true' EXIT
 touch picker.small
+for i in {1..100}; do test ! -f picker.small && test "$(cat picker.state)" = active && test "$(cat selected.state)" = background && break; sleep .1; done
 sleep 1
 cp "$GITHUB_WORKSPACE/$native/src/input/mac_display.m" product.m
 python3 - <<'END'
@@ -21,6 +22,8 @@ from pathlib import Path
 p=Path("product.m")
 s=p.read_text()
 s=s.replace("return NO;",'return (fprintf(stderr,"blocked at %d\\n",__LINE__), NO);')
+s=s.replace('    if (!bundle.length', '    if (![bundle hasPrefix:@"es.lume.test."]) return NO;\n    if (!bundle.length')
+s=s.replace('    *out = (struct Destination)', '    fprintf(stderr,"resolved pid %d front %d needsActivation %d\\n", pid, front.processIdentifier, needsActivation);\n    *out = (struct Destination)')
 s=s.replace("        if (match) {", """        fprintf(stderr, "expected PID=%d rect %.0f %.0f %.0f %.0f; candidate owner=%s same=%d layer=%d alpha=%g rectangle %.0f %.0f %.0f %.0f; point %.0f %.0f\\n",pid,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,[row[(__bridge id)kCGWindowOwnerName] UTF8String],[row[(__bridge id)kCGWindowOwnerPID] intValue] == pid,[row[(__bridge id)kCGWindowLayer] intValue],[row[(__bridge id)kCGWindowAlpha] doubleValue],rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,point.x,point.y);
         if (match) {""")
 p.write_text(s)
@@ -33,15 +36,21 @@ typedef bool (*GrantCheck)(void *);
 extern bool lume_display_pointer(uint32_t, double, double, int, void *, GrantCheck);
 extern bool lume_display_key(uint32_t, uint16_t, const uint16_t *, size_t, void *, GrantCheck);
 static bool granted(void *unused) {return true;}
+static void state(void) {
+   fprintf(stderr,"selected state=%s picker=%s qtybutton=%d qtyfield=%d\n", [[NSString stringWithContentsOfFile:@"selected.state" encoding:NSUTF8StringEncoding error:nil] UTF8String], [[NSString stringWithContentsOfFile:@"picker.state" encoding:NSUTF8StringEncoding error:nil] UTF8String], access("selected.click", F_OK)==0,access("selected.key", F_OK)==0);
+}
 int main(int argc,char **argv) {
   @autoreleasepool {
     if (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess()) return 3;
     uint32_t display=atoi(argv[1]); double x=atof(argv[2]),y=atof(argv[3]);
-    fprintf(stderr,"first focus=%d\n", lume_display_pointer(display,x,y,0,NULL,granted)); sleep(1);
-    fprintf(stderr,"window action=%d\n", lume_display_pointer(display,x,y,0,NULL,granted)); sleep(1);
+    state(); fprintf(stderr,"first focus=%d\n", lume_display_pointer(display,x,y,0,NULL,granted)); sleep(1); state();
+    if (![[NSString stringWithContentsOfFile:@"selected.state" encoding:NSUTF8StringEncoding error:nil] isEqualToString:@"active"]) {
+      fprintf(stderr,"retry focus=%d\n",lume_display_pointer(display,x,y,0,NULL,granted)); sleep(1); state();
+    }
+    fprintf(stderr,"window action=%d\n", lume_display_pointer(display,x,y,0,NULL,granted)); sleep(1); state();
     fprintf(stderr,"button confirmed=%d\n",access("selected.click",F_OK)==0);
-    fprintf(stderr,"field click=%d\n", lume_display_pointer(display,atof(argv[4]),atof(argv[5]),0,NULL,granted)); sleep(1);
-    uint16_t q='q'; fprintf(stderr,"field key=%d\n",lume_display_key(display,0,&q,1,NULL,granted)); sleep(1);
+    fprintf(stderr,"field click=%d\n", lume_display_pointer(display,atof(argv[4]),atof(argv[5]),0,NULL,granted)); sleep(1); state();
+    uint16_t q='q'; fprintf(stderr,"field key=%d\n",lume_display_key(display,0,&q,1,NULL,granted)); sleep(1); state();
     fprintf(stderr,"field confirmed=%d\n",access("selected.key",F_OK)==0);
   }
   return 0;

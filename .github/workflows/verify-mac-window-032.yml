@@ -40,4 +40,5 @@ jobs:
           set -euo pipefail
           pnpm -w desktop:web
           native=apps/desktop/src-tauri
+          cargo test --locked --release --manifest-path "$native/Cargo.toml" --lib assistance::tests
           cargo run --locked --release --manifest-path "$native/Cargo.toml" --example macos-share-qa -- --isolated-test-mac
