@@ -39,6 +39,12 @@ s=s.replace('    if (down && up)', '    fprintf(stderr,"final same target %d\\n"
 s=s.replace('    if (!bundle.length', '    if (![bundle hasPrefix:@"es.lume.test."]) return NO;\n    if (!bundle.length')
 s=s.replace('        if (match) {','''        fprintf(stderr,"row for pointer %s bundle=%s, layer %i bounds %.0f %.0f %.0f %.0f target %i candidate %i expected window %.0f %.0f %.0f %.0f\\n",[row[(__bridge id)kCGWindowOwnerName] UTF8String],[[NSRunningApplication runningApplicationWithProcessIdentifier:owner].bundleIdentifier UTF8String],layer,rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,pid,owner,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height);
         if (match) {''')
+s=s.replace('    BOOL matches = ', '''    NSEvent *nativeMove = [NSEvent eventWithCGEvent:motion];
+    fprintf(stderr,"nativeMove id %ld at %.1f,%.1f expected %u\\n",(long)nativeMove.windowNumber,nativeMove.locationInWindow.x,nativeMove.locationInWindow.y,dest.window);
+    BOOL matches = ''')
+s=s.replace('            CGEventPostToPid(dest.pid, down);','''            NSEvent *nativeDown = [NSEvent eventWithCGEvent:down];
+            fprintf(stderr,"nativeDown id %ld at %.1f,%.1f expected %u\\n",(long)nativeDown.windowNumber,nativeDown.locationInWindow.x,nativeDown.locationInWindow.y,dest.window);
+            CGEventPostToPid(dest.pid, down);''')
 p.write_text(s)
 END
 cat > main.m <<'EOF'
@@ -69,6 +75,7 @@ int main(int argc,char **argv) {
     fprintf(stderr,"drawing click=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted,release)); sleep(1);
     fprintf(stderr,"drawing confirmed=%d\n",access("selected.drawing",F_OK)==0);
     for(int i=0;i<5;i++){
+       CGWarpMouseCursorPosition(CGPointMake(2,2));usleep(30000);
        unlink("selected.drawing");
        fprintf(stderr,"repeat drawing %d sent=%d\n", i, lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted,release)); usleep(240000);
        fprintf(stderr,"repeat drawing %d received=%d\n",i,!access("selected.drawing",F_OK));
