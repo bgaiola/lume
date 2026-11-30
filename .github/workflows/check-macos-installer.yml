@@ -1,0 +1,59 @@
+name: Build and check Lume 0.3.3 for Apple Silicon
+on:
+  push:
+    branches: [qa/macos-0.3.3-installer]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: macos-arm64
+      - run: pnpm install --frozen-lockfile
+      - name: Build customer app and confirm embedded support screen and architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          pnpm --filter @lume/desktop bundle --bundles app
+          app="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/bundle/macos/Lume.app"
+          test -f "$GITHUB_WORKSPACE/apps/web/dist/support/index.html"
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+          test "$version" = 0.3.3
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
+          ditto -c -k --norsrc --keepParent "$app" "$RUNNER_TEMP/Lume-0.3.3-arm64-app.zip"
+          shasum -a 256 "$RUNNER_TEMP/Lume-0.3.3-arm64-app.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-arm64-app-for-local-signing
+          path: ${{ runner.temp }}/Lume-0.3.3-arm64-app.zip
+          if-no-files-found: error
+          retention-days: 2
+      - name: Verify real window frames with synthetic content and normal macOS permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc scripts/qa/fixture-window-033.swift -o "$RUNNER_TEMP/fixture-window"
+          if ! "$RUNNER_TEMP/fixture-window" permissions; then
+            echo 'Screen Recording is unavailable to the runner; native content and focus changes remain unverified.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cargo build --locked --release --manifest-path apps/desktop/src-tauri/Cargo.toml -p lume-window-helper
+          swiftc scripts/qa/verify-colour-033.swift -o "$RUNNER_TEMP/verify-colour"
+          python3 scripts/qa/verify-window-033.py "$RUNNER_TEMP" "$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/lume-window-helper"
