@@ -78,3 +78,10 @@ model Session {
   // Drives the sweep that closes sessions nobody ever joined.
   @@index([status, expiresAt])
 }
+
+model UsedMagicLink {
+  digest    String   @id @db.Char(64)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}

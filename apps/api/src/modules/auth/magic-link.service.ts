@@ -1,11 +1,14 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { magicLinkTokenPayloadSchema, type MagicLinkTokenPayload } from '@lume/protocol';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { z } from 'zod';
 
 import { type AppConfig } from '../../common/config/app.config';
+
+const signedLink = magicLinkTokenPayloadSchema.extend({ exp: z.number().int().positive() });
 
 @Injectable()
 export class MagicLinkService {
@@ -26,7 +29,7 @@ export class MagicLinkService {
     });
   }
 
-  async verify(token: string): Promise<MagicLinkTokenPayload> {
+  async verify(token: string) {
     let raw: unknown;
     try {
       raw = await this.jwt.verifyAsync(token, {
@@ -35,10 +38,15 @@ export class MagicLinkService {
     } catch {
       throw new UnauthorizedException('Magic link is invalid or expired');
     }
-    const parsed = magicLinkTokenPayloadSchema.safeParse(raw);
+    const parsed = signedLink.safeParse(raw);
     if (!parsed.success || parsed.data.type !== 'magic-link') {
       throw new UnauthorizedException('Malformed magic-link payload');
     }
-    return parsed.data;
+    const { sub, nonce, exp } = parsed.data;
+    return {
+      email: sub,
+      digest: createHash('sha256').update(sub + ':' + nonce).digest('hex'),
+      expiresAt: new Date(exp * 1000),
+    };
   }
 }

@@ -46,14 +46,17 @@ export class AuthService {
   }
 
   async completeMagicLink(token: string): Promise<AuthSession> {
-    const payload = await this.magicLink.verify(token);
-
-    // Upsert keeps the magic-link flow idempotent: same email lands the
-    // same user record, never duplicates on retries.
-    const user = await this.prisma.user.upsert({
-      where: { email: payload.sub },
-      update: {},
-      create: { email: payload.sub },
+    const { email, digest, expiresAt: linkExpiry } = await this.magicLink.verify(token);
+    const user = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.usedMagicLink.createMany({
+        data: [{ digest, expiresAt: linkExpiry }],
+        skipDuplicates: true,
+      });
+      if (!claimed.count || linkExpiry <= new Date()) {
+        throw new UnauthorizedException('Magic link is invalid or expired');
+      }
+      await tx.usedMagicLink.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+      return tx.user.upsert({ where: { email }, update: {}, create: { email } });
     });
 
     const accessTokenPayload: AccessTokenPayload = accessTokenPayloadSchema.parse({

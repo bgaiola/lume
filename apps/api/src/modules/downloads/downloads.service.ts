@@ -158,7 +158,7 @@ export class DownloadsService {
       createdAt: new Date().toISOString(),
     };
     await mkdir(dirname(WAITLIST_FILE), { recursive: true });
-    await appendFile(WAITLIST_FILE, `${JSON.stringify(entry)}\n`, 'utf8');
-    this.logger.log(`waitlist: ${entry.email} wants ${entry.platform}`);
+    await appendFile(WAITLIST_FILE, `${JSON.stringify(entry)}\n`, { encoding: 'utf8', mode: 0o600 });
+    this.logger.log(`Waitlist registration for ${entry.platform}`);
   }
 }

@@ -57,6 +57,11 @@ try {
   assert.ok(url, 'local test mailbox');
   await panel.goto(url);
   await panel.waitForURL('**/dashboard');
+  const verification = await panel.request.post('http://localhost:3000/v1/auth/magic-link/callback', {
+    data: {token: new URL(url).searchParams.get('token')},
+  });
+  assert.equal(verification.status(), 401, 'The used sign-in link must require a new email.');
+
   await panel.goto('http://localhost:5173/session/new');
   const created = panel.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/sessions',
