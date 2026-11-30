@@ -28,7 +28,13 @@ jobs:
           $msi = Get-ChildItem package/*_es-ES.msi
           $install = Start-Process msiexec -ArgumentList @('/i', $msi.FullName, '/qn', '/norestart') -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
-          $fixture = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-STA','-File',(Resolve-Path 'scripts/windows-test/fixture.ps1').Path)
+          $fixtureExe = Join-Path $env:RUNNER_TEMP 'lume-test-document.exe'
+          Add-Type -Path (Resolve-Path 'scripts/windows-test/fixture.cs').Path -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly $fixtureExe -OutputType WindowsApplication
+          $fixture = Start-Process $fixtureExe -PassThru
+          $deadline = (Get-Date).AddSeconds(20)
+          while (!(Test-Path "$env:RUNNER_TEMP/lume-test-shown") -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+          if (!(Test-Path "$env:RUNNER_TEMP/lume-test-shown")) { throw 'Test document did not open' }
+          Write-Host 'Blank Windows document open.'
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9471'
           $exe = Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1
           $app = Start-Process $exe.FullName -PassThru

@@ -36,7 +36,17 @@ async function front(pid) {
     const button = name => page.getByRole('button', {name, exact:true});
     await front(process.env.LUME_TEST_APP_PID);
     await page.getByLabel('Código de sesión').fill(invite);
+    page.on('response', r => { if (new URL(r.url()).hostname === 'api.lumeapp.es') console.log('Support API response:', r.status()); });
+    page.on('requestfailed', r => console.log('Connection failed:', new URL(r.url()).hostname, r.failure()?.errorText));
     await button('Entrar').click();
+    const picker = page.locator('#share-window');
+    try {
+      await picker.waitFor({timeout:20000});
+    } catch(e) {
+      console.log('Support screen:', (await page.locator('h1, [role=alert]').allTextContents()).join(' ').replaceAll(invite,'[test invite]').slice(0,240));
+      throw e;
+    }
+    await button('Actualizar lista').click();
     const title = 'LUME QA blank test document';
     const option = page.locator('#share-window option').filter({hasText:title});
     await option.first().waitFor({state:'attached'});
