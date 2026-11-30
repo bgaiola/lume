@@ -3,7 +3,8 @@ on:
   push:
     branches: [qa/macos-0.3.0-installer]
 permissions:
-  contents: read
+  # Draft release downloads require repository push access.
+  contents: write
 jobs:
   package:
     runs-on: macos-15
