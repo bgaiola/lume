@@ -125,19 +125,36 @@ mod macos {
         let display_session = "ea42f517-1694-4773-850f-fc00a89382a8";
         let permission = "b454e2d1-b18f-4c42-a675-67a07528c7a1";
         let frame = |session: &str| assistance::share_frame(&source, session.into()).unwrap();
+        // WindowServer can publish a z-order change shortly after AppKit signals keyWindow.
+        // Any image in transit still has to belong to the approved red window.
+        let expect_pause = || {
+            let start = Instant::now();
+            loop {
+                let pixels = frame(window_session);
+                if pixels.is_empty() {
+                    break;
+                }
+                assert!(
+                    colour(&pixels, true),
+                    "Another window's pixels reached a window-only share"
+                );
+                assert!(
+                    start.elapsed() < Duration::from_secs(2),
+                    "WindowServer never paused the approved window"
+                );
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
         activate(&dir, "picker", "active", "active");
         assistance::begin_share(true, owner, &source, window_session.into(), window).unwrap();
-        assert!(frame(window_session).is_empty());
+        expect_pause();
         activate(&dir, "selected", "active", "active");
         wait(
             || colour(&frame(window_session), true),
             "First selected-window frame must be red",
         );
         activate(&dir, "selected", "sibling", "sibling");
-        assert!(
-            frame(window_session).is_empty(),
-            "A sibling window must remain private"
-        );
+        expect_pause();
         let count = assistance::share_displays().unwrap().len();
         println!("Available monitors: {count}");
         assert!(count > 0);
@@ -150,10 +167,7 @@ mod macos {
                 .is_err()
         );
         activate(&dir, "picker", "active", "active");
-        assert!(
-            frame(window_session).is_empty(),
-            "Rejected display selection must preserve window-only scope"
-        );
+        expect_pause();
         assistance::begin_display_share(true, &source, display_session.into(), display).unwrap();
         assert!(assistance::share_frame(&source, window_session.into()).is_err());
         assert_eq!(
@@ -189,7 +203,9 @@ mod macos {
             "Session ended"
         );
         assistance::begin_share(true, owner, &source, window_session.into(), window).unwrap();
-        println!("Selected monitor followed blue, red, blue. View-only consent and local stop verified.");
+        println!(
+            "Selected monitor followed blue, red, blue. View-only consent and local stop verified."
+        );
         activate(&dir, "selected", "minimise", "minimised");
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(14) {
@@ -204,13 +220,37 @@ mod macos {
             || colour(&frame(window_session), true),
             "The same red window must resume after 14 s",
         );
-        fs::write(dir.join("selected.close"), []).unwrap();
+        activate(&dir, "selected", "close", "closed");
+        fs::write(dir.join("selected.replacement"), []).unwrap();
+        wait(
+            || dir.join("selected.replacement-id").exists(),
+            "Replacement window did not open",
+        );
+        let replacement: u32 = fs::read_to_string(dir.join("selected.replacement-id"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(replacement, window);
+        // AppKit may keep a closed window's WindowServer identity until its application exits.
+        // While that identity is cached it must stay masked, including with a sibling in front.
+        for _ in 0..5 {
+            match assistance::share_frame(&source, window_session.into()) {
+                Ok(pixels) => assert!(
+                    pixels.is_empty(),
+                    "A replacement must never inherit the closed window's grant"
+                ),
+                Err(message) => assert!(message.starts_with("Session ended"), "{message}"),
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        fixtures.children[0].kill().unwrap();
+        fixtures.children[0].wait().unwrap();
         wait(
             || {
                 assistance::share_frame(&source, window_session.into())
                     .is_err_and(|e| e.starts_with("Session ended"))
             },
-            "A truly closed window must end its grant",
+            "Removing the window identity must end its grant",
         );
         println!("Window pause for 14 s and resume, selected display blue/red/blue, denial of input, invalid source and stop passed.");
     }
