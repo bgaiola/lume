@@ -1,6 +1,6 @@
 {
   "name": "@lume/desktop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Lume desktop technician panel (Tauri 2 shell around apps/web).",
   "type": "module",

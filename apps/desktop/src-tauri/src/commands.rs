@@ -10,6 +10,30 @@ fn local(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
+fn customer_window_focused(window: &WebviewWindow) -> Result<bool, String> {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+    }
+
+    let customer = window.hwnd().map_err(|_| "Customer window unavailable")?;
+    // The WebView2 child can have keyboard focus while its parent is the foreground window.
+    // SAFETY: GetForegroundWindow takes no arguments and returns a borrowed window handle.
+    let foreground = unsafe { GetForegroundWindow() };
+    if foreground.is_null() {
+        return Err("Foreground window unavailable".into());
+    }
+    Ok(foreground == customer.0)
+}
+
+#[cfg(not(windows))]
+fn customer_window_focused(window: &WebviewWindow) -> Result<bool, String> {
+    window.is_focused().map_err(|_| "Window focus unavailable".into())
+}
+
 #[tauri::command]
 pub fn share_windows(window: WebviewWindow) -> Result<Vec<Choice>, String> {
     local(&window)?;
@@ -24,7 +48,7 @@ pub fn begin_share(
 ) -> Result<(), String> {
     local(&window)?;
     assistance::begin_share(
-        window.is_focused().unwrap_or(false),
+        customer_window_focused(&window)?,
         std::process::id(),
         &state,
         session,
@@ -48,7 +72,7 @@ pub fn grant_control(
     id: String,
 ) -> Result<(), String> {
     local(&window)?;
-    assistance::grant_control(window.is_focused().unwrap_or(false), &state, session, id)
+    assistance::grant_control(customer_window_focused(&window)?, &state, session, id)
 }
 #[tauri::command]
 pub fn revoke_control(state: State<Assistance>, session: String) {
@@ -68,7 +92,7 @@ pub fn manual_input(
 ) -> Result<(), String> {
     local(&window)?;
     assistance::manual_input(
-        window.is_focused().unwrap_or(true),
+        customer_window_focused(&window)?,
         &state,
         session,
         id,
