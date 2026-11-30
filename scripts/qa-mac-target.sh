@@ -61,6 +61,12 @@ s=s.replace('            CGEventSetLocation(cg, dest.location);','''            
 s=s.replace('CGEventPostToPid(dest.pid, cg);','''if(getenv("QA_MODE") && !strcmp(getenv("QA_MODE"),"psn")){
                 ProcessSerialNumber psn={0,0};if(GetProcessForPID(dest.pid,&psn)==noErr)CGEventPostToPSN(&psn,cg);
             } else CGEventPostToPid(dest.pid,cg);''',1)
+import os
+s=s.replace('typedef bool (*GrantCheck)',(Path(os.environ['GITHUB_WORKSPACE'])/'scripts/qa-mac-move-receipt.m').read_text()+'\ntypedef bool (*GrantCheck)')
+s=s.replace('        const NSEventType downs[]', '''        const char *annotation=getenv("QA_MODE");
+        if(annotation && (!strcmp(annotation,"monitor-own-pid") || !strcmp(annotation,"monitor-source-tag")))
+            return trialAnnotation(dest,button,!strcmp(annotation,"monitor-own-pid"));
+        const NSEventType downs[]''')
 p.write_text(s)
 END
 cat > main.m <<'EOF'
@@ -92,8 +98,8 @@ int main(int argc,char **argv) {
     setenv("QA_WARP","1",1);
     fprintf(stderr,"drawing targeted warp=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
     fprintf(stderr,"drawing after warp=%d\n",access("selected.drawing",F_OK)==0);
-    char *modes[] = {"raw","carbon","native-unmodified","psn"};
-    for (int j=0;j<4;j++) {
+    char *modes[] = {"monitor-own-pid","monitor-source-tag"};
+    for (int j=0;j<2;j++) {
         char *mode = modes[j];
         setenv("QA_MODE",mode,1); unlink("selected.drawing");
         fprintf(stderr,"%s posted=%d\n",mode,lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);

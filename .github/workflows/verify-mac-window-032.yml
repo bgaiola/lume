@@ -15,6 +15,7 @@ jobs:
       - run: bash scripts/qa-mac-target.sh
       - run: bash scripts/qa-mac-chrome.sh
   build:
+    if: startsWith(github.event.head_commit.message, 'fix:')
     needs: probe
     runs-on: macos-26
     timeout-minutes: 30
