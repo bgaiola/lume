@@ -21,6 +21,7 @@ interface EndScreenProps {
  */
 const RETRYABLE: ReadonlySet<EndReason> = new Set([
   'capture-failed',
+  'media-revoked',
   'signaling-error',
   'ice-failed',
   'unknown',
@@ -40,13 +41,13 @@ const REASON_COPY: Record<EndReason, { title: string; subtitle: string }> = {
     subtitle: 'La compartición se ha detenido.',
   },
   'capture-failed': {
-    title: 'Lume ha perdido la imagen de la ventana.',
+    title: 'Lume ha perdido la imagen compartida.',
     subtitle:
-      'Comprueba que la ventana sigue abierta y que Lume tiene permiso para grabar la pantalla. Puedes volver a elegir la ventana mientras la sesión siga abierta.',
+      'Comprueba que la pantalla o la ventana sigue disponible y que Lume tiene permiso para grabar la pantalla.',
   },
   'media-revoked': {
-    title: 'Has revocado el permiso.',
-    subtitle: 'La compartición se ha detenido. Puedes cerrar esta pestaña.',
+    title: 'Se ha detenido la pantalla compartida.',
+    subtitle: 'Si quieres continuar, vuelve a elegir qué compartir.',
   },
   'signaling-error': {
     title: 'La sesión se ha interrumpido.',

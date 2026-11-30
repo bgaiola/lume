@@ -9,13 +9,6 @@ use std::io::{self, BufRead, Write};
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
     ShareWindows,
-    ShareDisplays,
-    BeginDisplayShare {
-        session: String,
-        #[serde(rename = "displayId")]
-        display_id: u32,
-        focused: bool,
-    },
     BeginShare {
         session: String,
         #[serde(rename = "windowId")]
@@ -46,9 +39,6 @@ enum Command {
 
 fn dispatch(command: Command, state: &Assistance, owner: u32) -> Result<Value, String> {
     match command {
-        Command::ShareDisplays => return Ok(json!(assistance::share_displays()?)),
-        Command::BeginDisplayShare { session, display_id, focused } =>
-            assistance::begin_display_share(focused, state, session, display_id)?,
         Command::ShareWindows => return Ok(json!(assistance::share_windows(owner)?)),
         Command::BeginShare {
             session,

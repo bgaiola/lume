@@ -29,12 +29,21 @@ let identity = "\(window.windowNumber) \(screenID.uint32Value)"
 try! Data(identity.utf8).write(to: work.appendingPathComponent(token + ".ids"), options: .atomic)
 var focusTimer: Timer?
 focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
+    let replacement = work.appendingPathComponent(token + ".replacement")
+    if FileManager.default.fileExists(atPath: replacement.path) {
+        try? FileManager.default.removeItem(at: replacement)
+        app.activate(ignoringOtherApps: true)
+        sibling.makeKeyAndOrderFront(nil)
+        try? Data(String(sibling.windowNumber).utf8)
+            .write(to: work.appendingPathComponent(token + ".replacement-id"), options: .atomic)
+    }
     guard window != nil else { return }
     let close = work.appendingPathComponent(token + ".close")
     if FileManager.default.fileExists(atPath: close.path) {
         try? FileManager.default.removeItem(at: close)
         window.close()
         window = nil
+        try? Data("closed".utf8).write(to: state, options: .atomic)
         return
     }
     let minimise = work.appendingPathComponent(token + ".minimise")

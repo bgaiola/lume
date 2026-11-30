@@ -31,9 +31,13 @@ try {
     const jpeg = await (await new Promise((r) => image.toBlob(r, 'image/jpeg'))).arrayBuffer();
     let frame = 0;
     window.nativeEnds = 0;
+    window.nativeStarts = [];
     window.mode = 'intermittent';
     window.lumeDesktop = {
-      async invoke(name) {
+      async invoke(name, args) {
+        if (name === 'share_displays') return [{ id: 24, title: 'Prueba' }];
+        if (name === 'begin_share' || name === 'begin_display_share')
+          window.nativeStarts.push({ name, ...args });
         if (name === 'end_share') window.nativeEnds++;
         if (name !== 'share_frame') return;
         frame++;
@@ -45,8 +49,8 @@ try {
         return window.mode === 'fallback' ? Array.from(new Uint8Array(jpeg)) : jpeg;
       },
     };
-    const { openWindowShare } = await import('/desktop-share.js');
-    window.openTestShare = () => openWindowShare(17);
+    const { openNativeShare } = await import('/desktop-share.js');
+    window.openTestShare = (source = { kind: 'window', id: 17 }) => openNativeShare(source);
     window.share = await window.openTestShare();
     window.track = window.share.stream.getVideoTracks()[0];
     window.ended = 0;
@@ -97,6 +101,26 @@ try {
     'local stop is immediate during recovery',
   );
   assert.equal(await page.evaluate(() => window.share.captureFailed), false);
+  const monitor = await page.evaluate(async () => {
+    const before = window.nativeEnds;
+    window.mode = 'ok';
+    window.share = await window.openTestShare({ kind: 'display', id: 24 });
+    const [track] = window.share.stream.getVideoTracks();
+    const start = window.nativeStarts.at(-1);
+    const result = { kind: window.share.kind, start, before, track: track.readyState };
+    window.share.stop();
+    return { ...result, stopped: track.readyState, ends: window.nativeEnds };
+  });
+  assert.equal(monitor.kind, 'display');
+  assert.deepEqual(monitor.start, {
+    name: 'begin_display_share',
+    session: monitor.start.session,
+    displayId: 24,
+  });
+  assert.ok(monitor.start.session);
+  assert.equal(monitor.track, 'live');
+  assert.equal(monitor.stopped, 'ended');
+  assert.equal(monitor.ends, monitor.before + 1);
   console.log(
     'PASS: WebKit recovers a dropped frame, distinguishes a black window from a paused one, ends prolonged loss and stops on request.',
   );

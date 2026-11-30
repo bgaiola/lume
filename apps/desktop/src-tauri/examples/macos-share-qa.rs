@@ -189,7 +189,9 @@ mod macos {
             "Session ended"
         );
         assistance::begin_share(true, owner, &source, window_session.into(), window).unwrap();
-        println!("Selected monitor followed blue, red, blue. View-only consent and local stop verified.");
+        println!(
+            "Selected monitor followed blue, red, blue. View-only consent and local stop verified."
+        );
         activate(&dir, "selected", "minimise", "minimised");
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(14) {
@@ -204,13 +206,37 @@ mod macos {
             || colour(&frame(window_session), true),
             "The same red window must resume after 14 s",
         );
-        fs::write(dir.join("selected.close"), []).unwrap();
+        activate(&dir, "selected", "close", "closed");
+        fs::write(dir.join("selected.replacement"), []).unwrap();
+        wait(
+            || dir.join("selected.replacement-id").exists(),
+            "Replacement window did not open",
+        );
+        let replacement: u32 = fs::read_to_string(dir.join("selected.replacement-id"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_ne!(replacement, window);
+        // AppKit may keep a closed window's WindowServer identity until its application exits.
+        // While that identity is cached it must stay masked, including with a sibling in front.
+        for _ in 0..5 {
+            match assistance::share_frame(&source, window_session.into()) {
+                Ok(pixels) => assert!(
+                    pixels.is_empty(),
+                    "A replacement must never inherit the closed window's grant"
+                ),
+                Err(message) => assert!(message.starts_with("Session ended"), "{message}"),
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        fixtures.children[0].kill().unwrap();
+        fixtures.children[0].wait().unwrap();
         wait(
             || {
                 assistance::share_frame(&source, window_session.into())
                     .is_err_and(|e| e.starts_with("Session ended"))
             },
-            "A truly closed window must end its grant",
+            "Removing the window identity must end its grant",
         );
         println!("Window pause for 14 s and resume, selected display blue/red/blue, denial of input, invalid source and stop passed.");
     }
