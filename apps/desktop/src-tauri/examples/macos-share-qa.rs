@@ -385,6 +385,13 @@ mod macos {
                 || dir.join("selected.key").is_file(),
                 "AppKit must receive the typed character in the synthetic field",
             );
+            attempt(permission, click(4)).unwrap();
+            wait(
+                || dir.join("selected.drawing").is_file(),
+                "A custom drawing view must receive the real mouse event",
+            );
+            attempt(permission, click(2)).unwrap();
+            thread::sleep(Duration::from_millis(200));
             fs::write(dir.join("selected.outside"), []).unwrap();
             wait(
                 || {

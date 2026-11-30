@@ -29,10 +29,18 @@ final class QAButton: NSObject {
 }
 let buttonHandler = QAButton()
 let button = NSButton(title: "Test", target: buttonHandler, action: #selector(QAButton.clicked(_:)))
+final class DrawingSurface: NSView {
+    override func mouseDown(with event: NSEvent) {
+        try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".drawing"), options: .atomic)
+    }
+}
+let drawing = DrawingSurface()
 let field = NSTextField(string: "")
 let content = window.contentView!
 button.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.42, width: 90, height: 28)
 field.frame = NSRect(x: content.bounds.width * 0.22, y: content.bounds.height * 0.60, width: 120, height: 28)
+drawing.frame = NSRect(x: content.bounds.width * 0.48, y: content.bounds.height * 0.36, width: 96, height: 96)
+content.addSubview(drawing)
 content.addSubview(button)
 content.addSubview(field)
 let fieldObservation = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: nil) { _ in
@@ -48,7 +56,7 @@ func onDisplay(_ view: NSView) -> String {
     return "\((point.x - screen.frame.minX) / (screen.frame.width - 1)) \((screen.frame.maxY - point.y) / (screen.frame.height - 1))"
 }
 func savePoints() {
-    try? Data((onDisplay(button) + " " + onDisplay(field)).utf8)
+    try? Data((onDisplay(button) + " " + onDisplay(field) + " " + onDisplay(drawing)).utf8)
         .write(to: work.appendingPathComponent(token + ".points"), options: .atomic)
 }
 savePoints()
