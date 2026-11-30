@@ -23,7 +23,7 @@ mkdir -p "$ui"
 cp "$here"/{main.cjs,preload.cjs,package.json} "$ui/"
 cp "$root/apps/desktop/src-tauri/icons/128x128.png" "$app/icon.png"
 if [[ -z "${LUME_LINUX_HELPER:-}" ]]; then
-  cargo build --manifest-path "$root/apps/desktop/src-tauri/Cargo.toml" --locked --release --bin lume-window-helper --features linux-helper
+  cargo build --manifest-path "$root/apps/desktop/src-tauri/Cargo.toml" --locked --release --package lume-window-helper
 fi
 install -m 755 "${LUME_LINUX_HELPER:-$root/apps/desktop/src-tauri/target/release/lume-window-helper}" "$ui/lume-window-helper"
 cp -R "$root/apps/web/dist" "$ui/web"

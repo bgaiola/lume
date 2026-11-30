@@ -1,19 +1,16 @@
 [package]
 name = "lume-desktop"
 default-run = "lume-desktop"
-version = "0.2.1"
+version = "0.2.2"
 description = "Lume desktop technician panel"
 authors = ["Lume"]
 edition = "2021"
 rust-version = "1.77"
 
-[features]
-linux-helper = []
-
-[[bin]]
-name = "lume-window-helper"
-path = "src/bin/lume-window-helper.rs"
-required-features = ["linux-helper"]
+[workspace]
+members = ["linux-helper"]
+default-members = ["."]
+resolver = "2"
 
 [lib]
 name = "lume_desktop_lib"
@@ -25,8 +22,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-base64 = "0.22"
 thiserror = "2"
 # Cross-platform screen capture. xcap selects ScreenCaptureKit (macOS),
 # Direct3D 11 / DXGI (Windows) and X11/PipeWire (Linux) under one API.
