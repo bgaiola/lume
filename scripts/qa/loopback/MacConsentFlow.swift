@@ -47,13 +47,12 @@ final class MacConsentFlow: XCTestCase {
         let share = app.buttons["Compartir pantalla"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 5) && share.isEnabled)
         share.click()
-        let stop = app.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@ OR title CONTAINS[c] %@", "Finalizar compartición", "Finalizar compartición")).firstMatch
-        let sharing = app.staticTexts.matching(NSPredicate(format:"label CONTAINS[c] %@ OR value CONTAINS[c] %@", "Pantalla compartida", "Pantalla compartida")).firstMatch
-        let deadline = Date().addingTimeInterval(25)
-        while Date() < deadline && !(stop.exists || sharing.exists || FileManager.default.fileExists(atPath: marker("connected").path)) {
+        let stop = app.buttons["Finalizar compartición"].firstMatch
+        let until = Date().addingTimeInterval(25)
+        while Date() < until && !FileManager.default.fileExists(atPath: marker("customer-joined").path) && !stop.exists {
             Thread.sleep(forTimeInterval: 0.25)
         }
-        XCTAssertTrue(stop.exists || sharing.exists || FileManager.default.fileExists(atPath: marker("connected").path), "The QA customer app did not start sharing. " + String(app.debugDescription.prefix(4000)))
+        XCTAssertTrue(stop.exists || FileManager.default.fileExists(atPath: marker("customer-joined").path), "After choosing the display the customer did not join. " + String(app.debugDescription.prefix(4000)))
         try show("selected")
         waitForFile("red-seen", seconds: 50)
         try show("alternate")

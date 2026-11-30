@@ -38,7 +38,7 @@ const apiServer=createServer((req,res)=>{const origin=req.headers.origin;
  let data;
  if(u==='/v1/sessions/'+code+'/info' && req.method==='GET') data=info;
  else if(u==='/v1/sessions/'+code+'/host-token' && req.headers.authorization==='Bearer qa-viewer' && req.method==='POST')data={hostToken:host,hostTokenExpiresAt:expiresAt,iceServers,signalingUrl:signal,joinUrl};
- else if(u==='/v1/sessions/'+code+'/join' && req.method==='POST'){data={joinToken:guest,session:info,iceServers,signalingUrl:signal};joined=true;}
+ else if(u==='/v1/sessions/'+code+'/join' && req.method==='POST'){data={joinToken:guest,session:info,iceServers,signalingUrl:signal};joined=true;void mark("customer-joined");}
  else if(u==='/health')data={ok:true};
  else {res.writeHead(404);return res.end();}
  res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));
