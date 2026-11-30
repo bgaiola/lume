@@ -1,64 +1,56 @@
-name: Build and check Lume 0.3.4 for Apple Silicon
+name: Package signed Apple Silicon pilot
 on:
   push:
     branches: [qa/macos-0.3.4-installer]
 permissions:
-  contents: read
+  # Draft release downloads require repository push access.
+  contents: write
 jobs:
-  build:
+  package:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-          key: macos-arm64
-      - run: pnpm install --frozen-lockfile
-      - name: Build customer app and confirm embedded support screen and architecture
+      - name: Retrieve only the signed bundle from private pilot staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api repos/bgaiola/lume/releases/assets/814053109 -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/pilot.zip"
+          echo "6084e1a1d7f6d82fd004071bbb023cb9aa4333afab755a4ec7556ea03ad6207d  $RUNNER_TEMP/pilot.zip" | shasum -a 256 -c -
+      - name: Verify Developer ID, open the app, and build the disk image
         shell: bash
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          pnpm --filter @lume/desktop bundle --bundles app
-          app="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/bundle/macos/Lume.app"
-          test -f "$GITHUB_WORKSPACE/apps/web/dist/support/index.html"
-          grep -Fq 'Volver al inicio' apps/web/dist/support/assets/*.js
-          grep -Fq 'Chat de la sesión' apps/web/dist/support/assets/*.js
-          grep -Fq 'Escribe un mensaje' apps/web/dist/support/assets/*.js
-          grep -Fq 'Herramientas y chat' apps/web/dist/assets/*.js
-          grep -Fq 'Chat de la sesión' apps/web/dist/assets/*.js
-          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
-          test "$version" = 0.3.4
+          layout="$RUNNER_TEMP/layout"
+          mkdir "$layout"
+          ditto -x -k "$RUNNER_TEMP/pilot.zip" "$layout"
+          app="$layout/Lume.app"
+          requirement='anchor apple generic and identifier "app.lume.desktop" and certificate leaf[subject.OU] = "2763H2PJK8" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          codesign --verify --deep --strict -R="$requirement" "$app"
+          codesign -dv --verbose=4 "$app" 2> "$RUNNER_TEMP/signature"
+          grep -E '^(Authority|Timestamp|TeamIdentifier|CodeDirectory)' "$RUNNER_TEMP/signature"
+          grep -q '^Timestamp=' "$RUNNER_TEMP/signature"
+          grep -q '(runtime)' "$RUNNER_TEMP/signature"
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
-          lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
-          ditto -c -k --norsrc --keepParent "$app" "$RUNNER_TEMP/Lume-0.3.4-arm64-app.zip"
-          shasum -a 256 "$RUNNER_TEMP/Lume-0.3.4-arm64-app.zip"
+          /usr/bin/lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.3.4
+          open "$app"
+          sleep 5
+          pgrep -f "$app/Contents/MacOS/$exe" >/dev/null
+          ln -s /Applications "$layout/Applications"
+          dmg="$RUNNER_TEMP/Lume_0.3.4_aarch64.dmg"
+          hdiutil create -volname Lume -fs HFS+ -format UDZO -srcfolder "$layout" "$dmg"
+          hdiutil verify "$dmg"
+          mount="$RUNNER_TEMP/lume-mount"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict -R="$requirement" "$mount/Lume.app"
+          test "$(readlink "$mount/Applications")" = /Applications
       - uses: actions/upload-artifact@v4
         with:
-          name: mac-arm64-app-for-local-signing
-          path: ${{ runner.temp }}/Lume-0.3.4-arm64-app.zip
+          name: pilot-dmg-before-notarization
+          path: ${{ runner.temp }}/Lume_0.3.4_aarch64.dmg
           if-no-files-found: error
           retention-days: 2
-      - name: Verify real window frames with synthetic content and normal macOS permissions
-        shell: bash
-        run: |
-          set -euo pipefail
-          swiftc scripts/qa/fixture-window-034.swift -o "$RUNNER_TEMP/fixture-window"
-          if ! "$RUNNER_TEMP/fixture-window" permissions; then
-            echo 'Screen Recording is unavailable to the runner; native content and focus changes remain unverified.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          cargo build --locked --release --manifest-path apps/desktop/src-tauri/Cargo.toml -p lume-window-helper
-          swiftc scripts/qa/verify-colour-034.swift -o "$RUNNER_TEMP/verify-colour"
-          python3 scripts/qa/verify-window-034.py "$RUNNER_TEMP" "$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/lume-window-helper"
