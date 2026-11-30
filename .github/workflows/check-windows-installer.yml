@@ -1,0 +1,30 @@
+name: Verify published Windows installer
+on:
+  push:
+    branches: [qa/desktop-0.3.0-installer]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the published MSI
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'Lume_0.3.0_x64_en-US.msi'
+          Invoke-WebRequest 'https://github.com/bgaiola/lume/releases/download/desktop-v0.3.0/Lume_0.3.0_x64_en-US.msi' -OutFile $path
+          if ((Get-FileHash $path -Algorithm SHA256).Hash -ne 'f3a099b13caf2c22d7448de56772cfae24d5d068f2b210f34fb137091bb1cf5b') { throw 'Installer digest mismatch' }
+          $result = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$path`" /qn /norestart"
+          if ($result.ExitCode -notin 0,3010) { throw "Install failed: $($result.ExitCode)" }
+          $exe = Get-ChildItem "$env:ProgramFiles\Lume","$env:LOCALAPPDATA\Lume","${env:ProgramFiles(x86)}\Lume" -Recurse -Filter '*.exe' -ErrorAction SilentlyContinue | Where-Object Name -Match '^lume(-desktop)?\.exe$' | Select-Object -First 1
+          if (-not $exe) { throw 'Installed executable missing' }
+          "LUME_TEST_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Exercise the installed app with a local test window
+        shell: pwsh
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP\lume-ui-test" --no-audit --no-fund --ignore-scripts playwright-core@1.60.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NODE_PATH = "$env:RUNNER_TEMP\lume-ui-test\node_modules"
+          node scripts/qa-windows-installer.cjs
