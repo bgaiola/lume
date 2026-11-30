@@ -206,15 +206,12 @@ mod macos {
         let attempt = |nonce: &str, event| {
             assistance::manual_input(false, &source, display_session.into(), nonce.into(), event)
         };
-        let points: Vec<f64> = fs::read_to_string(dir.join("selected.points"))
-            .unwrap()
-            .split_whitespace()
-            .map(|p| p.parse().unwrap())
-            .collect();
-        let click = |index: usize| ManualEvent::Click {
-            x: points[index],
-            y: points[index + 1],
-            button: MouseButton::Left,
+        let points = || -> Vec<f64> {
+            fs::read_to_string(dir.join("selected.points")).unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect()
+        };
+        let click = |index: usize| {
+            let at = points();
+            ManualEvent::Click {x: at[index], y: at[index + 1], button: MouseButton::Left}
         };
         let grant =
             assistance::grant_control(true, &source, display_session.into(), permission.into());
@@ -264,8 +261,8 @@ mod macos {
             attempt(
                 permission,
                 ManualEvent::Move {
-                    x: points[0],
-                    y: points[1],
+                    x: points()[0],
+                    y: points()[1],
                 },
             )
             .unwrap();
@@ -310,6 +307,19 @@ mod macos {
                 || !dir.join("selected.sheet-open").exists(),
                 "Only the fixture dismisses its synthetic sheet",
             );
+            fs::write(dir.join("selected.zoom"), []).unwrap();
+            wait(|| fs::read_to_string(dir.join("selected.zoomed")).ok().as_deref() == Some("true"), "AppKit must maximise its window");
+            attempt(permission, click(0)).unwrap();
+            wait(|| dir.join("selected.click").is_file(), "The maximised window must receive a click");
+            fs::remove_file(dir.join("selected.click")).unwrap();
+            fs::write(dir.join("selected.fullscreen-switch"), []).unwrap();
+            wait(|| dir.join("selected.fullscreen").is_file(), "AppKit must enter a real full-screen Space");
+            attempt(permission, click(0)).unwrap();
+            wait(|| dir.join("selected.click").is_file(), "The full-screen window must receive a click");
+            fs::remove_file(dir.join("selected.click")).unwrap();
+            fs::write(dir.join("selected.fullscreen-switch"), []).unwrap();
+            wait(|| !dir.join("selected.fullscreen").exists(), "AppKit must leave full screen");
+            println!("AppKit maximised and full-screen windows received the test click.");
             fs::write(dir.join("picker.large"), []).unwrap();
             assistance::revoke_control(&source, display_session.into());
             assert!(attempt(permission, click(0)).is_err());

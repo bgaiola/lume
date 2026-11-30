@@ -5,7 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/qa-mac-target.sh
   build:
+    needs: probe
     runs-on: macos-26
     timeout-minutes: 30
     steps:

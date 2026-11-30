@@ -7,13 +7,15 @@ let token = CommandLine.arguments[1]
 let work = URL(fileURLWithPath: CommandLine.arguments[2])
 let marker = work.appendingPathComponent(token + ".active")
 let state = work.appendingPathComponent(token + ".state")
+let harness = getppid()
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 var window: NSWindow! = NSWindow(contentRect: NSRect(x: 90, y: 120, width: 560, height: 330),
-                      styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
 guard let screen = NSScreen.main,
       let screenID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { exit(2) }
 window.setFrame(screen.visibleFrame.insetBy(dx: 12, dy: 12), display: true)
+window.collectionBehavior = [.fullScreenPrimary]
 window.title = "LUME QA " + token
 window.isReleasedWhenClosed = false
 window.backgroundColor = token == "selected"
@@ -45,10 +47,21 @@ func onDisplay(_ view: NSView) -> String {
     let point = window.convertPoint(toScreen: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
     return "\((point.x - screen.frame.minX) / (screen.frame.width - 1)) \((screen.frame.maxY - point.y) / (screen.frame.height - 1))"
 }
-try! Data((onDisplay(button) + " " + onDisplay(field)).utf8)
-    .write(to: work.appendingPathComponent(token + ".points"), options: .atomic)
+func savePoints() {
+    try? Data((onDisplay(button) + " " + onDisplay(field)).utf8)
+        .write(to: work.appendingPathComponent(token + ".points"), options: .atomic)
+}
+savePoints()
+let entered = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: nil) { _ in
+    savePoints()
+    try? Data("expanded".utf8).write(to: work.appendingPathComponent(token + ".fullscreen"), options: .atomic)
+}
+let exited = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: nil) { _ in
+    savePoints()
+    try? FileManager.default.removeItem(at: work.appendingPathComponent(token + ".fullscreen"))
+}
 let sibling = NSWindow(contentRect: NSRect(x: 90, y: 120, width: 560, height: 330),
-                       styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+                       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
 sibling.title = "LUME QA sibling"
 sibling.backgroundColor = .systemGreen
 sibling.isReleasedWhenClosed = false
@@ -57,6 +70,7 @@ let identity = "\(window.windowNumber) \(screenID.uint32Value)"
 try! Data(identity.utf8).write(to: work.appendingPathComponent(token + ".ids"), options: .atomic)
 var focusTimer: Timer?
 focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
+    if getppid() != harness { app.terminate(nil); return }
     func consume(_ action: String) -> Bool {
         let signal = work.appendingPathComponent(token + "." + action)
         guard FileManager.default.fileExists(atPath: signal.path) else { return false }
@@ -69,11 +83,18 @@ focusTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in
         window.makeKeyAndOrderFront(nil)
     }
     if consume("large"), let window { window.setFrame(screen.visibleFrame.insetBy(dx: 12, dy: 12), display: true) }
+    if consume("zoom"), let window {
+        window.zoom(nil)
+        savePoints()
+        try? Data(String(window.isZoomed).utf8).write(to: work.appendingPathComponent(token + ".zoomed"), options: .atomic)
+    }
+    if consume("fullscreen-switch"), let window { window.toggleFullScreen(nil) }
     if consume("outside"), let window {
         var rect = screen.visibleFrame.insetBy(dx: 12, dy: 12)
-        rect.origin.x = screen.frame.minX - 100
+        rect.origin.x = screen.frame.minX - rect.width * 0.65
         window.setFrame(rect, display: true)
-        let outside = !screen.frame.contains(window.frame)
+        let focusedField = window.convertToScreen(field.convert(field.bounds, to: nil))
+        let outside = !screen.frame.intersects(focusedField) && screen.frame.intersects(window.frame)
         try? Data((outside ? "outside" : "inside").utf8).write(to: work.appendingPathComponent(token + ".placement"), options: .atomic)
     }
     if consume("restore"), let window {
