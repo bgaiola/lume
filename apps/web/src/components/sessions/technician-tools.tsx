@@ -4,12 +4,14 @@ import {
   type AssistanceMessage,
   type ManualInput,
 } from '@lume/protocol';
+import { Camera, MousePointer2, Video } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 import { recordVideo, saveFile, snapshot } from './local-media';
 
 type Grant = { id: string; active: boolean };
 type Grants = Partial<Record<AssistanceKind, Grant>>;
+const toolIcons = { control: MousePointer2, capture: Camera, record: Video };
 const labels = {
   control: 'Solicitar control',
   capture: 'Capturar pantalla',
@@ -278,9 +280,10 @@ export function TechnicianTools({
   }
   return (
     <div aria-label="Herramientas de asistencia" className="space-y-2 border-t border-line py-2">
-      <div className="flex flex-wrap gap-2">
+      <div className="grid gap-2">
         {(['control', 'capture', 'record'] as const).map((kind) => {
           const grant = grants.current[kind];
+          const Icon = toolIcons[kind];
           const disabled =
             ready === null ||
             (kind === 'control' && !ready) ||
@@ -299,8 +302,11 @@ export function TechnicianTools({
               key={kind}
               disabled={disabled}
               onClick={() => request(kind)}
-              className="border border-line px-4 py-2 text-sm focus-visible:outline disabled:opacity-50"
+              className={
+                grant?.active ? 'action-stop justify-start' : 'action-secondary justify-start'
+              }
             >
+              <Icon size={17} aria-hidden />
               {text}
             </button>
           );

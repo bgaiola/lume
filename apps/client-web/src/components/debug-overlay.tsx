@@ -34,11 +34,19 @@ export function DebugOverlay({ client }: DebugOverlayProps): JSX.Element {
         const report = await pc.getStats();
         let outboundCodecId: string | null = null;
         let codecMime: string | null = null;
-        report.forEach((stat: { type?: string; kind?: string; codecId?: string; mimeType?: string; id?: string }) => {
-          if (stat.type === 'outbound-rtp' && stat.kind === 'video') {
-            outboundCodecId = stat.codecId ?? null;
-          }
-        });
+        report.forEach(
+          (stat: {
+            type?: string;
+            kind?: string;
+            codecId?: string;
+            mimeType?: string;
+            id?: string;
+          }) => {
+            if (stat.type === 'outbound-rtp' && stat.kind === 'video') {
+              outboundCodecId = stat.codecId ?? null;
+            }
+          },
+        );
         if (outboundCodecId) {
           report.forEach((stat: { type?: string; mimeType?: string; id?: string }) => {
             if (stat.type === 'codec' && stat.id === outboundCodecId) {
@@ -69,7 +77,7 @@ export function DebugOverlay({ client }: DebugOverlayProps): JSX.Element {
   const rtt = snapshot.bitrate?.rttMs;
 
   return (
-    <div className="fixed right-3 top-3 z-50 rounded-lg border border-white/10 bg-black/70 px-3 py-2 font-mono text-xs leading-relaxed text-white backdrop-blur-sm">
+    <div className="fixed right-3 top-3 z-50 border border-white/10 bg-black/70 px-3 py-2 font-mono text-xs leading-relaxed text-white backdrop-blur-sm">
       <div>
         <span className="text-white/50">codec </span>
         <span>{snapshot.codec ?? '...'}</span>
@@ -88,4 +96,3 @@ export function DebugOverlay({ client }: DebugOverlayProps): JSX.Element {
     </div>
   );
 }
-

@@ -5,7 +5,6 @@ import { LumeMark } from '../lume-mark';
 
 import { COMPANY } from '@/lib/company';
 
-
 /**
  * Bloques con los que se componen los documentos legales.
  *
@@ -55,7 +54,7 @@ export function LegalDocPage({ doc }: { doc: LegalDocument }): JSX.Element {
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-6 py-5">
           <a href="/" className="flex items-center gap-2.5">
             <LumeMark size={28} />
-            <span className="font-display text-lg italic">Lume</span>
+            <span className="font-semibold text-lg">Lume</span>
           </a>
           <a
             href="/"
@@ -71,7 +70,7 @@ export function LegalDocPage({ doc }: { doc: LegalDocument }): JSX.Element {
         <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-lime">
           Información legal
         </p>
-        <h1 className="mt-3 font-display text-3xl italic leading-tight sm:text-4xl">{doc.title}</h1>
+        <h1 className="mt-3 font-semibold text-3xl leading-tight sm:text-4xl">{doc.title}</h1>
         <p className="mt-4 text-sm leading-relaxed text-ink-secondary">{doc.intro}</p>
         <p className="mt-2 font-mono text-[11px] text-ink-tertiary">
           Última actualización: {COMPANY.lastUpdated}
@@ -80,7 +79,7 @@ export function LegalDocPage({ doc }: { doc: LegalDocument }): JSX.Element {
         <div className="mt-10 space-y-10">
           {doc.sections.map((section, i) => (
             <section key={section.title} className="scroll-mt-24" id={`s${i + 1}`}>
-              <h2 className="font-display text-xl italic leading-snug text-ink-primary sm:text-2xl">
+              <h2 className="font-semibold text-xl leading-snug text-ink-primary sm:text-2xl">
                 {i + 1}. {section.title}
               </h2>
               <div className="mt-4 space-y-4">
@@ -109,7 +108,7 @@ function renderBlock(block: LegalBlock): ReactNode {
 
   if (block.type === 'note') {
     return (
-      <div className="rounded-xl border border-line bg-surface-base px-5 py-4">
+      <div className="border border-line bg-surface-base px-5 py-4">
         <p className="text-sm leading-relaxed text-ink-secondary">{block.text}</p>
       </div>
     );
@@ -120,7 +119,7 @@ function renderBlock(block: LegalBlock): ReactNode {
       <ul className="space-y-2 pl-1">
         {block.items.map((item, i) => (
           <li key={i} className="flex gap-3 text-sm leading-relaxed text-ink-secondary">
-            <span aria-hidden className="mt-[0.55rem] h-1 w-1 shrink-0 rounded-full bg-lime" />
+            <span aria-hidden className="mt-[0.55rem] h-1 w-1 shrink-0 bg-lime" />
             <span>{item}</span>
           </li>
         ))}
@@ -133,7 +132,9 @@ function renderBlock(block: LegalBlock): ReactNode {
       <ol className="space-y-2 pl-1">
         {block.items.map((item, i) => (
           <li key={i} className="flex gap-3 text-sm leading-relaxed text-ink-secondary">
-            <span aria-hidden className="font-mono text-xs text-lime">{i + 1}.</span>
+            <span aria-hidden className="font-mono text-xs text-lime">
+              {i + 1}.
+            </span>
             <span>{item}</span>
           </li>
         ))}
@@ -142,7 +143,7 @@ function renderBlock(block: LegalBlock): ReactNode {
   }
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-line">
+    <div className="overflow-x-auto border border-line">
       <table className="w-full min-w-[34rem] border-collapse text-left text-sm">
         <thead>
           <tr className="bg-surface-base">

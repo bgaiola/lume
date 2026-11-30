@@ -1,12 +1,7 @@
 import { type SessionInfoResponse } from '@lume/protocol';
 import { normalizeSessionCode } from '@lume/shared';
-import {
-  LumeClient,
-  type LumeDisconnectReason,
-  type LumePeerState,
-} from '@lume/webrtc';
+import { LumeClient, type LumeDisconnectReason, type LumePeerState } from '@lume/webrtc';
 import { useEffect, useMemo, useRef, useState } from 'react';
-
 
 import { CodeEntry } from './components/code-entry';
 import { CookieConsentBanner } from './components/cookie-consent-banner';
@@ -16,6 +11,7 @@ import { EndScreen } from './components/end-screen';
 import { InvalidCodeScreen } from './components/invalid-code-screen';
 import { LandingPage } from './components/landing-page';
 import { LegalDocPage, resolveLegalDoc } from './components/legal';
+import { LumeMark } from './components/lume-mark';
 import { SharingScreen } from './components/sharing-screen';
 import { canShareScreen, UnsupportedBrowserScreen } from './components/unsupported-browser-screen';
 import { WelcomeScreen } from './components/welcome-screen';
@@ -118,7 +114,10 @@ export function App() {
         native.current = await openWindowShare(windowId);
         stream = native.current.stream;
       } else {
-        stream = await navigator.mediaDevices.getDisplayMedia({video: {displaySurface: 'monitor'}, audio: false});
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: 'monitor' },
+          audio: false,
+        });
       }
     } catch (err) {
       const message =
@@ -160,7 +159,11 @@ export function App() {
       setActiveClient(null);
     });
 
-    try { await client.connect(); } catch { client.disconnect('signaling-error', 'No se ha podido conectar.'); }
+    try {
+      await client.connect();
+    } catch {
+      client.disconnect('signaling-error', 'No se ha podido conectar.');
+    }
   };
 
   const handleStop = (): void => {
@@ -173,7 +176,26 @@ export function App() {
   }
 
   if (state.kind === 'landing' && isDesktop) {
-    return <main className="mx-auto max-w-lg space-y-6 px-6 py-16"><h1 className="text-3xl font-semibold">Recibir asistencia</h1><CodeEntry /><a className="underline" href="/login">Abrir panel del técnico</a></main>;
+    return (
+      <>
+        <header className="masthead">
+          <div className="frame masthead-inner">
+            <span className="wordmark">
+              <LumeMark />
+              Lume
+            </span>
+            <a className="action-secondary" href="/login">
+              Panel del técnico
+            </a>
+          </div>
+        </header>
+        <main className="frame py-10">
+          <h1 className="page-title">Recibir asistencia</h1>
+          <p className="my-5 text-ink-secondary">Introduce el código que te ha dado tu técnico.</p>
+          <CodeEntry />
+        </main>
+      </>
+    );
   }
 
   if (state.kind === 'landing') {
@@ -218,7 +240,9 @@ export function App() {
     return (
       <>
         <SharingScreen info={state.info} state={state.state} onStop={handleStop}>
-          {state.state === 'connected' && activeClient?.assistance && <CustomerPermissions channel={activeClient.assistance} native={native.current} />}
+          {state.state === 'connected' && activeClient?.assistance && (
+            <CustomerPermissions channel={activeClient.assistance} native={native.current} />
+          )}
         </SharingScreen>
         {debugEnabled && activeClient ? <DebugOverlay client={activeClient} /> : null}
       </>

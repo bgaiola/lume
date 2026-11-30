@@ -74,7 +74,7 @@ export function CookieConsentBanner(): JSX.Element | null {
             {showDetail && (
               <ul className="mt-4 space-y-3">
                 {NON_ESSENTIAL_CATEGORIES.map((c) => (
-                  <li key={c.id} className="rounded-lg border border-line bg-surface-elev px-4 py-3">
+                  <li key={c.id} className="border border-line bg-surface-elev px-4 py-3">
                     <label className="flex items-start gap-3">
                       <input
                         type="checkbox"
@@ -83,7 +83,9 @@ export function CookieConsentBanner(): JSX.Element | null {
                         className="mt-1 h-4 w-4 accent-lime"
                       />
                       <span>
-                        <span className="block text-sm font-medium text-ink-primary">{c.label}</span>
+                        <span className="block text-sm font-medium text-ink-primary">
+                          {c.label}
+                        </span>
                         <span className="mt-0.5 block text-xs leading-relaxed text-ink-tertiary">
                           {c.description}
                         </span>
@@ -98,14 +100,14 @@ export function CookieConsentBanner(): JSX.Element | null {
               <button
                 type="button"
                 onClick={acceptAll}
-                className="rounded-lg bg-lime px-5 py-2 text-sm font-semibold text-surface-deep transition-transform hover:scale-[1.02]"
+                className="bg-primary px-5 py-2 text-sm font-semibold text-white transition-transform "
               >
                 Aceptar todas
               </button>
               <button
                 type="button"
                 onClick={rejectAll}
-                className="rounded-lg border border-line bg-surface-elev px-5 py-2 text-sm font-medium text-ink-primary transition-colors hover:border-line-bright hover:bg-surface-hover"
+                className="border border-line bg-surface-elev px-5 py-2 text-sm font-medium text-ink-primary transition-colors hover:border-line-bright hover:bg-surface-hover"
               >
                 Rechazar
               </button>
@@ -113,7 +115,7 @@ export function CookieConsentBanner(): JSX.Element | null {
                 <button
                   type="button"
                   onClick={() => decide(selection)}
-                  className="rounded-lg border border-line bg-surface-elev px-5 py-2 text-sm font-medium text-ink-primary transition-colors hover:border-line-bright hover:bg-surface-hover"
+                  className="border border-line bg-surface-elev px-5 py-2 text-sm font-medium text-ink-primary transition-colors hover:border-line-bright hover:bg-surface-hover"
                 >
                   Guardar mi elección
                 </button>
@@ -121,7 +123,7 @@ export function CookieConsentBanner(): JSX.Element | null {
                 <button
                   type="button"
                   onClick={() => setShowDetail(true)}
-                  className="rounded-lg px-5 py-2 text-sm font-medium text-ink-tertiary transition-colors hover:text-ink-primary"
+                  className="px-5 py-2 text-sm font-medium text-ink-tertiary transition-colors hover:text-ink-primary"
                 >
                   Configurar
                 </button>

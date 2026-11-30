@@ -36,37 +36,44 @@ export function UnsupportedBrowserScreen({ code }: UnsupportedBrowserScreenProps
   };
 
   if (isDesktop) {
-    return <main className="mx-auto max-w-lg space-y-4 px-6 py-16">
-      <h1 className="text-2xl font-semibold">Este sistema no permite iniciar la llamada desde Lume.</h1>
-      <p>Para compartir la pantalla, abre lumeapp.es en Chrome o Firefox y escribe el código <strong>{code}</strong>. Las capturas y la grabación se autorizan durante la sesión.</p>
-    </main>;
+    return (
+      <main className="mx-auto max-w-lg space-y-4 px-6 py-16">
+        <h1 className="text-2xl font-semibold">
+          Este sistema no permite iniciar la llamada desde Lume.
+        </h1>
+        <p>
+          Para compartir la pantalla, abre lumeapp.es en Chrome o Firefox y escribe el código{' '}
+          <strong>{code}</strong>. Las capturas y la grabación se autorizan durante la sesión.
+        </p>
+      </main>
+    );
   }
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-8 px-6 py-12 text-center">
       <LumeMark size={80} />
 
       <div className="max-w-md space-y-3">
-        <p className="font-display text-3xl italic">Abre este enlace en un ordenador.</p>
+        <p className="font-semibold text-3xl">Abre este enlace en un ordenador.</p>
         <p className="text-sm leading-relaxed text-muted-foreground">
           Para compartir la pantalla hace falta un ordenador con Windows, macOS o Linux. Los móviles
           y las tabletas no pueden hacerlo.
         </p>
       </div>
 
-      <div className="w-full max-w-sm rounded-2xl border border-line bg-surface-base p-6">
+      <div className="w-full max-w-sm border border-line bg-surface-base p-6">
         <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-ink-tertiary">
           Tu código
         </p>
         <p className="mt-2 font-mono text-4xl font-semibold tracking-[0.2em] text-lime">{code}</p>
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
           En el ordenador, entra en{' '}
-          <span className="font-medium text-ink-primary">{window.location.host}</span> y escribe este
-          código.
+          <span className="font-medium text-ink-primary">{window.location.host}</span> y escribe
+          este código.
         </p>
         <button
           type="button"
           onClick={() => void copy()}
-          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-elev px-4 py-2.5 text-sm font-medium transition-colors hover:border-line-bright hover:bg-surface-hover"
+          className="mt-4 inline-flex w-full items-center justify-center gap-2 border border-line bg-surface-elev px-4 py-2.5 text-sm font-medium transition-colors hover:border-line-bright hover:bg-surface-hover"
         >
           {copied ? (
             <>
@@ -98,6 +105,14 @@ export function UnsupportedBrowserScreen({ code }: UnsupportedBrowserScreenProps
  * implements it should work without a code change here.
  */
 export function canShareScreen(): boolean {
-  if (isDesktop) {return typeof RTCPeerConnection === 'function' && typeof HTMLCanvasElement.prototype.captureStream === 'function';}
-  return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  if (isDesktop) {
+    return (
+      typeof RTCPeerConnection === 'function' &&
+      typeof HTMLCanvasElement.prototype.captureStream === 'function'
+    );
+  }
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  );
 }

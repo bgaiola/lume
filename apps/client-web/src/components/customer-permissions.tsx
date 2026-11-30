@@ -9,7 +9,7 @@ const question = {
   capture: '¿Permites guardar una captura en el ordenador del técnico?',
   record: '¿Permites grabar la pantalla compartida y guardar el vídeo en el ordenador del técnico?',
 };
-const button = 'border border-border px-4 py-2 font-medium focus-visible:outline hover:bg-muted';
+const button = 'action-secondary';
 
 export function CustomerPermissions({
   channel,
@@ -171,25 +171,16 @@ export function CustomerPermissions({
     <section
       aria-label="Permisos de la sesión"
       aria-live="polite"
-      className="w-full max-w-lg space-y-3 text-center"
+      className="mt-6 space-y-3 border-t border-line pt-4"
     >
-      {pending && (
-        <div className="space-y-3 border-y border-border py-4">
-          <p>{question[pending.kind]}</p>
-          <div className="flex justify-center gap-2">
-            <button className={button} onClick={() => void decide(false)}>
-              Rechazar
-            </button>
-            <button className={button} onClick={() => void decide(true)}>
-              Permitir
-            </button>
-          </div>
-        </div>
+      <h2 className="text-lg font-semibold">Permisos de la sesión</h2>
+      {!pending && !record && !control && !capture && (
+        <p className="text-sm text-ink-secondary">Solo estás compartiendo la pantalla.</p>
       )}
       {capture && (
         <p>
           Pon delante la ventana compartida para que el técnico guarde una imagen.{' '}
-          <button className={button} onClick={() => stop('capture')}>
+          <button className="action-stop" onClick={() => stop('capture')}>
             Cancelar captura
           </button>
         </p>
@@ -197,7 +188,7 @@ export function CustomerPermissions({
       {record && (
         <p>
           Grabación en curso.{' '}
-          <button className={button} onClick={() => stop('record')}>
+          <button className="action-stop" onClick={() => stop('record')}>
             Detener grabación
           </button>
         </p>
@@ -205,10 +196,23 @@ export function CustomerPermissions({
       {control && (
         <p>
           Control activo. Pon delante la ventana compartida.{' '}
-          <button className={button} onClick={() => stop('control')}>
+          <button className="action-stop" onClick={() => stop('control')}>
             Retirar control
           </button>
         </p>
+      )}
+      {pending && (
+        <div className="space-y-3 bg-muted p-4">
+          <p>{question[pending.kind]}</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} onClick={() => void decide(false)}>
+              Rechazar
+            </button>
+            <button className="action-primary" onClick={() => void decide(true)}>
+              Permitir
+            </button>
+          </div>
+        </div>
       )}
       {notice && <p>{notice}</p>}
     </section>

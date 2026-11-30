@@ -101,8 +101,8 @@ export function SessionNotes({ code }: { code: string }) {
     }
   }
   return (
-    <details className="border-y border-line py-2">
-      <summary className="cursor-pointer py-2 font-medium">Notas y resumen con IA</summary>
+    <details className="border-y border-line py-1">
+      <summary className="cursor-pointer py-3 font-medium">Notas y resumen con IA</summary>
       <div className="grid gap-2 py-3">
         <label htmlFor="session-notes">Notas del técnico</label>
         <textarea
@@ -114,7 +114,7 @@ export function SessionNotes({ code }: { code: string }) {
             setNotes(e.target.value);
             setDraft('');
           }}
-          className="min-h-20 border border-line bg-surface-base p-2"
+          className="field min-h-24"
         />
         <p className="text-xs text-ink-secondary">
           {available === 'unavailable'
@@ -125,7 +125,7 @@ export function SessionNotes({ code }: { code: string }) {
           {!busy && (
             <button
               disabled={!notes.trim()}
-              className="border border-line px-3 py-2"
+              className="action-secondary"
               onClick={() => void summarize()}
             >
               {available === 'unavailable'
@@ -136,13 +136,13 @@ export function SessionNotes({ code }: { code: string }) {
             </button>
           )}
           {busy && (
-            <button className="border border-line px-3 py-2" onClick={() => job.current?.abort()}>
+            <button className="action-secondary" onClick={() => job.current?.abort()}>
               Cancelar resumen
             </button>
           )}
           <button
             disabled={!notes.trim()}
-            className="border border-line px-3 py-2"
+            className="action-secondary"
             onClick={() =>
               saveFile(
                 new Blob([notes], { type: 'text/plain;charset=utf-8' }),
@@ -159,12 +159,12 @@ export function SessionNotes({ code }: { code: string }) {
             <label htmlFor="summary-draft">Borrador del resumen</label>
             <textarea
               id="summary-draft"
-              className="border border-line bg-surface-base p-2"
+              className="field min-h-20"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
             />
             <button
-              className="justify-self-start border border-line px-3 py-2"
+              className="justify-self-start action-secondary"
               onClick={() =>
                 saveFile(
                   new Blob([draft], { type: 'text/plain;charset=utf-8' }),

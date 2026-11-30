@@ -21,7 +21,6 @@ import { Input } from '@/components/ui/input';
 import { LumeMark } from '@/components/ui/lume-mark';
 import { ApiClientError, apiRequest } from '@/lib/api';
 import { env } from '@/lib/env';
-import { cn } from '@/lib/utils';
 
 interface PlatformCard {
   platform: DesktopPlatform;
@@ -84,125 +83,109 @@ function LoginPage() {
     requestLink.mutate(values);
   });
 
+  const desktop = '__TAURI_INTERNALS__' in window || 'lumeDesktop' in window;
   return (
-    <div className="min-h-screen bg-surface-deep px-4 py-12">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-12">
-        <header className="flex flex-col items-center gap-3 text-center">
-          <LumeMark size={56} />
-          {('__TAURI_INTERNALS__' in window || 'lumeDesktop' in window) && <a className="block py-2 underline" href="/support/index.html">Recibir asistencia</a>}
-          <h1 className="font-display text-5xl italic text-ink-primary">Lume</h1>
-          <p className="text-sm text-ink-secondary">Acceso remoto premium para profesionales.</p>
-        </header>
-
-        <section
-          aria-labelledby="login-heading"
-          className="rounded-2xl border border-line bg-surface-base p-6"
-        >
-          <h2 id="login-heading" className="font-mono text-[10px] uppercase tracking-[0.15em] text-ink-tertiary">
-            Acceso al panel web
-          </h2>
-
+    <>
+      <header className="masthead">
+        <div className="frame masthead-inner">
+          <a className="wordmark" href={desktop ? '/login' : env.clientPublicUrl}>
+            <LumeMark />
+            Lume
+          </a>
+          <a
+            className="action-secondary"
+            href={desktop ? '/support/index.html' : env.clientPublicUrl}
+          >
+            Recibir asistencia
+          </a>
+        </div>
+      </header>
+      <main className="frame login-layout">
+        <section aria-labelledby="login-heading">
+          <h1 id="login-heading" className="page-title">
+            Panel del técnico
+          </h1>
+          <p className="mt-4 max-w-md text-lg text-ink-secondary">
+            Entra con tu correo para crear sesiones y atender a tus clientes.
+          </p>
           {requestLink.isSuccess ? (
-            <div className="mt-3 flex items-center gap-2 text-sm text-ink-primary">
-              <Check className="h-4 w-4 text-lime" aria-hidden />
+            <p role="status" className="mt-8 flex items-center gap-3 border-y border-line py-5">
+              <Check size={20} aria-hidden />
               Revisa tu correo. El enlace caduca en 15 min.
-            </div>
+            </p>
           ) : (
-            <form onSubmit={onSubmit} className="mt-3 flex flex-col gap-3 sm:flex-row" noValidate>
+            <form onSubmit={onSubmit} className="mt-8 grid max-w-md gap-2" noValidate>
+              <label htmlFor="email" className="text-sm font-semibold">
+                Correo electrónico
+              </label>
               <Input
                 id="email"
                 type="email"
                 autoComplete="email"
                 placeholder="tu@empresa.com"
-                className="flex-1"
                 {...form.register('email')}
-                aria-invalid={form.formState.errors.email ? 'true' : 'false'}
+                aria-invalid={Boolean(form.formState.errors.email)}
+                aria-describedby={form.formState.errors.email ? 'email-error' : undefined}
               />
-              <Button type="submit" disabled={requestLink.isPending} className="sm:w-56">
+              {form.formState.errors.email && (
+                <p id="email-error" role="alert" className="text-sm text-danger">
+                  Escribe una dirección de correo válida.
+                </p>
+              )}
+              <Button
+                type="submit"
+                disabled={requestLink.isPending}
+                className="mt-2 justify-self-start"
+              >
                 {requestLink.isPending ? 'Enviando...' : 'Enviar enlace de acceso'}
               </Button>
             </form>
           )}
-
-          {form.formState.errors.email && (
-            <p className="mt-2 text-xs text-danger">{form.formState.errors.email.message}</p>
-          )}
           {requestLink.error && (
-            <p className="mt-2 text-xs text-danger" role="alert">
+            <p className="mt-3 text-sm text-danger" role="alert">
               {requestLink.error instanceof ApiClientError
                 ? requestLink.error.message
                 : 'No se ha podido enviar el enlace. Inténtalo de nuevo.'}
             </p>
           )}
         </section>
-
-        <section aria-labelledby="downloads-heading" className="flex flex-col gap-4">
-          <div className="flex items-baseline justify-between">
-            <h2
-              id="downloads-heading"
-              className="font-mono text-[10px] uppercase tracking-[0.15em] text-ink-tertiary"
-            >
-              O baja la aplicación de escritorio
-            </h2>
-            <span className="font-mono text-[10px] text-ink-tertiary">v0.2.0</span>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            {PLATFORMS.map((p) => (
-              <DownloadCard key={p.platform} card={p} />
+        <section aria-labelledby="downloads-heading">
+          <h2 id="downloads-heading" className="section-title mb-5">
+            Aplicación de escritorio
+          </h2>
+          <div className="divide-y divide-line border-y border-line">
+            {PLATFORMS.map((card) => (
+              <div
+                key={card.platform}
+                className="flex flex-wrap items-center justify-between gap-3 py-4"
+              >
+                <div>
+                  <h3 className="font-semibold">{card.name}</h3>
+                  <p className="text-sm text-ink-secondary">{card.detail}</p>
+                </div>
+                {card.available ? (
+                  <a
+                    href={downloadUrl(card.platform)}
+                    download
+                    className="action-secondary"
+                    aria-label={`Descargar ${card.name} ${card.detail}`}
+                  >
+                    <Download size={16} aria-hidden />
+                    Descargar {card.extension}
+                  </a>
+                ) : (
+                  <NotifyForm platform={card.platform} />
+                )}
+              </div>
             ))}
           </div>
-
-          <p className="text-xs text-ink-tertiary">
-            Las builds actuales no están firmadas. Tu sistema mostrará un aviso al abrir la app la primera vez.
+          <p className="mt-4 text-sm text-ink-secondary">
+            Los instaladores actuales no están firmados. El sistema mostrará un aviso la primera vez
+            que abras la aplicación.
           </p>
         </section>
-      </div>
-    </div>
-  );
-}
-
-function DownloadCard({ card }: { card: PlatformCard }): JSX.Element {
-  return (
-    <div
-      className={cn(
-        'relative flex flex-col gap-3 rounded-xl border p-4 transition-colors',
-        card.available ? 'border-line bg-surface-base hover:border-line-bright' : 'border-line bg-surface-base/50',
-      )}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-medium text-ink-primary">{card.name}</div>
-          <div className="text-xs text-ink-tertiary">{card.detail}</div>
-        </div>
-        <span
-          className={cn(
-            'shrink-0 rounded-md px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider',
-            card.available ? 'bg-lime/10 text-lime' : 'bg-surface-elev text-ink-tertiary',
-          )}
-        >
-          {card.available ? 'Disponible' : 'Pronto'}
-        </span>
-      </div>
-
-      {card.available ? (
-        <a
-          href={downloadUrl(card.platform)}
-          download
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-lime px-4 py-2 text-sm font-semibold text-surface-deep shadow-glow-lime transition-transform hover:scale-[1.01] active:scale-[0.99]"
-        >
-          <Download className="h-4 w-4" aria-hidden />
-          Descargar
-          {card.extension && (
-            <span className="font-mono text-[11px] font-normal opacity-70">
-              {card.extension}
-            </span>
-          )}
-        </a>
-      ) : (
-        <NotifyForm platform={card.platform} />
-      )}
-    </div>
+      </main>
+    </>
   );
 }
 
@@ -224,7 +207,7 @@ function NotifyForm({ platform }: { platform: DesktopPlatform }): JSX.Element {
 
   if (submitted) {
     return (
-      <div className="flex items-center gap-2 rounded-lg bg-lime/10 px-3 py-2 text-xs text-lime">
+      <div className="flex items-center gap-2 bg-lime/10 px-3 py-2 text-xs text-lime">
         <Check className="h-3.5 w-3.5" aria-hidden />
         Listo. Te avisamos por correo cuando esté disponible.
       </div>
@@ -234,24 +217,30 @@ function NotifyForm({ platform }: { platform: DesktopPlatform }): JSX.Element {
   return (
     <form
       onSubmit={form.handleSubmit((values) => notify.mutate(values))}
-      className="flex gap-2"
+      className="flex min-w-0 max-w-full flex-wrap items-center gap-2"
       noValidate
     >
       <Input
         type="email"
         placeholder="tu@empresa.com"
         autoComplete="email"
-        className="h-9 flex-1 text-xs"
+        className="w-44 max-w-full"
         aria-label={`Email para avisar sobre ${platform}`}
         {...form.register('email')}
       />
-      <button
-        type="submit"
-        disabled={notify.isPending}
-        className="shrink-0 rounded-md border border-line bg-surface-elev px-3 text-xs text-ink-secondary transition-colors hover:border-line-bright hover:bg-surface-hover hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-60"
-      >
+      <button type="submit" disabled={notify.isPending} className="action-secondary">
         {notify.isPending ? '...' : 'Avísame'}
       </button>
+      {form.formState.errors.email && (
+        <p role="alert" className="w-full text-sm text-danger">
+          Escribe un correo válido.
+        </p>
+      )}
+      {notify.error && (
+        <p role="alert" className="w-full text-sm text-danger">
+          No se ha podido guardar el aviso. Inténtalo de nuevo.
+        </p>
+      )}
     </form>
   );
 }

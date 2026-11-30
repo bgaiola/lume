@@ -19,5 +19,8 @@ function readVar(key: string, fallback: string): string {
 export const env: AppEnv = {
   apiUrl: readVar('VITE_API_URL', 'http://localhost:3000'),
   signalingUrl: readVar('VITE_SIGNALING_URL', 'ws://localhost:3001'),
-  clientPublicUrl: readVar('VITE_CLIENT_PUBLIC_URL', 'http://localhost:5174'),
+  clientPublicUrl: readVar(
+    'VITE_CLIENT_PUBLIC_URL',
+    import.meta.env.PROD ? 'https://lumeapp.es' : 'http://localhost:5174',
+  ),
 };

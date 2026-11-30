@@ -18,7 +18,6 @@ import { Input } from '@/components/ui/input';
 import { ApiClientError, apiRequest } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 
-
 function NewSessionPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const navigate = useNavigate();
@@ -58,10 +57,10 @@ function NewSessionPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto flex max-w-xl flex-col gap-8">
+      <div className="flex max-w-2xl flex-col gap-8 py-4">
         <header>
-          <h1 className="font-display text-4xl italic">Nueva sesión</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="page-title">Nueva sesión</h1>
+          <p className="mt-3 text-ink-secondary">
             Pon un nombre opcional para identificar al cliente. Generaremos un código corto que
             puedas compartir.
           </p>
@@ -76,15 +75,28 @@ function NewSessionPage() {
               id="clientName"
               autoFocus
               placeholder="p. ej. María, equipo de ventas"
-              {...form.register('clientName', { setValueAs: (value: string) => value.trim() || undefined })}
+              {...form.register('clientName', {
+                setValueAs: (value: string) => value.trim() || undefined,
+              })}
             />
           </div>
 
-          <div className="flex gap-2">
+          {form.formState.errors.clientName && (
+            <p role="alert" className="text-sm text-danger">
+              El nombre puede tener hasta 120 caracteres.
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
             <Button type="submit" size="lg" disabled={create.isPending}>
               {create.isPending ? 'Creando...' : 'Crear sesión'}
             </Button>
-            <Button type="button" variant="ghost" size="lg" onClick={() => navigate({ to: '/dashboard' })}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="lg"
+              onClick={() => navigate({ to: '/dashboard' })}
+            >
               Cancelar
             </Button>
           </div>

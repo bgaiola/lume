@@ -1,104 +1,126 @@
 import { type ListSessionsResponse, type Session } from '@lume/protocol';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, createRoute, redirect } from '@tanstack/react-router';
-import { Plus } from 'lucide-react';
+import { ArrowUpRight, Monitor, Plus } from 'lucide-react';
 
 import { Route as RootRoute } from './__root';
 
 import { AppShell } from '@/components/layout/app-shell';
-import { Button } from '@/components/ui/button';
 import { apiRequest } from '@/lib/api';
-import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth-store';
 
-
-const STATUS_LABEL: Record<Session['status'], string> = {
+const statusLabel: Record<Session['status'], string> = {
   PENDING: 'Esperando',
   ACTIVE: 'Activa',
   ENDED: 'Finalizada',
   CANCELLED: 'Cancelada',
 };
-
-const STATUS_TONE: Record<Session['status'], string> = {
-  PENDING: 'bg-primary/15 text-primary',
-  ACTIVE: 'bg-primary/25 text-primary',
-  ENDED: 'bg-muted text-muted-foreground',
-  CANCELLED: 'bg-destructive/15 text-destructive',
-};
+const dateFormat = new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeStyle: 'short' });
 
 function DashboardPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
-
-  const { data, isPending, error } = useQuery({
-    queryKey: ['sessions', 'list'],
-    queryFn: () =>
-      apiRequest<ListSessionsResponse>('/sessions?limit=20', { token: accessToken }),
+  const user = useAuthStore((s) => s.user);
+  const list = useInfiniteQuery({
+    queryKey: ['sessions', 'list', user?.id],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: '20' });
+      if (pageParam) {
+        params.set('cursor', pageParam);
+      }
+      return apiRequest<ListSessionsResponse>(`/sessions?${params}`, { token: accessToken });
+    },
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
-
+  const sessions = list.data?.pages.flatMap((page) => page.sessions);
   return (
     <AppShell>
-      <div className="mx-auto flex max-w-4xl flex-col gap-8">
-        <header className="flex items-center justify-between">
-          <div>
-            <h1 className="font-display text-4xl italic">Sesiones</h1>
-            <p className="text-sm text-muted-foreground">
-              Inicia una sesión nueva o continúa una en curso.
-            </p>
-          </div>
-          <Button asChild size="lg">
-            <Link to="/session/new">
-              <Plus className="h-4 w-4" />
-              Nueva sesión
-            </Link>
-          </Button>
-        </header>
-
-        {isPending && <p className="text-sm text-muted-foreground">Cargando sesiones...</p>}
-
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            No se han podido cargar las sesiones.
+      <header className="dashboard-head">
+        <div>
+          <h1 className="page-title">Sesiones</h1>
+          <p className="mt-3 text-ink-secondary">
+            Crea un código para atender a un cliente o retoma una sesión abierta.
           </p>
-        )}
-
-        {data && data.sessions.length === 0 && (
-          <div className="rounded-lg border border-dashed border-border p-12 text-center">
-            <p className="font-medium">Aún no tienes sesiones.</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Crea la primera y compártela con tu cliente.
-            </p>
+        </div>
+        <Link to="/session/new" className="action-primary">
+          <Plus size={18} aria-hidden /> Nueva sesión
+        </Link>
+      </header>
+      <section className="mt-9 md:mt-12" aria-labelledby="history-title">
+        <h2 className="section-title mb-5" id="history-title">
+          Historial de sesiones
+        </h2>
+        {list.isPending && <p role="status">Cargando sesiones…</p>}
+        {list.isError && (
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            No se han podido cargar las sesiones.
+            <button
+              className="action-secondary"
+              onClick={() =>
+                void (list.isFetchNextPageError ? list.fetchNextPage() : list.refetch())
+              }
+            >
+              Reintentar
+            </button>
           </div>
         )}
-
-        {data && data.sessions.length > 0 && (
-          <ul className="flex flex-col gap-3">
-            {data.sessions.map((session) => (
-              <li key={session.id}>
-                <Link
-                  to="/session/$code"
-                  params={{ code: session.code }}
-                  className="flex items-center gap-4 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-accent"
-                >
-                  <span className="font-mono text-lg font-semibold tracking-widest">
-                    {session.code}
-                  </span>
-                  <span className="flex-1 text-sm text-muted-foreground">
-                    {session.clientName ?? 'Sin nombre de cliente'}
-                  </span>
+        {sessions?.length === 0 && (
+          <div className="flex items-start gap-4 border-y border-line bg-card px-4 py-8">
+            <Monitor aria-hidden size={24} />
+            <div>
+              <p className="font-semibold">Aún no tienes sesiones.</p>
+              <p className="mt-1 text-sm text-ink-secondary">
+                Cuando crees la primera, aquí verás su código y su estado.
+              </p>
+            </div>
+          </div>
+        )}
+        {sessions && sessions.length > 0 && (
+          <ul className="divide-y divide-line border-y border-line">
+            {sessions.map((session) => {
+              const open =
+                session.hostUserId === user?.id && ['PENDING', 'ACTIVE'].includes(session.status);
+              return (
+                <li className="history-row" key={session.id}>
+                  <div className="min-w-0">
+                    <p className="break-words font-semibold">
+                      {session.clientName ?? 'Sin nombre de cliente'}
+                    </p>
+                    <time className="text-sm text-ink-secondary" dateTime={session.createdAt}>
+                      {dateFormat.format(new Date(session.createdAt))}
+                    </time>
+                  </div>
+                  <span className="font-mono text-sm tracking-widest">{session.code}</span>
                   <span
-                    className={cn(
-                      'rounded-full px-2 py-0.5 text-xs font-medium',
-                      STATUS_TONE[session.status],
-                    )}
+                    className={`text-sm ${session.status === 'ACTIVE' ? 'font-semibold text-primary' : 'text-ink-secondary'}`}
                   >
-                    {STATUS_LABEL[session.status]}
+                    {statusLabel[session.status]}
                   </span>
-                </Link>
-              </li>
-            ))}
+                  {open && (
+                    <Link
+                      className="text-link min-h-11 text-sm font-semibold"
+                      to="/session/$code"
+                      params={{ code: session.code }}
+                      aria-label={`Abrir sesión ${session.code}`}
+                    >
+                      Abrir <ArrowUpRight size={15} aria-hidden />
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
-      </div>
+        {list.hasNextPage && !list.isFetchNextPageError && (
+          <button
+            className="action-secondary mt-4"
+            disabled={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            {list.isFetchingNextPage ? 'Cargando…' : 'Ver más sesiones'}
+          </button>
+        )}
+      </section>
     </AppShell>
   );
 }

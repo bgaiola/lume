@@ -45,9 +45,9 @@ function SessionLivePage() {
 
   return (
     <AppShell>
-      <div className="mx-auto flex h-full max-w-6xl flex-col">
+      <div className="min-w-0">
         {credentialsError && (
-          <div className="m-auto max-w-md rounded-lg border border-destructive/40 bg-destructive/10 p-6 text-center">
+          <div className="mx-auto mt-10 max-w-md border border-destructive/40 bg-destructive/10 p-6 text-center">
             <p className="text-sm font-medium">No se ha podido abrir esta sesión.</p>
             <p className="mt-1 text-sm text-muted-foreground">
               Puede que haya caducado o que pertenezca a otro técnico. Crea una nueva sesión para

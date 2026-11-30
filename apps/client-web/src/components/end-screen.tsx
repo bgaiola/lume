@@ -60,22 +60,22 @@ export function EndScreen({ reason, message, onRetry }: EndScreenProps) {
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-10 px-6 py-12 text-center">
-      <LumeMark size={96} />
+      <LumeMark size={48} />
       <div className="max-w-md space-y-2">
-        <p className="font-display text-3xl italic">{copy.title}</p>
+        <p className="font-semibold text-3xl">{copy.title}</p>
         <p className="text-sm text-muted-foreground">{message ?? copy.subtitle}</p>
       </div>
       {showRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-lime px-7 py-3 text-base font-semibold text-surface-deep transition-transform hover:scale-[1.02]"
+          className="inline-flex items-center justify-center gap-2 bg-primary px-7 py-3 text-base font-semibold text-white transition-transform "
         >
           <RotateCcw className="h-4 w-4" aria-hidden />
           Volver a intentarlo
         </button>
       )}
-      <p className="font-display text-base italic text-muted-foreground">Gracias por usar Lume.</p>
+      <p className="font-semibold text-base text-muted-foreground">Gracias por usar Lume.</p>
     </div>
   );
 }

@@ -4,7 +4,6 @@ import { useState, type FormEvent } from 'react';
 
 import { isDesktop } from '../lib/desktop-share';
 
-
 /**
  * Lets a customer reach their session by typing the code.
  *
@@ -29,10 +28,10 @@ export function CodeEntry(): JSX.Element {
 
   return (
     <form onSubmit={submit} className="flex w-full flex-col gap-2">
-      <label htmlFor="session-code" className="font-mono text-[10px] uppercase tracking-[0.15em] text-ink-tertiary">
-        ¿Tu técnico te ha dado un código?
+      <label htmlFor="session-code" className="text-sm font-semibold">
+        Código de sesión
       </label>
-      <div className="flex flex-col gap-2 sm:flex-row">
+      <div className="flex max-w-md gap-2">
         <input
           id="session-code"
           value={value}
@@ -47,12 +46,9 @@ export function CodeEntry(): JSX.Element {
           spellCheck={false}
           aria-invalid={error !== null}
           aria-describedby={error ? 'session-code-error' : undefined}
-          className="w-full rounded-lg border border-line bg-surface-base px-4 py-3 font-mono text-lg uppercase tracking-[0.2em] text-ink-primary outline-none transition-colors placeholder:text-ink-tertiary placeholder:tracking-[0.2em] focus:border-lime sm:w-48"
+          className="field flex-1 font-mono text-lg uppercase tracking-[.16em]"
         />
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-surface-elev px-5 py-3 text-sm font-semibold text-ink-primary transition-colors hover:border-line-bright hover:bg-surface-hover"
-        >
+        <button type="submit" className="action-primary">
           Entrar
           <ArrowRight className="h-4 w-4" aria-hidden />
         </button>

@@ -20,7 +20,12 @@ interface NewSessionDialogProps {
   onJoinAsHost: () => void;
 }
 
-export function NewSessionDialog({ open, onOpenChange, session, onJoinAsHost }: NewSessionDialogProps) {
+export function NewSessionDialog({
+  open,
+  onOpenChange,
+  session,
+  onJoinAsHost,
+}: NewSessionDialogProps) {
   const [copied, setCopied] = useState<'url' | 'code' | null>(null);
 
   const handleCopy = (kind: 'url' | 'code', value: string) => {
@@ -45,12 +50,12 @@ export function NewSessionDialog({ open, onOpenChange, session, onJoinAsHost }: 
         </DialogHeader>
 
         <div className="flex flex-col items-center gap-6 py-4">
-          <div className="rounded-md bg-white p-4">
+          <div className="bg-white p-4">
             <QRCodeSVG value={session.joinUrl} size={160} bgColor="#ffffff" fgColor="#0a0e0d" />
           </div>
 
           <div className="text-center">
-            <p className="font-mono text-5xl font-bold tracking-[0.4em] text-primary">
+            <p className="font-mono text-5xl font-bold tracking-[0.15em] text-foreground">
               {session.session.code}
             </p>
             <p className="mt-2 text-xs text-muted-foreground">Código de acceso</p>
@@ -64,7 +69,11 @@ export function NewSessionDialog({ open, onOpenChange, session, onJoinAsHost }: 
               type="button"
             >
               <span className="truncate text-xs">{session.joinUrl}</span>
-              {copied === 'url' ? <Check className="h-4 w-4 text-primary" /> : <Copy className="h-4 w-4" />}
+              {copied === 'url' ? (
+                <Check className="h-4 w-4 text-primary" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
             </Button>
             <Button
               variant="secondary"
@@ -73,7 +82,11 @@ export function NewSessionDialog({ open, onOpenChange, session, onJoinAsHost }: 
               type="button"
             >
               <span>Copiar solo el código</span>
-              {copied === 'code' ? <Check className="h-4 w-4 text-primary" /> : <Copy className="h-4 w-4" />}
+              {copied === 'code' ? (
+                <Check className="h-4 w-4 text-primary" />
+              ) : (
+                <Copy className="h-4 w-4" />
+              )}
             </Button>
           </div>
         </div>
