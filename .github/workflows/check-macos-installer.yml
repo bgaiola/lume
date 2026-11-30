@@ -1,59 +1,21 @@
-name: Verify published Mac installer
+name: Verify Mac pilot certificate setup
 on:
   push:
     branches: [qa/macos-0.3.0-installer]
 permissions:
   contents: read
 jobs:
-  install:
+  certificate:
     runs-on: macos-15
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Verify and open the published DMG on Apple Silicon
+      - name: Exercise certificate discovery in Terminal on Apple Silicon
         shell: bash
         run: |
           set -eu
-          case "$(uname -m)" in arm64) ;; *) exit 1 ;; esac
-          dmg="$RUNNER_TEMP/Lume.dmg"
-          curl -fLsS --max-time 60 https://github.com/bgaiola/lume/releases/download/desktop-v0.3.0/Lume_0.3.0_aarch64.dmg -o "$dmg"
-          echo "318c9f1d03bcec0f0dfd3c8bcdb3f4d976a316bdee8c3b68f50095a28bf5408b  $dmg" | shasum -a 256 -c -
-          mount="$RUNNER_TEMP/lume-dmg"
-          mkdir -p "$mount"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
-          trap 'hdiutil detach "$mount"' EXIT
-          ditto "$mount/Lume.app" /Applications/Lume.app
-          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' /Applications/Lume.app/Contents/Info.plist)
-          lipo -archs "/Applications/Lume.app/Contents/MacOS/$exe" | grep -w arm64
-          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Lume.app/Contents/Info.plist
-          codesign -dv --verbose=3 /Applications/Lume.app 2>&1 | grep -E '^(Identifier|Signature|Authority|TeamIdentifier)=' || true
-          spctl --assess -t exec -vv /Applications/Lume.app 2>&1 || echo 'Gatekeeper assessment did not accept this installer.'
-          open /Applications/Lume.app
-          sleep 5
-          pgrep -f "/Applications/Lume.app/Contents/MacOS/$exe"
-          swift scripts/qa-mac-window.swift
-      - name: Save the verified application window
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: customer-start
-          path: mac-customer-start.png
-          retention-days: 1
-
-      - name: Check pilot preparation on Mac without a distribution identity
-        shell: bash
-        run: |
-          set -euo pipefail
+          test "$(uname -m)" = arm64
+          before="$RUNNER_TEMP/pilot-before.command"
+          curl --fail --silent --show-error --location --max-time 20 -o "$before" https://raw.githubusercontent.com/bgaiola/lume/78d8730768b921633a36ad79bdfdb075e28beaec/scripts/macos/Preparar-LUME.command
           bash -n scripts/macos/Preparar-LUME.command
-          if scripts/macos/Preparar-LUME.command --check > "$RUNNER_TEMP/pilot-check.log" 2>&1; then
-            echo "Unexpected distribution identity on this hosted runner"
-            exit 1
-          fi
-          grep -q 'Developer ID Application válido' "$RUNNER_TEMP/pilot-check.log"
-          app=/Applications/Lume.app
-          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
-          /usr/bin/lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
-          test -x /usr/sbin/spctl
-          /usr/bin/xcrun notarytool submit --help > "$RUNNER_TEMP/notary-help"
-          grep -q -- '--timeout' "$RUNNER_TEMP/notary-help"
-          grep -q -- 'plist' "$RUNNER_TEMP/notary-help"
+          python3 scripts/qa-pilot-discovery.py "$before" scripts/macos/Preparar-LUME.command
