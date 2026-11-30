@@ -27,6 +27,17 @@ s=s.replace('if (AXUIElementCopyElementAtPosition(elementRef(system), point.x, p
         AXError error = AXUIElementCopyElementAtPosition(elementRef(system), point.x, point.y, &hit);
         fprintf(stderr,"first live hit AX status %d elapsed %.3fs at %.0f %.0f\\n",error,NSProcessInfo.processInfo.systemUptime-start,point.x,point.y);
         if(error!=kAXErrorSuccess)''')
+s=s.replace('    NSRunningApplication *app = front;', '''    if (fractions && eligibleApplication(front)) {
+        id accessible = CFBridgingRelease(AXUIElementCreateApplication(front.processIdentifier));
+        if (elementRef(accessible)) {
+            AXUIElementSetMessagingTimeout(elementRef(accessible), 0.4);
+            NSTimeInterval warm = NSProcessInfo.processInfo.systemUptime;
+            id role = attribute(elementRef(accessible), kAXRoleAttribute);
+            fprintf(stderr, "front role %s elapsed %.3fs\\n", [role UTF8String], NSProcessInfo.processInfo.systemUptime-warm);
+        }
+    }
+    NSRunningApplication *app = front;''')
+s=s.replace('AXUIElementSetMessagingTimeout(elementRef(system), 1.2);', 'AXUIElementSetMessagingTimeout(elementRef(system), 3.2);')
 p.write_text(s)
 END
 cat > main.m <<'EOF'
