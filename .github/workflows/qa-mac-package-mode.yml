@@ -1,72 +1,26 @@
-name: Repackage and test the signed Mac client
+name: Verify the Mac installer returned by Apple
 on:
   push:
     branches: [qa/macos-permissions-034]
 permissions:
-  contents: read
+  # Downloading a private draft release asset requires write access.
+  contents: write
 jobs:
-  package:
-    runs-on: macos-15
+  verify:
+    runs-on: macos-26
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: f6ce55627031707f5b07db18d382d7f62d7c8f6b
           persist-credentials: false
-      - name: Repackage the notarized app with shared install permissions
-        shell: bash
+      - name: Fetch and authenticate the exact pending release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          image="$RUNNER_TEMP/previous.dmg"
-          mount="$RUNNER_TEMP/source"
-          mkdir "$mount"
-          curl -fsSL --retry 2 --max-time 60 https://github.com/bgaiola/lume/releases/download/macos-arm64-v0.3.4/Lume_0.3.4_aarch64.dmg -o "$image"
-          echo "9c387647696ba7db0a2b25bddfded4ff5806266830b9b444d323363ea91b8c30  $image" | shasum -a 256 -c -
-          xcrun stapler validate "$image"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image"
-          trap 'hdiutil detach "$mount"' EXIT
-          codesign --verify --strict --deep -R='anchor apple generic and identifier "app.lume.desktop" and certificate leaf[subject.OU] = "2763H2PJK8"' "$mount/Lume.app"
-          spctl --assess --type execute "$mount/Lume.app"
-          umask 077
-          scripts/macos/package-signed-app.sh "$mount/Lume.app" "$RUNNER_TEMP/Lume_0.3.4-r2_aarch64.dmg"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac-dmg-for-signing
-          path: ${{ runner.temp }}/Lume_0.3.4-r2_aarch64.dmg
-          retention-days: 7
-          if-no-files-found: error
-  install:
-    needs: package
-    strategy:
-      matrix:
-        os: [macos-15, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: mac-dmg-for-signing
-          path: ${{ runner.temp }}
-      - name: Launch as a different user from the installer
-        shell: bash
-        run: |
-          set -euo pipefail
-          mount="$RUNNER_TEMP/check-mount"
-          app="/Applications/Lume.app"
-          mkdir "$mount"
-          test ! -e "$app"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$RUNNER_TEMP/Lume_0.3.4-r2_aarch64.dmg"
-          trap 'hdiutil detach "$mount"' EXIT
-          test "$(readlink "$mount/Applications")" = /Applications
-          sudo ditto "$mount/Lume.app" "$app"
-          sudo chown -R root:wheel "$app"
-          test "$(stat -f %Su "$app")" = root
-          test "$(id -u)" != 0
-          codesign --verify --strict --deep "$app"
-          spctl --assess --type execute --verbose=2 "$app"
-          test -x "$app/Contents/MacOS/lume-desktop"
-          open -n "$app"
-          sleep 6
-          swift scripts/macos/verify-customer-window.swift
+          set -eu
+          gh api repos/bgaiola/lume/releases/assets/814658445 -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/Lume.dmg"
+          echo "b7e077de8eed807b525e073013066e14c1e92da9de5dd9b7f835896c4e9927a9  $RUNNER_TEMP/Lume.dmg" | shasum -a 256 -c -
+          codesign -d --verbose=4 "$RUNNER_TEMP/Lume.dmg" 2>&1 | grep -Fx 'CDHash=80508b75b8b24e5f623b223792bc5455b644faa0'
+      - name: Validate Apple ticket and launch as a different account
+        run: scripts/macos/verify-distribution.sh "$RUNNER_TEMP/Lume.dmg"
