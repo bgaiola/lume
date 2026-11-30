@@ -468,12 +468,12 @@ mod macos {
     }
 
     pub fn owned_window_exists(id: u32, pid: u32) -> Result<bool, &'static str> {
-        // A minimised window is absent from xcap's picker. Ask WindowServer only about
-        // the originally approved ID, and verify its owner. Never capture an offscreen window.
-        const INCLUDE_WINDOW: u32 = 1 << 3;
+        // Both the picker and OptionIncludingWindow omit minimised windows on macOS.
+        // OptionAll retains offscreen identities. Read only number and owner, never their pixels.
+        const ALL_WINDOWS: u32 = 0;
         const SIGNED_64: isize = 4;
         unsafe {
-            let rows = CGWindowListCopyWindowInfo(INCLUDE_WINDOW, id);
+            let rows = CGWindowListCopyWindowInfo(ALL_WINDOWS, 0);
             if rows.is_null() {
                 return Err("Window list unavailable");
             }
