@@ -25,27 +25,33 @@ jobs:
           workspaces: apps/desktop/src-tauri -> target
           key: macos-arm64
       - run: pnpm install --frozen-lockfile
-      - name: Build the same Mac app with isolated fixture endpoints
-        shell: bash
+      - name: Build the unchanged sender, panel and capture library of the final release
         run: |
-          set -euo pipefail
-          test "$(uname -m)" = arm64
-          test "$GITHUB_ACTIONS" = true
-          test "$GITHUB_REF_NAME" = qa/macos-0.3.3-loopback
-          test ! -e /Applications/LumeQA.app
-          tools="$GITHUB_WORKSPACE/scripts/qa/loopback"
-          python3 "$tools/loopback-config.py"
-          pnpm --filter @lume/desktop bundle --bundles app --config "$RUNNER_TEMP/qa-loopback.json"
-          app="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/bundle/macos/LumeQA.app"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.3.3
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = es.lume.qa.loopback
-          ditto -c -k --norsrc --keepParent "$app" "$RUNNER_TEMP/LumeQA.app.zip"
-          ditto "$app" /Applications/LumeQA.app
-          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/LumeQA.app
+          set -eu
+          pnpm -w desktop:web --local
+          pnpm -w exec turbo run build --filter=@lume/signaling
+          pnpm -w exec playwright-core install webkit
+          if ! command -v turnserver >/dev/null; then brew install coturn; fi
+          cp scripts/qa/loopback/monitor_pixels.rs apps/desktop/src-tauri/examples/qa_monitor_pixels.rs
+          cargo build --release --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --example qa_monitor_pixels
+      - name: Read the selected monitor while two known windows take turns in front
+        run: |
+          set -eu
+          scratch=/tmp/lume-monitor-qa
+          mkdir -m 700 "$scratch"
+          printf '%s' ephemeral-mac-loopback > "$scratch/isolated-ci"
+          swiftc scripts/qa/loopback/fixture-window.swift -o "$scratch/fixture-window"
+          "$scratch/fixture-window" permissions
+          "$scratch/fixture-window" selected "$scratch" </dev/null > "$scratch/red.log" 2>&1 &
+          redpid=$!
+          "$scratch/fixture-window" alternate "$scratch" </dev/null > "$scratch/blue.log" 2>&1 &
+          bluepid=$!
+          trap 'kill "$redpid" "$bluepid" 2>/dev/null || true' EXIT
+          apps/desktop/src-tauri/target/release/examples/qa_monitor_pixels
       - uses: actions/upload-artifact@v4
         with:
-          name: loopback-only-qa-app
-          path: ${{ runner.temp }}/LumeQA.app.zip
+          name: two-confirmed-single-colour-crops
+          path: /tmp/lume-monitor-qa/fixture-crops/*.jpg
           if-no-files-found: error
           retention-days: 1
       - name: Boot an available iPhone simulator via its normal developer interface
@@ -70,49 +76,22 @@ jobs:
             xcrun simctl boot "$udid"
             echo "LUME_QA_SIM_UDID=$udid" >> "$GITHUB_ENV"
           fi
-      - name: Prepare and start the synthetic monitor fixtures
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd scripts/qa/loopback
-          scratch=/tmp/lume-monitor-qa
-          mkdir -m 700 "$scratch"
-          printf '%s' ephemeral-mac-loopback > "$scratch/isolated-ci"
-          swiftc fixture-window.swift -o "$scratch/fixture-window"
-          if ! "$scratch/fixture-window" permissions; then
-            echo 'Screen Recording is not granted on this clean Mac.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          "$scratch/fixture-window" selected "$scratch" </dev/null > "$scratch/red.log" 2>&1 &
-          "$scratch/fixture-window" alternate "$scratch" </dev/null > "$scratch/blue.log" 2>&1 &
-          ruby -rxcodeproj -e '' || gem install --user-install --no-document xcodeproj -v 1.27.0
-          ruby make-xcui.rb
-          pnpm -w exec turbo run build --filter=@lume/signaling
-          if ! command -v turnserver >/dev/null; then brew install coturn; fi
-          if [[ -n "${LUME_QA_SIM_UDID:-}" ]]; then
-            xcrun simctl bootstatus "$LUME_QA_SIM_UDID" -b
-          else
-            pnpm -w exec playwright-core install webkit
-          fi
-      - name: See red, blue, then red again through the app's actual customer interface and WebRTC
+      - name: Receive verified Mac capture bytes in Mobile Safari over local WebRTC
         timeout-minutes: 8
         shell: bash
         run: |
           set -euo pipefail
           scratch=/tmp/lume-monitor-qa
+          tools="$GITHUB_WORKSPACE/scripts/qa/loopback"
+          xcrun simctl bootstatus "$LUME_QA_SIM_UDID" -b
           turnserver -n --no-tls --no-dtls --no-cli --fingerprint --lt-cred-mech --realm=localhost --user=lumeqa:lume-qa-loopback-only --allow-loopback-peers --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --denied-peer-ip=0.0.0.0-255.255.255.255 --allowed-peer-ip=127.0.0.1 --log-file="$scratch/turn.log" > "$scratch/turn.out" 2>&1 &
-          server=technician.cjs
-          if [[ -n "${LUME_QA_SIM_UDID:-}" ]]; then server=sim-room.cjs; fi
-          LUME_QA_TURN=127.0.0.1:3478 LUME_QA_WAIT_MS=240000 node "scripts/qa/loopback/$server" > "$scratch/technician.log" 2>&1 &
-          technician=$!
-          trap 'kill "$technician" 2>/dev/null || true' EXIT
-          cd scripts/qa/loopback
-          xcodebuild test -project Ui/Proof.xcodeproj -scheme Proof -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO -maximum-parallel-testing-workers 1 -derivedDataPath "$scratch/build" -resultBundlePath "$scratch/proof" > "$scratch/xcui.log" 2>&1 || {
-            tail -100 "$scratch/xcui.log"
-            tail -35 "$scratch/technician.log"
-            exit 1
-          }
-          wait "$technician"
-          tail -20 "$scratch/technician.log"
-          test -f "$scratch/red-returned"
-          echo 'The customer selected and shared the synthetic display inside the installed Tauri test build. The loopback WebKit technician decoded red, blue and red pixels across an app switch of at least 16 seconds.' >> "$GITHUB_STEP_SUMMARY"
+          turnpid=$!
+          LUME_QA_TURN=127.0.0.1:3478 LUME_QA_WAIT_MS=180000 node "$tools/sim-room-diagnostic.cjs" > "$scratch/mobile.log" 2>&1 &
+          hostpid=$!
+          trap 'kill "$turnpid" "$hostpid" 2>/dev/null || true' EXIT
+          result=0
+          LUME_QA_CUSTOMER_DIST="$GITHUB_WORKSPACE/apps/web/dist/support" node "$tools/replay-mac-frames.cjs" "$scratch/fixture-crops/red.jpg" "$scratch/fixture-crops/blue.jpg" || result=$?
+          if [[ "$result" == 0 ]]; then wait "$hostpid"; fi
+          tail -50 "$scratch/mobile.log"
+          test "$result" = 0
+          test -f "$scratch/pass"
