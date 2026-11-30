@@ -1,0 +1,41 @@
+name: Verify published Mac installer
+on:
+  push:
+    branches: [qa/macos-0.3.0-installer]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and open the published DMG on Apple Silicon
+        shell: bash
+        run: |
+          set -eu
+          case "$(uname -m)" in arm64) ;; *) exit 1 ;; esac
+          dmg="$RUNNER_TEMP/Lume.dmg"
+          curl -fLsS --max-time 60 https://github.com/bgaiola/lume/releases/download/desktop-v0.3.0/Lume_0.3.0_aarch64.dmg -o "$dmg"
+          echo "318c9f1d03bcec0f0dfd3c8bcdb3f4d976a316bdee8c3b68f50095a28bf5408b  $dmg" | shasum -a 256 -c -
+          mount="$RUNNER_TEMP/lume-dmg"
+          mkdir -p "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/Lume.app" /Applications/Lume.app
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' /Applications/Lume.app/Contents/Info.plist)
+          lipo -verify_arch arm64 "/Applications/Lume.app/Contents/MacOS/$exe"
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Lume.app/Contents/Info.plist
+          codesign -dv --verbose=3 /Applications/Lume.app 2>&1 | grep -E '^(Identifier|Signature|Authority|TeamIdentifier)=' || true
+          spctl --assess -t exec -vv /Applications/Lume.app 2>&1 || echo 'Gatekeeper assessment did not accept this installer.'
+          open /Applications/Lume.app
+          sleep 5
+          pgrep -f "/Applications/Lume.app/Contents/MacOS/$exe"
+          swift scripts/qa-mac-window.swift
+      - name: Save the verified application window
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: customer-start
+          path: mac-customer-start.png
+          retention-days: 1
