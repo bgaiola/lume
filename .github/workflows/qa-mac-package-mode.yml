@@ -1,0 +1,54 @@
+name: Check public Mac installer across local accounts
+on:
+  push:
+    branches: [qa/macos-permissions-034]
+permissions: {}
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: Install public DMG and compare access as two local accounts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers; uname -m
+          image="$RUNNER_TEMP/lume.dmg"
+          mount="$RUNNER_TEMP/lume-volume"
+          app="/Applications/Lume.app"
+          test ! -e "$app"
+          mkdir "$mount"
+          curl -fsSL --retry 2 --max-time 60 https://api.lumeapp.es/v1/downloads/desktop/macos-arm64 -o "$image"
+          echo "9c387647696ba7db0a2b25bddfded4ff5806266830b9b444d323363ea91b8c30  $image" | shasum -a 256 -c -
+          xcrun stapler validate "$image"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/Lume.app" "$app"
+          exe="$app/Contents/MacOS/lume-desktop"
+          res="$app/Contents/_CodeSignature/CodeResources"
+          codesign --verify --strict --deep --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          ls -ld "$app" "$app/Contents/MacOS" "$exe" "$res"
+          /usr/bin/test -x "$exe"
+          open -n "$app"
+          sleep 5
+          pgrep -f "^$exe" >/dev/null
+          echo "Owner account opened installed app"
+          if sudo -u nobody /usr/bin/test -x "$exe"; then
+            echo "Other local account can reach the executable"
+          else
+            echo "Other local account cannot reach the executable"
+          fi
+          if sudo -u nobody /usr/bin/test -r "$res"; then
+            echo "Other local account can read the resource seal"
+          else
+            echo "Other local account cannot read the resource seal"
+          fi
+          sudo -u nobody /usr/bin/stat "$exe" || true
+          # Trial on the installed test copy only. Preserve existing execute bits.
+          chmod -R a+rX "$app"
+          sudo -u nobody /usr/bin/test -x "$exe"
+          sudo -u nobody /usr/bin/test -r "$res"
+          sudo -u nobody codesign --verify --strict --deep --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          echo "With public read/traverse modes the second account can reach the signed executable and resources"
