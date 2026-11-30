@@ -1,0 +1,46 @@
+name: Inspect the standard Screen Recording permission window in a disposable Mac
+on:
+  push:
+    branches: [qa/macos-0.3.3-preferences]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  settings:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Register the same test app and prepare its local public-session fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$GITHUB_REF_NAME" = qa/macos-0.3.3-preferences
+          test ! -e /Applications/LumeQA.app
+          gh run download -R bgaiola/lume 46476796861 -n loopback-only-qa-app -D "$RUNNER_TEMP"
+          ditto -x -k "$RUNNER_TEMP/LumeQA.app.zip" /Applications
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' /Applications/LumeQA.app/Contents/Info.plist)" = es.lume.qa.loopback
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/LumeQA.app
+          cd scripts/qa/loopback
+          mkdir -m 700 /tmp/lume-monitor-qa
+          printf '%s' ephemeral-mac-loopback > /tmp/lume-monitor-qa/isolated-ci
+          printf '%s' Q7T2K > /tmp/lume-monitor-qa/ready
+          mkdir -p /tmp/lume-local-info/v1/sessions/Q7T2K
+          printf '%s' '{"id":"c123456789012345678901234","code":"Q7T2K","hostId":"c123456789012345678901234","hostName":"QA","expiresAt":"2030-01-01T00:00:00.000Z"}' > /tmp/lume-local-info/v1/sessions/Q7T2K/info
+          python3 -c 'from http.server import HTTPServer,SimpleHTTPRequestHandler; import os; os.chdir("/tmp/lume-local-info"); h=type("H",(SimpleHTTPRequestHandler,),{"end_headers":lambda self:(self.send_header("Access-Control-Allow-Origin","tauri://localhost"),SimpleHTTPRequestHandler.end_headers(self))}); HTTPServer(("127.0.0.1",3000),h).serve_forever()' > /tmp/lume-monitor-qa/info.log 2>&1 &
+          ruby -rxcodeproj -e '' || gem install --user-install --no-document xcodeproj -v 1.27.0
+          ruby make-xcui.rb
+      - name: Read the first-party system pane and any authentication requirement
+        run: |
+          cd scripts/qa/loopback
+          xcodebuild test -project Ui/Proof.xcodeproj -scheme Proof -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/probe-build" > "$RUNNER_TEMP/settings.log" 2>&1 || result=$?
+          python3 - "$RUNNER_TEMP/settings.log" <<'PY'
+          import re,sys
+          for s in open(sys.argv[1],errors="replace"):
+              if re.search(r'Privacy pane|Screen Recording|Screen & System|LumeQA|applications? to|system audio|password|SecurityAgent|authenticate|administrator|Allow|Cancel|Quit &|Add button|\bAdd\b|failed|error:|succeeded|OK\b', s, re.I):
+                  print(s.rstrip()[:420])
+          PY
+          exit "${result:-0}"

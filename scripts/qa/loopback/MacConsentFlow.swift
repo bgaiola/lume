@@ -47,19 +47,26 @@ final class MacConsentFlow: XCTestCase {
         let share = app.buttons["Compartir pantalla"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 5) && share.isEnabled)
         share.click()
-        let stop = app.buttons["Finalizar compartición"].firstMatch
-        let until = Date().addingTimeInterval(25)
-        while Date() < until && !FileManager.default.fileExists(atPath: marker("customer-joined").path) && !stop.exists {
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-        XCTAssertTrue(stop.exists || FileManager.default.fileExists(atPath: marker("customer-joined").path), "After choosing the display the customer did not join. " + String(app.debugDescription.prefix(4000)))
-        try show("selected")
-        waitForFile("red-seen", seconds: 50)
-        try show("alternate")
-        waitForFile("blue-seen", seconds: 40)
-        Thread.sleep(forTimeInterval: 16)
-        try show("selected")
-        waitForFile("red-returned", seconds: 40)
-        app.terminate()
+        Thread.sleep(forTimeInterval: 2)
+        print("Screen Recording requested through the installed fixture app.")
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
+        let url = try XCTUnwrap(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"))
+        XCTAssertTrue(NSWorkspace.shared.open(url))
+        Thread.sleep(forTimeInterval: 4)
+        settings.activate()
+        let window = settings.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 8))
+        print("Privacy pane before adding an app: " + String(settings.debugDescription.prefix(26000)))
+        // Only open the app chooser on the disposable Mac. Security dialogs and
+        // protected fields belong to the account owner and are never handled.
+        let addItems = settings.buttons.matching(NSPredicate(format: "label ==[c] %@ OR title ==[c] %@ OR identifier ==[c] %@ OR label BEGINSWITH[c] %@", "Add", "Add", "Add", "Add application"))
+        guard addItems.count == 1 else { print("No unambiguous Add button in this pane"); return }
+        let add = addItems.firstMatch
+        guard add.isEnabled else { print("Add button is locked"); return }
+        add.click()
+        Thread.sleep(forTimeInterval: 2)
+        print("Visible settings after the Add button: " + String(settings.debugDescription.prefix(18000)))
+        let agent = XCUIApplication(bundleIdentifier: "com.apple.SecurityAgent")
+        if agent.exists { print("A macOS authorization window is present; the operator must authenticate.") }
     }
 }
