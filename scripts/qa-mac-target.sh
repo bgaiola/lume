@@ -2,7 +2,18 @@ set -eu
 native=apps/desktop/src-tauri
 work=$(mktemp -d)
 cd "$work"
-swiftc "$GITHUB_WORKSPACE/$native/tests/fixtures/macos-share.swift" -o fixture
+cp "$GITHUB_WORKSPACE/$native/tests/fixtures/macos-share.swift" fixture.swift
+python3 - <<'END'
+from pathlib import Path
+p=Path('fixture.swift');s=p.read_text();s=s.replace('app.run()',r'''
+let listener = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown,.leftMouseUp]) { e in
+    print("receiver", token, "kind",e.type.rawValue, "target",e.windowNumber,"own",window.windowNumber, "local",e.locationInWindow, "screen",NSEvent.mouseLocation,"cg",e.cgEvent?.location as Any)
+    fflush(stdout)
+    return e
+}
+app.run()''');p.write_text(s)
+END
+swiftc fixture.swift -o fixture
 for name in selected picker; do
   mkdir -p "$name.app/Contents/MacOS"
   cp fixture "$name.app/Contents/MacOS/fixture"
@@ -24,6 +35,7 @@ s=p.read_text()
 s=s.replace("return NO;",'return (fprintf(stderr,"blocked at %d\\n",__LINE__), NO);')
 s=s.replace('    if (!bundle.length', '    if (![bundle hasPrefix:@"es.lume.test."]) return NO;\n    if (!bundle.length')
 s=s.replace('    *out = (struct Destination)', '    fprintf(stderr,"resolved pid %d front %d needsActivation %d\\n", pid, front.processIdentifier, needsActivation);\n    *out = (struct Destination)')
+s=s.replace('            CGEventPostToPid(dest.pid, cg);', '            fprintf(stderr,"pressed cg type=%d loc %.0f %.0f win field %lld nswin %ld\\n",(int)CGEventGetType(cg),CGEventGetLocation(cg).x,CGEventGetLocation(cg).y,(long long)CGEventGetIntegerValueField(cg,kCGMouseEventWindowUnderMousePointer),(long)event.windowNumber);\n            CGEventPostToPid(dest.pid, cg);')
 s=s.replace("        if (match) {", """        fprintf(stderr, "expected PID=%d rect %.0f %.0f %.0f %.0f; candidate owner=%s same=%d layer=%d alpha=%g rectangle %.0f %.0f %.0f %.0f; point %.0f %.0f\\n",pid,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,[row[(__bridge id)kCGWindowOwnerName] UTF8String],[row[(__bridge id)kCGWindowOwnerPID] intValue] == pid,[row[(__bridge id)kCGWindowLayer] intValue],[row[(__bridge id)kCGWindowAlpha] doubleValue],rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,point.x,point.y);
         if (match) {""")
 p.write_text(s)
@@ -52,6 +64,8 @@ int main(int argc,char **argv) {
     fprintf(stderr,"field click=%d\n", lume_display_pointer(display,atof(argv[4]),atof(argv[5]),0,NULL,granted)); sleep(1); state();
     uint16_t q='q'; fprintf(stderr,"field key=%d\n",lume_display_key(display,0,&q,1,NULL,granted)); sleep(1); state();
     fprintf(stderr,"field confirmed=%d\n",access("selected.key",F_OK)==0);
+    fprintf(stderr,"drawing click=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted)); sleep(1);
+    fprintf(stderr,"drawing confirmed=%d\n",access("selected.drawing",F_OK)==0);
   }
   return 0;
 }
