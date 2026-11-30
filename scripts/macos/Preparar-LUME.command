@@ -5,15 +5,36 @@ set -eo pipefail
 umask 077
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
-[[ "$(uname -s)" == Darwin ]] || fail "Abra este arquivo no Mac que tem o certificado."
+[[ "$(uname -s)" == Darwin ]] || fail "Abra este arquivo no seu Mac."
 case "${1:-}" in ''|--check) ;; *) fail "Uso: Preparar-LUME.command [--check]" ;; esac
 
-identities=()
-while IFS= read -r line; do identities+=("$line"); done < <(
-  /usr/bin/security find-identity -v -p codesigning |
-    /usr/bin/sed -nE 's/^[[:space:]]*[0-9]+\) ([0-9A-Fa-f]{40}) "(Developer ID Application: [^"]+)"$/\1 \2/p'
-)
-(( ${#identities[@]} )) || fail "Este Mac não encontrou um Developer ID Application válido com chave privada. No Acesso às Chaves, consulte Meus Certificados na conta que criou o certificado."
+read_identities() {
+  local found line
+  found=$(/usr/bin/security find-identity -v -p codesigning) || fail "Desbloqueie o chaveiro de início de sessão do seu Mac e abra o preparador novamente."
+  identities=()
+  while IFS= read -r line; do identities+=("$line"); done < <(
+    /usr/bin/sed -nE 's/^[[:space:]]*[0-9]+\) ([0-9A-Fa-f]{40}) "(Developer ID Application: [^"]+)"$/\1 \2/p' <<< "$found"
+  )
+}
+read_identities
+if (( ${#identities[@]} == 0 )); then
+  printf '%s\n' "Este Mac não encontrou um Developer ID Application válido com chave privada."
+  [[ "${1:-}" != --check && -t 0 ]] || exit 1
+  printf '%s\n' \
+    "No Xcode, abra Ajustes > Apple Accounts (ou Accounts) e entre com a conta titular da sua assinatura." \
+    "Selecione sua equipe paga e clique em Manage Certificates. Para criar o certificado neste Mac, clique em + e escolha Developer ID Application." \
+    "Quando o certificado estiver disponível, o LUME continuará sozinho. Pode interromper com Ctrl+C e abrir de novo depois."
+  if ! /usr/bin/open -b com.apple.dt.Xcode 2>/dev/null; then
+    /usr/bin/open 'https://apps.apple.com/app/xcode/id497799835'
+    fail "Instale o Xcode gratuito no seu Mac e abra o preparador novamente."
+  fi
+  deadline=$((SECONDS + 1800))
+  while (( ${#identities[@]} == 0 )); do
+    (( SECONDS < deadline )) || fail "O certificado ainda não apareceu. Você pode abrir o preparador novamente quando ele estiver disponível."
+    /bin/sleep 3
+    read_identities
+  done
+fi
 printf 'Certificado disponível neste Mac:\n%s\n' "${identities[@]}"
 [[ "${1:-}" != --check ]] || exit 0
 choice=1
@@ -26,8 +47,17 @@ identity="${identities[choice-1]%% *}"
 /usr/bin/xcrun --find notarytool >/dev/null || fail "Instale as ferramentas de linha de comando do Xcode neste Mac."
 profile="${LUME_NOTARY_PROFILE:-LUME}"
 if ! /usr/bin/xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1; then
-  printf '%s\n' "Autorize a notarização diretamente na ferramenta da Apple. Use uma senha específica de app da sua conta Apple ou uma chave do App Store Connect."
-  /usr/bin/xcrun notarytool store-credentials "$profile"
+  printf '%s\n' "A Apple precisa autorizar a validação dos instaladores. Se ela pedir uma senha específica de app, gere-a em https://account.apple.com/ em Início de sessão e segurança."
+  team=${identities[choice-1]##*(}
+  team=${team%)}
+  if [[ "$team" =~ ^[A-Z0-9]{10}$ && -t 0 ]]; then
+    read -r -p 'E-mail da sua conta Apple (ou Enter para usar uma chave do App Store Connect): ' apple_id
+  fi
+  if [[ -n "${apple_id:-}" ]]; then
+    /usr/bin/xcrun notarytool store-credentials "$profile" --apple-id "$apple_id" --team-id "$team"
+  else
+    /usr/bin/xcrun notarytool store-credentials "$profile"
+  fi
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/lume-piloto.XXXXXXXX")
