@@ -29,26 +29,21 @@ jobs:
           codesign --verify --strict --deep --verbose=2 "$app"
           spctl --assess --type execute --verbose=2 "$app"
           ls -ld "$app" "$app/Contents/MacOS" "$exe" "$res"
-          /usr/bin/test -x "$exe"
+          /bin/test -x "$exe"
           open -n "$app"
           sleep 5
           pgrep -f "^$exe" >/dev/null
           echo "Owner account opened installed app"
-          if sudo -u nobody /usr/bin/test -x "$exe"; then
-            echo "Other local account can reach the executable"
-          else
-            echo "Other local account cannot reach the executable"
+          if sudo -u nobody /bin/test -x "$exe" || sudo -u nobody /bin/test -r "$res"; then
+            echo "Both accounts should reproduce the reported difference on the original package" >&2
+            exit 1
           fi
-          if sudo -u nobody /usr/bin/test -r "$res"; then
-            echo "Other local account can read the resource seal"
-          else
-            echo "Other local account cannot read the resource seal"
-          fi
+          echo "Other local account denied access to executable and resource seal in original"
           sudo -u nobody /usr/bin/stat "$exe" || true
           # Trial on the installed test copy only. Preserve existing execute bits.
           chmod -R a+rX "$app"
-          sudo -u nobody /usr/bin/test -x "$exe"
-          sudo -u nobody /usr/bin/test -r "$res"
+          sudo -u nobody /bin/test -x "$exe"
+          sudo -u nobody /bin/test -r "$res"
           sudo -u nobody codesign --verify --strict --deep --verbose=2 "$app"
           spctl --assess --type execute --verbose=2 "$app"
           echo "With public read/traverse modes the second account can reach the signed executable and resources"
