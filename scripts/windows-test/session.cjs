@@ -17,7 +17,7 @@ async function ready(check, seconds) {
 async function front(pid) {
   assert.ok(/^\d+$/.test(pid));
   const shell = '$s = New-Object -ComObject WScript.Shell; if (!$s.AppActivate(' + pid + ')) { exit 1 }';
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', shell]);
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', shell], {windowsHide:true});
   await wait(500);
 }
 (async () => {
