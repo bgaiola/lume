@@ -28,9 +28,7 @@ jobs:
           mkdir -m 700 /tmp/lume-monitor-qa
           printf '%s' ephemeral-mac-loopback > /tmp/lume-monitor-qa/isolated-ci
           printf '%s' Q7T2K > /tmp/lume-monitor-qa/ready
-          mkdir -p /tmp/lume-local-info/v1/sessions/Q7T2K
-          printf '%s' '{"id":"c123456789012345678901234","code":"Q7T2K","hostId":"c123456789012345678901234","hostName":"QA","expiresAt":"2030-01-01T00:00:00.000Z"}' > /tmp/lume-local-info/v1/sessions/Q7T2K/info
-          python3 -c 'from http.server import HTTPServer,SimpleHTTPRequestHandler; import os; os.chdir("/tmp/lume-local-info"); h=type("H",(SimpleHTTPRequestHandler,),{"end_headers":lambda self:(self.send_header("Access-Control-Allow-Origin","tauri://localhost"),SimpleHTTPRequestHandler.end_headers(self))}); HTTPServer(("127.0.0.1",3000),h).serve_forever()' > /tmp/lume-monitor-qa/info.log 2>&1 &
+          python3 prefs-session-info.py > /tmp/lume-monitor-qa/info.log 2>&1 &
           ruby -rxcodeproj -e '' || gem install --user-install --no-document xcodeproj -v 1.27.0
           ruby make-xcui.rb
       - name: Read the first-party system pane and any authentication requirement
