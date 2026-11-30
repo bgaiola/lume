@@ -24,7 +24,7 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           ditto "$mount/Lume.app" /Applications/Lume.app
           exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' /Applications/Lume.app/Contents/Info.plist)
-          lipo -verify_arch arm64 "/Applications/Lume.app/Contents/MacOS/$exe"
+          lipo -archs "/Applications/Lume.app/Contents/MacOS/$exe" | grep -w arm64
           /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/Lume.app/Contents/Info.plist
           codesign -dv --verbose=3 /Applications/Lume.app 2>&1 | grep -E '^(Identifier|Signature|Authority|TeamIdentifier)=' || true
           spctl --assess -t exec -vv /Applications/Lume.app 2>&1 || echo 'Gatekeeper assessment did not accept this installer.'
