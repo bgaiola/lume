@@ -72,15 +72,17 @@ int main(int argc,char **argv) {
     fprintf(stderr,"field click=%d\n", lume_display_pointer(display,atof(argv[4]),atof(argv[5]),0,NULL,granted,release)); sleep(1); state();
     uint16_t q='q'; fprintf(stderr,"field key=%d\n",lume_display_key(display,0,&q,1,NULL,granted)); sleep(1); state();
     fprintf(stderr,"field confirmed=%d\n",access("selected.key",F_OK)==0);
+    FILE *exp=fopen("selected.expect-drawing","w"); if (!exp) return 4; fclose(exp);
     fprintf(stderr,"drawing click=%d\n",lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted,release)); sleep(1);
     fprintf(stderr,"drawing confirmed=%d\n",access("selected.drawing",F_OK)==0);
+    if(access("selected.drawing",F_OK) || !access("selected.wrong-window",F_OK)) return 4;
     for(int i=0;i<5;i++){
        CGWarpMouseCursorPosition(CGPointMake(2,2));usleep(30000);
        unlink("selected.drawing");
        fprintf(stderr,"repeat drawing %d sent=%d\n", i, lume_display_pointer(display,atof(argv[6]),atof(argv[7]),0,NULL,granted,release)); usleep(240000);
        fprintf(stderr,"repeat drawing %d received=%d\n",i,!access("selected.drawing",F_OK));
     }
-    if(access("selected.click",F_OK) || access("selected.key",F_OK) || access("selected.drawing",F_OK) || !access("selected.wrong-field",F_OK)) return 4;
+    if(access("selected.click",F_OK) || access("selected.key",F_OK) || access("selected.drawing",F_OK) || !access("selected.wrong-field",F_OK) || !access("selected.wrong-window",F_OK)) return 4;
   }
   return 0;
 }

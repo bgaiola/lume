@@ -317,8 +317,18 @@ static BOOL coordinateClick(CGDirectDisplayID display, CGPoint fractions, struct
     if (button < 0 || button > 2) return NO;
     CGEventRef motion = copyWindowMove(display, dest, context, granted, release);
     if (!motion) return NO;
+    if ([NSEvent eventWithCGEvent:motion].windowNumber != dest.window) {
+        // After crossing a window, Quartz can already name the new hovered window
+        // while AppKit still directs this event to the old one. Refresh only the
+        // pointer move, without pressing anything or changing the approved target.
+        CFRelease(motion);
+        [NSThread sleepForTimeInterval:0.035];
+        motion = copyWindowMove(display, dest, context, granted, release);
+        if (!motion) return NO;
+    }
     struct Destination current;
-    BOOL matches = CGPointEqualToPoint(CGEventGetLocation(motion), dest.location) &&
+    BOOL matches = [NSEvent eventWithCGEvent:motion].windowNumber == dest.window &&
+        CGPointEqualToPoint(CGEventGetLocation(motion), dest.location) &&
         CGEventGetIntegerValueField(motion, kCGEventTargetUnixProcessID) == dest.pid &&
         CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointer) == dest.window &&
         CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent) == dest.window &&
@@ -340,7 +350,9 @@ static BOOL coordinateClick(CGDirectDisplayID display, CGPoint fractions, struct
             CGEventSetIntegerValueField(events[i], kCGMouseEventClickState, 1);
             CGEventSetIntegerValueField(events[i], kCGMouseEventButtonNumber, button);
         }
-        if (pointerIsFree() && canDispatch(display, context, granted)) {
+        if ([NSEvent eventWithCGEvent:down].windowNumber == dest.window &&
+            [NSEvent eventWithCGEvent:up].windowNumber == dest.window &&
+            pointerIsFree() && canDispatch(display, context, granted)) {
             CGEventPostToPid(dest.pid, down);
             CGEventPostToPid(dest.pid, up);
             sent = YES;
