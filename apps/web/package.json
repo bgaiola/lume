@@ -14,7 +14,7 @@
     "clean": "rm -rf dist .turbo *.tsbuildinfo node_modules/.vite"
   },
   "dependencies": {
-    "@hookform/resolvers": "^3.9.0",
+    "@hookform/resolvers": "^5.2.2",
     "@lume/protocol": "workspace:*",
     "@lume/shared": "workspace:*",
     "@lume/webrtc": "workspace:*",
@@ -28,10 +28,10 @@
     "qrcode.react": "^4.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-hook-form": "^7.53.0",
+    "react-hook-form": "^7.62.0",
     "tailwind-merge": "^2.5.4",
     "tailwindcss-animate": "^1.0.7",
-    "zod": "^3.23.8",
+    "zod": "^4.6.6",
     "zustand": "^5.0.0"
   },
   "devDependencies": {

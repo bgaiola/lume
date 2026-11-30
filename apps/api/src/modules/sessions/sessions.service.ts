@@ -373,6 +373,7 @@ export class SessionsService {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ ttl }),
+        signal: AbortSignal.timeout(5_000),
       },
     );
     if (!response.ok) {

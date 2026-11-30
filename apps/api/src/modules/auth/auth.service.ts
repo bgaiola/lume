@@ -64,7 +64,7 @@ export class AuthService {
     });
 
     const accessTtl = this.config.get('jwtAccessTtl', { infer: true });
-    const accessToken = await this.jwt.signAsync(accessTokenPayload, { expiresIn: accessTtl });
+    const accessToken = await this.jwt.signAsync(accessTokenPayload);
     const expiresAt = new Date(Date.now() + parseTtlMs(accessTtl));
 
     return {
