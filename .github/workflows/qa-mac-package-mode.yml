@@ -1,26 +1,33 @@
-name: Verify the Mac installer returned by Apple
+name: Observe first launch of quarantined Mac app
 on:
   push:
     branches: [qa/macos-permissions-034]
 permissions:
-  # Downloading a private draft release asset requires write access.
-  contents: write
+  contents: read
 jobs:
-  verify:
+  observe:
+    name: macOS 26 • ${{ matrix.flag }} • ${{ matrix.nodes }}
     runs-on: macos-26
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flag: '0083', nodes: tree}
+          - {flag: '0183', nodes: tree}
+          - {flag: '0187', nodes: tree}
+          - {flag: '0187', nodes: files}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: f6ce55627031707f5b07db18d382d7f62d7c8f6b
           persist-credentials: false
-      - name: Fetch and authenticate the exact pending release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download official DMG and verify digest
         run: |
-          set -eu
-          gh api repos/bgaiola/lume/releases/assets/814658445 -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/Lume.dmg"
+          curl -fsSL --max-time 45 https://github.com/bgaiola/lume/releases/download/macos-arm64-v0.3.4-r2/Lume_0.3.4-r2_aarch64.dmg -o "$RUNNER_TEMP/Lume.dmg"
           echo "b7e077de8eed807b525e073013066e14c1e92da9de5dd9b7f835896c4e9927a9  $RUNNER_TEMP/Lume.dmg" | shasum -a 256 -c -
-          codesign -d --verbose=4 "$RUNNER_TEMP/Lume.dmg" 2>&1 | grep -Fx 'CDHash=80508b75b8b24e5f623b223792bc5455b644faa0'
-      - name: Validate Apple ticket and launch as a different account
-        run: scripts/macos/verify-distribution.sh "$RUNNER_TEMP/Lume.dmg"
+          xcrun stapler validate "$RUNNER_TEMP/Lume.dmg"
+      - name: Observe normal launch
+        env:
+          QA_FLAGS: ${{ matrix.flag }}
+          QA_NODES: ${{ matrix.nodes }}
+        run: bash scripts/macos/quarantine-launch-check.sh
