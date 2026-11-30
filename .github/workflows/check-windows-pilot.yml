@@ -1,0 +1,66 @@
+name: Windows installer pilot
+on:
+  push:
+    branches: [qa/windows-030-es]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: windows-x64
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lume/desktop run bundle --bundles msi
+      - name: Install and open Lume on a clean Windows desktop
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/msi/*_x64_es-ES.msi
+          if (@($msi).Count -ne 1) { throw 'Expected one Spanish x64 MSI' }
+          Get-FileHash $msi.FullName
+          Write-Host "Publisher signature: $((Get-AuthenticodeSignature $msi.FullName).Status)"
+          $install = Start-Process msiexec -ArgumentList @('/i', $msi.FullName, '/qn', '/norestart', '/L*v', "$env:RUNNER_TEMP/lume-install.log") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer returned $($install.ExitCode)" }
+          $exe = Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1
+          if (!$exe) { throw 'Lume application missing after setup' }
+          $app = Start-Process $exe.FullName -PassThru
+          try {
+            Add-Type -AssemblyName UIAutomationClient
+            $automation = [System.Windows.Automation.AutomationElement]
+            $scope = [System.Windows.Automation.TreeScope]::Descendants
+            $condition = New-Object System.Windows.Automation.PropertyCondition($automation::NameProperty, 'Entrar')
+            $deadline = (Get-Date).AddSeconds(75)
+            do {
+              $app.Refresh()
+              if ($app.HasExited) { throw 'Installed Lume exited before rendering' }
+              if ($app.MainWindowHandle -ne 0) {
+                $root = $automation::FromHandle($app.MainWindowHandle)
+                if ($root.FindFirst($scope, $condition)) { break }
+              }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            if (!$root -or !$root.FindFirst($scope, $condition)) { throw 'Customer entry button missing' }
+            Write-Host 'Installed application rendered the Spanish support screen.'
+          } finally {
+            if (!$app.HasExited) { [void]$app.CloseMainWindow(); if (!$app.WaitForExit(5000)) { $app.Kill() } }
+          }
+          $remove = Start-Process msiexec -ArgumentList @('/x', $msi.FullName, '/qn', '/norestart') -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path $exe.FullName)) { throw 'Uninstall failed' }
+          Write-Host 'Uninstall verified.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lume-Windows-x64-es
+          path: apps/desktop/src-tauri/target/release/bundle/msi/*_x64_es-ES.msi
+          retention-days: 2
+          if-no-files-found: error
