@@ -1,5 +1,7 @@
 import {
   authSessionSchema,
+  emailCodeRequestSchema,
+  type EmailCodeRequest,
   magicLinkCallbackRequestSchema,
   requestMagicLinkRequestSchema,
   requestMagicLinkResponseSchema,
@@ -46,6 +48,12 @@ export class AuthController {
   ): Promise<AuthSession> {
     const session = await this.auth.completeMagicLink(body.token);
     return authSessionSchema.parse(session);
+  }
+
+  @Post('email-code')
+  @HttpCode(HttpStatus.OK)
+  async emailCode(@Body(new ZodValidationPipe(emailCodeRequestSchema)) body: EmailCodeRequest) {
+    return authSessionSchema.parse(await this.auth.completeEmailCode(body));
   }
 
   @Get('me')

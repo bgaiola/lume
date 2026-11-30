@@ -47,7 +47,7 @@ try {
   const email = 'assistance-' + crypto.randomUUID() + '@example.invalid';
   await panel.goto('http://localhost:5173/login');
   await panel.locator('#email').fill(email);
-  await panel.getByRole('button', { name: 'Enviar enlace de acceso' }).click();
+  await panel.getByRole('button', { name: 'Enviar correo de acceso' }).click();
   let url;
   for (let i = 0; i < 50 && !url; i++) {
     const lines = (await readFile(log, 'utf8')).split('\n').filter((line) => line.includes(email));
@@ -56,6 +56,7 @@ try {
   }
   assert.ok(url, 'local test mailbox');
   await panel.goto(url);
+  await panel.getByRole('button', { name: 'Entrar en Lume' }).click();
   await panel.waitForURL('**/dashboard');
   const verification = await panel.request.post('http://localhost:3000/v1/auth/magic-link/callback', {
     data: {token: new URL(url).searchParams.get('token')},

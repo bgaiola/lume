@@ -1,13 +1,17 @@
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+
 import {
   accessTokenPayloadSchema,
   type AccessTokenPayload,
   type AuthSession,
   type AuthenticatedUser,
   type RequestMagicLinkRequest,
+  type EmailCodeRequest,
 } from '@lume/protocol';
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import type { Prisma, User } from '@prisma/client';
 
 import { type AppConfig } from '../../common/config/app.config';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -39,26 +43,89 @@ export class AuthService {
     );
     callbackUrl.searchParams.set('token', token);
 
-    await this.email.sendMagicLink({
-      to: email,
-      url: callbackUrl.toString(),
+    const { digest, expiresAt } = await this.magicLink.verify(token);
+    const code = randomInt(1_000_000).toString().padStart(6, '0');
+    const codeHash = this.hashCode(digest, code);
+    await this.prisma.$transaction(async (tx) => {
+      // Bound new guessing budgets per address even across concurrent resends.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${email}))`;
+      const now = new Date();
+      await tx.emailLoginCode.deleteMany({ where: { expiresAt: { lte: now } } });
+      const requests = await tx.emailLoginCode.count({ where: { email } });
+      if (requests >= 5) {
+        throw new HttpException('Too many access requests', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      await tx.emailLoginCode.create({ data: { digest, email, codeHash, expiresAt } });
     });
+    try {
+      await this.email.sendMagicLink({ to: email, url: callbackUrl.toString(), code });
+    } catch (error) {
+      await this.prisma.emailLoginCode.deleteMany({ where: { digest } });
+      throw error;
+    }
   }
 
   async completeMagicLink(token: string): Promise<AuthSession> {
-    const { email, digest, expiresAt: linkExpiry } = await this.magicLink.verify(token);
-    const user = await this.prisma.$transaction(async (tx) => {
-      const claimed = await tx.usedMagicLink.createMany({
-        data: [{ digest, expiresAt: linkExpiry }],
-        skipDuplicates: true,
-      });
-      if (!claimed.count || linkExpiry <= new Date()) {
-        throw new UnauthorizedException('Magic link is invalid or expired');
-      }
-      await tx.usedMagicLink.deleteMany({ where: { expiresAt: { lt: new Date() } } });
-      return tx.user.upsert({ where: { email }, update: {}, create: { email } });
-    });
+    const link = await this.magicLink.verify(token);
+    const user = await this.prisma.$transaction((tx) => this.claimLogin(tx, link));
+    if (!user) {
+      throw new UnauthorizedException('Magic link is invalid or expired');
+    }
+    return this.createSession(user);
+  }
 
+  async completeEmailCode({ email, code }: EmailCodeRequest): Promise<AuthSession> {
+    const user = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${email}))`;
+      const current = await tx.emailLoginCode.findFirst({
+        where: { email },
+        orderBy: [{ issuedAt: 'desc' }, { digest: 'desc' }],
+      });
+      if (!current || current.attemptsLeft === 0 || current.expiresAt <= new Date()) {
+        return null;
+      }
+      const matches = timingSafeEqual(
+        Buffer.from(current.codeHash, 'hex'),
+        Buffer.from(this.hashCode(current.digest, code), 'hex'),
+      );
+      await tx.emailLoginCode.update({
+        where: { digest: current.digest },
+        data: { attemptsLeft: matches ? 0 : current.attemptsLeft - 1 },
+      });
+      // Return on a miss so the transaction commits the spent attempt.
+      return matches ? this.claimLogin(tx, current) : null;
+    });
+    if (!user) {
+      throw new UnauthorizedException('Invalid or expired email code');
+    }
+    return this.createSession(user);
+  }
+
+  private hashCode(digest: string, code: string): string {
+    return createHmac('sha256', this.config.get('magicLinkSecret', { infer: true }))
+      .update(`email-login:${digest}:${code}`)
+      .digest('hex');
+  }
+
+  private async claimLogin(
+    tx: Prisma.TransactionClient,
+    { email, digest, expiresAt }: { email: string; digest: string; expiresAt: Date },
+  ): Promise<User | null> {
+    if (expiresAt <= new Date()) {
+      return null;
+    }
+    const claimed = await tx.usedMagicLink.createMany({
+      data: [{ digest, expiresAt }],
+      skipDuplicates: true,
+    });
+    if (!claimed.count) {
+      return null;
+    }
+    await tx.usedMagicLink.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+    return tx.user.upsert({ where: { email }, update: {}, create: { email } });
+  }
+
+  private async createSession(user: User): Promise<AuthSession> {
     const accessTokenPayload: AccessTokenPayload = accessTokenPayloadSchema.parse({
       sub: user.id,
       email: user.email,

@@ -24,6 +24,12 @@ export const magicLinkCallbackRequestSchema = z.object({
 });
 export type MagicLinkCallbackRequest = z.infer<typeof magicLinkCallbackRequestSchema>;
 
+export const emailCodeRequestSchema = z.object({
+  email: emailSchema,
+  code: z.string().regex(/^[0-9]{6}$/),
+});
+export type EmailCodeRequest = z.infer<typeof emailCodeRequestSchema>;
+
 /* -------------------------------------------------------------------------- */
 /*  Auth session                                                               */
 /* -------------------------------------------------------------------------- */

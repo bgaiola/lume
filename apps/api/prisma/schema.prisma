@@ -85,3 +85,15 @@ model UsedMagicLink {
 
   @@index([expiresAt])
 }
+
+model EmailLoginCode {
+  digest       String   @id @db.Char(64)
+  email        String
+  codeHash     String   @db.Char(64)
+  attemptsLeft Int      @default(5)
+  issuedAt     DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([email, issuedAt])
+  @@index([expiresAt])
+}

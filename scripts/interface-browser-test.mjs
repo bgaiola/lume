@@ -42,7 +42,7 @@ try {
     assert.match(await page.getByRole('alert').innerText(), /5 caracteres/);
     await fits(page);
     await page.goto(panel + '/login');
-    await page.getByRole('button', { name: 'Enviar enlace de acceso' }).waitFor();
+    await page.getByRole('button', { name: 'Enviar correo de acceso' }).waitFor();
     await inView(page.locator('#email'));
     await fits(page);
     await page.evaluate(() => {

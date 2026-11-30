@@ -3,13 +3,14 @@ import {
   desktopNotifyRequestSchema,
   desktopPlatformSchema,
   requestMagicLinkRequestSchema,
+  type AuthSession,
   type DesktopNotifyRequest,
   type DesktopNotifyResponse,
   type DesktopPlatform,
   type RequestMagicLinkRequest,
 } from '@lume/protocol';
 import { useMutation } from '@tanstack/react-query';
-import { createRoute } from '@tanstack/react-router';
+import { createRoute, useNavigate } from '@tanstack/react-router';
 import { Check, Download } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -21,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { LumeMark } from '@/components/ui/lume-mark';
 import { ApiClientError, apiRequest } from '@/lib/api';
 import { env } from '@/lib/env';
+import { useAuthStore } from '@/stores/auth-store';
 
 interface PlatformCard {
   platform: DesktopPlatform;
@@ -71,12 +73,28 @@ function LoginPage() {
     defaultValues: { email: '' },
   });
 
+  const navigate = useNavigate();
+  const setSession = useAuthStore((state) => state.setSession);
+  const [codeEmail, setCodeEmail] = useState('');
+  const [code, setCode] = useState('');
+  const enterCode = useMutation({
+    mutationFn: () =>
+      apiRequest<AuthSession>('/auth/email-code', {
+        method: 'POST',
+        body: { email: codeEmail, code },
+      }),
+    onSuccess: (session) => {
+      setSession(session);
+      void navigate({ to: '/dashboard', replace: true });
+    },
+  });
   const requestLink = useMutation({
     mutationFn: (input: RequestMagicLinkRequest) =>
       apiRequest<{ ok: true; emailSent: true }>('/auth/magic-link', {
         method: 'POST',
         body: input,
       }),
+    onSuccess: (_response, input) => setCodeEmail(input.email),
   });
 
   const onSubmit = form.handleSubmit((values) => {
@@ -108,11 +126,64 @@ function LoginPage() {
           <p className="mt-4 max-w-md text-lg text-ink-secondary">
             Entra con tu correo para crear sesiones y atender a tus clientes.
           </p>
-          {requestLink.isSuccess ? (
-            <p role="status" className="mt-8 flex items-center gap-3 border-y border-line py-5">
-              <Check size={20} aria-hidden />
-              Revisa tu correo. El enlace caduca en 15 min.
-            </p>
+          {codeEmail ? (
+            <form
+              className="mt-8 grid max-w-md gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (/^[0-9]{6}$/.test(code) && !enterCode.isPending) {
+                  enterCode.mutate();
+                }
+              }}
+            >
+              <p role="status" className="text-ink-secondary">
+                Introduce el código del último correo de Lume para {codeEmail} o abre el enlace de
+                ese correo. Ambos caducan en 15 minutos.
+              </p>
+              <label htmlFor="login-code" className="text-sm font-semibold">
+                Código de acceso
+              </label>
+              <Input
+                id="login-code"
+                name="one-time-code"
+                autoFocus
+                autoComplete="one-time-code"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                required
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+              />
+              <Button
+                type="submit"
+                className="justify-self-start"
+                disabled={enterCode.isPending || code.length !== 6}
+              >
+                {enterCode.isPending ? 'Entrando...' : 'Entrar con el código'}
+              </Button>
+              {enterCode.isError && (
+                <p role="alert" className="text-danger">
+                  {enterCode.error instanceof ApiClientError && enterCode.error.statusCode === 401
+                    ? 'El código no es válido o ha caducado. Revisa el último correo o pide uno nuevo.'
+                    : 'No se ha podido iniciar sesión. Vuelve a intentarlo.'}
+                </p>
+              )}
+              <button
+                type="button"
+                className="action-secondary justify-self-start"
+                disabled={enterCode.isPending}
+                onClick={() => {
+                  enterCode.reset();
+                  requestLink.reset();
+                  setCodeEmail('');
+                  setCode('');
+                }}
+              >
+                Volver al correo electrónico
+              </button>
+            </form>
           ) : (
             <form onSubmit={onSubmit} className="mt-8 grid max-w-md gap-2" noValidate>
               <label htmlFor="email" className="text-sm font-semibold">
@@ -137,15 +208,23 @@ function LoginPage() {
                 disabled={requestLink.isPending}
                 className="mt-2 justify-self-start"
               >
-                {requestLink.isPending ? 'Enviando...' : 'Enviar enlace de acceso'}
+                {requestLink.isPending ? 'Enviando...' : 'Enviar correo de acceso'}
               </Button>
+              <button
+                type="button"
+                className="action-secondary justify-self-start"
+                disabled={requestLink.isPending}
+                onClick={form.handleSubmit(({ email }) => setCodeEmail(email))}
+              >
+                Ya tengo un código
+              </button>
             </form>
           )}
           {requestLink.error && (
             <p className="mt-3 text-sm text-danger" role="alert">
-              {requestLink.error instanceof ApiClientError
-                ? requestLink.error.message
-                : 'No se ha podido enviar el enlace. Inténtalo de nuevo.'}
+              {requestLink.error instanceof ApiClientError && requestLink.error.statusCode === 429
+                ? 'Has pedido varios correos. Usa el último que recibiste o inténtalo más tarde.'
+                : 'No se ha podido enviar el correo. Inténtalo de nuevo.'}
             </p>
           )}
         </section>
