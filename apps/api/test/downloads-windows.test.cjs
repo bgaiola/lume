@@ -10,11 +10,12 @@ const spanish = 'Lume_0.3.0_x64_es-ES.msi';
 const mac = 'Lume_0.3.0_aarch64.dmg';
 const linux = 'Lume_0.3.0_amd64.deb';
 const release = 'https://example.invalid/download/';
+const publishedMac = 'https://github.com/bgaiola/lume/releases/download/macos-arm64-v0.3.4/Lume_0.3.4_aarch64.dmg';
 const gitHub = 'https://api.github.com/repos/bgaiola/lume/releases/latest';
 
 for (const available of [
   [english, mac, linux, spanish],
-  [english, mac, linux],
+  [english, linux],
 ]) {
   const preferred = available.includes(spanish) ? spanish : english;
   test('Windows download offers ' + preferred, async (t) => {
@@ -35,15 +36,15 @@ for (const available of [
       await app.listen(0, '127.0.0.1');
       const origin = await app.getUrl();
       for (const [platform, expected] of Object.entries({
-        'windows-x64': preferred,
-        'macos-arm64': mac,
-        'linux-x64': linux,
+        'windows-x64': release + preferred,
+        'macos-arm64': publishedMac,
+        'linux-x64': release + linux,
       })) {
         const response = await request(origin + '/downloads/desktop/' + platform, {
           redirect: 'manual',
         });
         assert.equal(response.status, 302);
-        assert.equal(response.headers.get('location'), release + expected);
+        assert.equal(response.headers.get('location'), expected);
       }
     } finally {
       await app.close();

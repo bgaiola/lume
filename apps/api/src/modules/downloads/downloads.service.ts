@@ -2,6 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { mkdir, appendFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
+import { macosArm64ReleaseVersion } from '@lume/protocol';
 import { Injectable, Logger } from '@nestjs/common';
 
 export type DesktopPlatform = 'macos-arm64' | 'macos-intel' | 'windows-x64' | 'linux-x64';
@@ -24,13 +25,11 @@ export type DownloadResolution =
 const STATIC_ROOT = resolve(__dirname, '..', '..', '..', 'public', 'downloads');
 const WAITLIST_FILE = resolve(__dirname, '..', '..', '..', 'data', 'waitlist.jsonl');
 
-/**
- * Local filenames the Downloads service serves from disk. These match
- * the targets the desktop bundle pipeline (`apps/desktop`) emits, with
- * a stable name so the URL never has to change.
- */
+const macInstaller = `Lume_${macosArm64ReleaseVersion}_aarch64.dmg`;
+const macReleaseUrl = `https://github.com/bgaiola/lume/releases/download/macos-arm64-v${macosArm64ReleaseVersion}/${macInstaller}`;
+
 const LOCAL_FILENAMES: Record<DesktopPlatform, string> = {
-  'macos-arm64': 'lume-macos-arm64.dmg',
+  'macos-arm64': macInstaller,
   'macos-intel': 'lume-macos-intel.dmg',
   'windows-x64': 'lume-windows-x64.msi',
   'linux-x64': 'lume-linux-x64.AppImage',
@@ -47,8 +46,7 @@ const LOCAL_FILENAMES: Record<DesktopPlatform, string> = {
  * `macos-intel` has no build yet (the macos-13 runners are unreliable), so it
  * matches nothing and the controller returns a clean 404.
  */
-const ASSET_MATCHERS: Record<DesktopPlatform, RegExp | null> = {
-  'macos-arm64': /aarch64.*\.dmg$|arm64.*\.dmg$/i,
+const ASSET_MATCHERS: Record<Exclude<DesktopPlatform, 'macos-arm64'>, RegExp | null> = {
   'macos-intel': null,
   'windows-x64': /x64.*\.msi$/i,
   'linux-x64': /(?:amd64|x86_64).*\.(?:deb|AppImage)$/i,
@@ -88,6 +86,9 @@ export class DownloadsService {
       };
     }
 
+    // Apple notarizes this specific image. Other platforms have their own release cycle.
+    if (platform === 'macos-arm64') return { kind: 'redirect', url: macReleaseUrl };
+
     const url = await this.resolveReleaseAsset(platform);
     return url ? { kind: 'redirect', url } : { kind: 'unavailable' };
   }
@@ -98,7 +99,7 @@ export class DownloadsService {
    * Cached so a burst of downloads does not spend the unauthenticated GitHub
    * rate limit, and so a slow GitHub does not slow the download button.
    */
-  private async resolveReleaseAsset(platform: DesktopPlatform): Promise<string | null> {
+  private async resolveReleaseAsset(platform: Exclude<DesktopPlatform, 'macos-arm64'>): Promise<string | null> {
     const matcher = ASSET_MATCHERS[platform];
     if (!matcher) {
       return null;

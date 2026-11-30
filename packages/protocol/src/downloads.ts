@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { emailSchema } from './common';
 
+export const macosArm64ReleaseVersion = '0.3.4';
+
 /**
  * Platforms the desktop bundle pipeline emits. The web UI maps these
  * to display names ("Apple Silicon", "Windows 10/11", etc).

@@ -1,3 +1,4 @@
+import { macosArm64ReleaseVersion } from '@lume/protocol';
 import { ArrowRight, Camera, Download, Monitor, MousePointer2 } from 'lucide-react';
 
 import { CodeEntry } from './code-entry';
@@ -74,7 +75,7 @@ const PLANS: PricingPlan[] = [
 ];
 
 const downloads = [
-  { platform: 'macos-arm64', name: 'macOS', detail: 'Apple Silicon · DMG' },
+  { platform: 'macos-arm64', name: 'macOS', detail: `Apple Silicon · DMG · ${macosArm64ReleaseVersion}` },
   { platform: 'windows-x64', name: 'Windows', detail: '10 y 11 de 64 bits · MSI' },
   { platform: 'linux-x64', name: 'Linux', detail: 'Debian y Ubuntu con X11 · DEB' },
 ];

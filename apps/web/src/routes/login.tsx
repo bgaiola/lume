@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import {
   desktopNotifyRequestSchema,
   desktopPlatformSchema,
+  macosArm64ReleaseVersion,
   requestMagicLinkRequestSchema,
   type AuthSession,
   type DesktopNotifyRequest,
@@ -37,7 +38,7 @@ const PLATFORMS: PlatformCard[] = [
   {
     platform: 'macos-arm64',
     name: 'macOS',
-    detail: 'Apple Silicon',
+    detail: `Apple Silicon · ${macosArm64ReleaseVersion}`,
     available: true,
     extension: '.dmg',
   },
@@ -259,8 +260,8 @@ function LoginPage() {
             ))}
           </div>
           <p className="mt-4 text-sm text-ink-secondary">
-            Los instaladores actuales no están firmados. El sistema mostrará un aviso la primera vez
-            que abras la aplicación.
+            El instalador para Mac con Apple Silicon lleva la firma del desarrollador y la notarización
+            de Apple. En Windows puede aparecer un aviso de seguridad al abrir el instalador.
           </p>
         </section>
       </main>
