@@ -468,12 +468,12 @@ mod macos {
     }
 
     pub fn owned_window_exists(id: u32, pid: u32) -> Result<bool, &'static str> {
-        // A minimised window is absent from xcap's picker. Ask WindowServer only about
-        // the originally approved ID, and verify its owner. Never capture an offscreen window.
-        const INCLUDE_WINDOW: u32 = 1 << 3;
+        // Both the picker and OptionIncludingWindow omit minimised windows on macOS.
+        // OptionAll retains offscreen identities. Read only number and owner, never their pixels.
+        const ALL_WINDOWS: u32 = 0;
         const SIGNED_64: isize = 4;
         unsafe {
-            let rows = CGWindowListCopyWindowInfo(INCLUDE_WINDOW, id);
+            let rows = CGWindowListCopyWindowInfo(ALL_WINDOWS, 0);
             if rows.is_null() {
                 return Err("Window list unavailable");
             }
@@ -501,6 +501,41 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn display_never_accepts_control_and_local_stop_revokes_the_source() {
+        let session = "12345678-1234-1234-1234-123456789012".to_owned();
+        let state = Assistance(Mutex::new(Some(Share {
+            session: session.clone(),
+            source: Source::Display { id: 7451 },
+            control: None,
+        })));
+        assert_eq!(
+            grant_control(true, &state, session.clone(), session.clone()).unwrap_err(),
+            "Display sharing is view only"
+        );
+        assert!(manual_input(
+            false,
+            &state,
+            session.clone(),
+            session.clone(),
+            ManualEvent::Move { x: 0.5, y: 0.5 }
+        )
+        .is_err());
+        end_share(&state, session.clone());
+        assert_eq!(share_frame(&state, session).unwrap_err(), "Session ended");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn display_capture_is_unavailable_outside_macos() {
+        let session = "12345678-1234-1234-1234-123456789012".to_owned();
+        let state = Assistance::default();
+        assert!(share_displays().unwrap().is_empty());
+        assert!(begin_display_share(true, &state, session.clone(), 1).is_err());
+        assert_eq!(share_frame(&state, session).unwrap_err(), "Session ended");
+    }
+
     #[test]
     fn maps_only_points_inside_the_shared_window() {
         assert_eq!(position(-400, 400, 0.0), Ok(-400));
