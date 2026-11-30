@@ -61,6 +61,8 @@ async function front(pid) {
     await dbg.send('Debugger.setPauseOnExceptions', {state:'all'});
     await front(process.env.LUME_TEST_APP_PID);
     console.log('Desktop capabilities:', await page.evaluate(()=>({focus:document.hasFocus(),secure:isSecureContext, uuid:!!crypto.randomUUID,stream:!!HTMLCanvasElement.prototype.captureStream})));
+    await button('Compartir pantalla').focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()),'Compartir pantalla');
     execFileSync('powershell.exe', ['-NoProfile','-File',join(__dirname,'click-share.ps1'),process.env.LUME_TEST_APP_PID], {stdio:'inherit',windowsHide:true});
     try {
       await button('Finalizar compartición').waitFor({timeout:20000});
