@@ -14,7 +14,10 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use lume_desktop_lib::assistance::{self, Assistance, ManualEvent};
+    use lume_desktop_lib::{
+        assistance::{self, Assistance, ManualEvent},
+        input::{self, InputPermission, MouseButton},
+    };
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -78,6 +81,105 @@ mod macos {
         }
     }
 
+    fn check_chrome(
+        dir: &Path,
+        fixtures: &mut Vec<Child>,
+        display: u32,
+        state: &Assistance,
+        session: &str,
+        grant: &str,
+    ) {
+        use xcap::{Monitor, Window};
+        let binary = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        if !binary.is_file() {
+            println!("Chrome was unavailable on this test Mac.");
+            return;
+        }
+        let title = format!("LUME browser fixture {}", std::process::id());
+        let html = dir.join("browser.html");
+        fs::write(&html, format!(r#"<!doctype html><meta charset="utf-8"><title>{title}</title>
+        <style>*{{box-sizing:border-box}} body{{margin:0}} button,input{{display:block;width:100%;height:50vh}}</style>
+        <button onclick="document.title='{title} clicked'">Test button</button>
+        <input aria-label="Test field" oninput="if(this.value==='q')document.title='{title} typed'">"#)).unwrap();
+        let chrome = Command::new(binary)
+            .arg(format!(
+                "--user-data-dir={}",
+                dir.join("chrome-profile").display()
+            ))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--disable-component-update",
+                "--disable-search-engine-choice-screen",
+                "--start-maximized",
+            ])
+            .arg(format!("--app=file://{}", html.display()))
+            .spawn()
+            .unwrap();
+        let pid = chrome.id();
+        fixtures.push(chrome);
+        let window = |name: &str| {
+            Window::all().unwrap_or_default().into_iter().find(|w| {
+                w.pid().ok() == Some(pid)
+                    && w.is_focused().unwrap_or(false)
+                    && w.title().is_ok_and(|t| t.contains(name))
+            })
+        };
+        wait(
+            || window(&title).is_some(),
+            "The isolated Chrome profile must show its own test page",
+        );
+        let monitor = Monitor::all()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id().ok() == Some(display))
+            .unwrap();
+        let stage = window(&title).unwrap();
+        let tap = |height: f64| {
+            let px = f64::from(stage.x().unwrap() - monitor.x().unwrap())
+                + f64::from(stage.width().unwrap()) * 0.50;
+            let py = f64::from(stage.y().unwrap() - monitor.y().unwrap())
+                + f64::from(stage.height().unwrap()) * height;
+            assistance::manual_input(
+                false,
+                state,
+                session.into(),
+                grant.into(),
+                ManualEvent::Click {
+                    x: px / f64::from(monitor.width().unwrap() - 1),
+                    y: py / f64::from(monitor.height().unwrap() - 1),
+                    button: MouseButton::Left,
+                },
+            )
+            .unwrap();
+        };
+        tap(0.35);
+        wait(
+            || window(&format!("{title} clicked")).is_some(),
+            "The maximised Chrome page must receive the click",
+        );
+        tap(0.75);
+        thread::sleep(Duration::from_millis(200));
+        assistance::manual_input(
+            false,
+            state,
+            session.into(),
+            grant.into(),
+            ManualEvent::Key { key: "q".into() },
+        )
+        .unwrap();
+        wait(
+            || window(&format!("{title} typed")).is_some(),
+            "The Chrome test field must receive the typed character",
+        );
+        let chrome = fixtures.last_mut().unwrap();
+        chrome.kill().unwrap();
+        chrome.wait().unwrap();
+        println!("Maximised Chrome received the click and q on its isolated local page.");
+    }
+
     pub fn run() {
         assert_eq!(
             std::env::args().nth(1).as_deref(),
@@ -104,9 +206,17 @@ mod macos {
             .unwrap()
             .success());
         for name in ["selected", "picker"] {
-            fixtures
-                .children
-                .push(Command::new(&binary).arg(name).arg(&dir).spawn().unwrap());
+            let bundle = dir.join(format!("{name}.app/Contents"));
+            fs::create_dir_all(bundle.join("MacOS")).unwrap();
+            fs::copy(&binary, bundle.join("MacOS/fixture")).unwrap();
+            fs::write(bundle.join("Info.plist"), format!(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>fixture</string><key>CFBundleIdentifier</key><string>es.lume.test.{name}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>{name}</string></dict></plist>"#)).unwrap();
+            fixtures.children.push(
+                Command::new(bundle.join("MacOS/fixture"))
+                    .arg(name)
+                    .arg(&dir)
+                    .spawn()
+                    .unwrap(),
+            );
             wait(
                 || dir.join(format!("{name}.ids")).is_file(),
                 "Fixture did not start",
@@ -171,9 +281,9 @@ mod macos {
         assistance::begin_display_share(true, &source, display_session.into(), display).unwrap();
         assert!(assistance::share_frame(&source, window_session.into()).is_err());
         assert_eq!(
-            assistance::grant_control(true, &source, display_session.into(), permission.into())
+            assistance::grant_control(false, &source, display_session.into(), permission.into())
                 .unwrap_err(),
-            "Display sharing is view only"
+            "Local approval and accessibility permission required"
         );
         assert!(assistance::manual_input(
             false,
@@ -192,6 +302,190 @@ mod macos {
             || colour(&frame(display_session), true),
             "Expected the red application after switching",
         );
+        let attempt = |nonce: &str, event| {
+            assistance::manual_input(false, &source, display_session.into(), nonce.into(), event)
+        };
+        let points = || -> Vec<f64> {
+            fs::read_to_string(dir.join("selected.points"))
+                .unwrap()
+                .split_whitespace()
+                .map(|p| p.parse().unwrap())
+                .collect()
+        };
+        let click = |index: usize| {
+            let at = points();
+            ManualEvent::Click {
+                x: at[index],
+                y: at[index + 1],
+                button: MouseButton::Left,
+            }
+        };
+        let grant =
+            assistance::grant_control(true, &source, display_session.into(), permission.into());
+        if input::check_permission() == InputPermission::Granted {
+            grant.expect(
+                "A local consent and normal Accessibility permission must allow this display",
+            );
+            assert!(attempt(window_session, click(0)).is_err());
+            assert!(attempt(permission, ManualEvent::Move { x: 1.1, y: 0.5 }).is_err());
+            assert!(attempt(
+                permission,
+                ManualEvent::Key {
+                    key: "Meta+Q".into()
+                }
+            )
+            .is_err());
+            // Start with a different app in front, exactly as after a local consent in Lume.
+            // A first tap in the exposed window may activate it, but must not press the button.
+            activate(&dir, "picker", "small", "active");
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.state"))
+                        .ok()
+                        .as_deref()
+                        == Some("background")
+                },
+                "Red must start behind blue",
+            );
+            assistance::manual_input(
+                true,
+                &source,
+                display_session.into(),
+                permission.into(),
+                click(0),
+            )
+            .unwrap();
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.state"))
+                        .ok()
+                        .as_deref()
+                        == Some("active")
+                },
+                "First tap must focus the exposed red window",
+            );
+            assert!(!dir.join("selected.click").exists());
+            attempt(
+                permission,
+                ManualEvent::Move {
+                    x: points()[0],
+                    y: points()[1],
+                },
+            )
+            .unwrap();
+            attempt(permission, click(0)).unwrap();
+            wait(
+                || dir.join("selected.click").is_file(),
+                "AppKit must receive a real click on the synthetic button",
+            );
+            attempt(permission, click(2)).unwrap();
+            thread::sleep(Duration::from_millis(200));
+            attempt(permission, ManualEvent::Key { key: "q".into() }).unwrap();
+            wait(
+                || dir.join("selected.key").is_file(),
+                "AppKit must receive the typed character in the synthetic field",
+            );
+            attempt(permission, click(4)).unwrap();
+            wait(
+                || dir.join("selected.drawing").is_file(),
+                "A custom drawing view must receive the real mouse event",
+            );
+            attempt(permission, click(2)).unwrap();
+            thread::sleep(Duration::from_millis(200));
+            fs::write(dir.join("selected.outside"), []).unwrap();
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.placement"))
+                        .ok()
+                        .as_deref()
+                        == Some("outside")
+                },
+                "Move the fixture partly beyond the approved monitor",
+            );
+            attempt(permission, ManualEvent::Key { key: "x".into() }).unwrap();
+            thread::sleep(Duration::from_millis(250));
+            assert!(!dir.join("selected.forbidden-key").exists());
+            fs::write(dir.join("selected.restore"), []).unwrap();
+            wait(
+                || !dir.join("selected.placement").exists(),
+                "Restore the fixture entirely to the approved monitor",
+            );
+            fs::remove_file(dir.join("selected.click")).unwrap();
+            fs::write(dir.join("selected.sheet"), []).unwrap();
+            wait(
+                || dir.join("selected.sheet-open").exists(),
+                "Synthetic consent sheet must open",
+            );
+            attempt(permission, click(0)).unwrap();
+            attempt(
+                permission,
+                ManualEvent::Key {
+                    key: "Enter".into(),
+                },
+            )
+            .unwrap();
+            thread::sleep(Duration::from_millis(300));
+            assert!(!dir.join("selected.click").exists());
+            assert!(dir.join("selected.sheet-open").exists());
+            fs::write(dir.join("selected.unsheet"), []).unwrap();
+            wait(
+                || !dir.join("selected.sheet-open").exists(),
+                "Only the fixture dismisses its synthetic sheet",
+            );
+            fs::write(dir.join("selected.zoom"), []).unwrap();
+            wait(
+                || {
+                    fs::read_to_string(dir.join("selected.zoomed"))
+                        .ok()
+                        .as_deref()
+                        == Some("true")
+                },
+                "AppKit must maximise its window",
+            );
+            attempt(permission, click(0)).unwrap();
+            wait(
+                || dir.join("selected.click").is_file(),
+                "The maximised window must receive a click",
+            );
+            fs::remove_file(dir.join("selected.click")).unwrap();
+            fs::write(dir.join("selected.fullscreen-switch"), []).unwrap();
+            wait(
+                || dir.join("selected.fullscreen").is_file(),
+                "AppKit must enter a real full-screen Space",
+            );
+            attempt(permission, click(0)).unwrap();
+            wait(
+                || dir.join("selected.click").is_file(),
+                "The full-screen window must receive a click",
+            );
+            fs::remove_file(dir.join("selected.click")).unwrap();
+            fs::write(dir.join("selected.fullscreen-switch"), []).unwrap();
+            wait(
+                || !dir.join("selected.fullscreen").exists(),
+                "AppKit must leave full screen",
+            );
+            println!("AppKit maximised and full-screen windows received the test click.");
+            check_chrome(
+                &dir,
+                &mut fixtures.children,
+                display,
+                &source,
+                display_session,
+                permission,
+            );
+            fs::write(dir.join("picker.large"), []).unwrap();
+            assistance::revoke_control(&source, display_session.into());
+            assert!(attempt(permission, click(0)).is_err());
+            thread::sleep(Duration::from_millis(220));
+            assert!(!dir.join("selected.click").exists());
+            println!("Real AppKit button and text field received click and q; invalid scope, key and revocation verified.");
+        } else {
+            assert_eq!(
+                grant.unwrap_err(),
+                "Local approval and accessibility permission required"
+            );
+            println!("Native control refused by normal macOS Accessibility permission; physical delivery unverified on this runner.");
+        }
         activate(&dir, "picker", "active", "active");
         wait(
             || colour(&frame(display_session), false),
@@ -204,7 +498,7 @@ mod macos {
         );
         assistance::begin_share(true, owner, &source, window_session.into(), window).unwrap();
         println!(
-            "Selected monitor followed blue, red, blue. View-only consent and local stop verified."
+            "Selected monitor followed blue, red, blue. Separate consent and local stop verified."
         );
         activate(&dir, "selected", "minimise", "minimised");
         let start = Instant::now();

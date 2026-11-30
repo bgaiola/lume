@@ -1,7 +1,7 @@
 use crate::input::{self, ButtonAction, InputPermission, KeyAction, MouseButton};
 use image::{codecs::jpeg::JpegEncoder, DynamicImage};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use xcap::Monitor;
 use xcap::Window;
@@ -11,7 +11,7 @@ pub struct Assistance(Mutex<Option<Share>>);
 struct Share {
     session: String,
     source: Source,
-    control: Option<String>,
+    control: Option<Arc<str>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -302,13 +302,17 @@ pub fn grant_control(
         .as_mut()
         .filter(|s| s.session == session)
         .ok_or("Session ended")?;
-    if !matches!(share.source, Source::Window { .. }) {
-        return Err("Display sharing is view only".into());
+    #[cfg(target_os = "macos")]
+    {
+        macos::screen_permission(false)?;
+        if let Source::Display { id } = share.source {
+            selected_display(id)?;
+        }
     }
     if input::check_permission() != InputPermission::Granted {
         return Err("Local approval and accessibility permission required".into());
     }
-    share.control = Some(id);
+    share.control = Some(Arc::from(id));
     Ok(())
 }
 
@@ -351,18 +355,34 @@ pub fn manual_input(
     id: String,
     event: ManualEvent,
 ) -> Result<(), String> {
-    let guard = state.0.lock().map_err(|_| "Session unavailable")?;
+    let mut guard = state.0.lock().map_err(|_| "Session unavailable")?;
     let share = guard
-        .as_ref()
-        .filter(|s| s.session == session && s.control.as_ref() == Some(&id))
+        .as_mut()
+        .filter(|s| s.session == session && s.control.as_deref() == Some(id.as_str()))
         .ok_or("Permission ended")?;
+    #[cfg(target_os = "macos")]
+    if macos::screen_permission(false).is_err()
+        || input::check_permission() != InputPermission::Granted
+    {
+        share.control = None;
+        return Err("Permission ended".into());
+    }
     let (window_id, pid) = match share.source {
         Source::Window { id, pid } => (id, pid),
         #[cfg(target_os = "macos")]
-        Source::Display { .. } => return Err("Display sharing is view only".into()),
+        Source::Display { id: display_id } => {
+            if selected_display(display_id).is_err() {
+                share.control = None;
+                return Err("Selected display disconnected".into());
+            }
+            if focused && matches!(event, ManualEvent::Key { .. }) {
+                return Ok(());
+            }
+            let grant = share.control.clone().ok_or("Permission ended")?;
+            drop(guard);
+            return macos_display_input(state, &session, &grant, display_id, event);
+        }
     };
-    #[cfg(target_os = "macos")]
-    macos::screen_permission(false)?;
     if focused {
         return Ok(());
     }
@@ -437,6 +457,124 @@ pub fn manual_input(
 }
 
 #[cfg(target_os = "macos")]
+fn same_display_grant(share: &Share, session: &str, display: u32, grant: &Arc<str>) -> bool {
+    share.session == session
+        && share.source == (Source::Display { id: display })
+        && share
+            .control
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, grant))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_display_input(
+    state: &Assistance,
+    session: &str,
+    grant: &Arc<str>,
+    display_id: u32,
+    event: ManualEvent,
+) -> Result<(), String> {
+    use std::{ffi::c_void, sync::MutexGuard};
+    struct Pending<'a> {
+        state: &'a Assistance,
+        session: &'a str,
+        grant: &'a Arc<str>,
+        display: u32,
+        dispatch_guard: Option<MutexGuard<'a, Option<Share>>>,
+    }
+    // AX hit testing can involve another application. Revocation can complete while that
+    // app is replying. Only the final delivery shares a short lock with local stop/revoke.
+    type Allow = extern "C" fn(*mut c_void) -> bool;
+    extern "C" fn allow(raw: *mut c_void) -> bool {
+        // The native function calls this synchronously, at most once, on this Rust stack.
+        let pending = unsafe { &mut *raw.cast::<Pending<'_>>() };
+        let Ok(lock) = pending.state.0.lock() else {
+            return false;
+        };
+        if !lock
+            .as_ref()
+            .is_some_and(|s| same_display_grant(s, pending.session, pending.display, pending.grant))
+        {
+            return false;
+        }
+        pending.dispatch_guard = Some(lock);
+        true
+    }
+    let mut pending = Pending {
+        state,
+        session,
+        grant,
+        display: display_id,
+        dispatch_guard: None,
+    };
+    let context = (&mut pending as *mut Pending<'_>).cast::<c_void>();
+    extern "C" {
+        fn lume_display_pointer(
+            display: u32,
+            x: f64,
+            y: f64,
+            button: i32,
+            context: *mut c_void,
+            allow: Allow,
+        ) -> bool;
+        fn lume_display_key(
+            display: u32,
+            code: u16,
+            text: *const u16,
+            length: usize,
+            context: *mut c_void,
+            allow: Allow,
+        ) -> bool;
+    }
+    match event {
+        ManualEvent::Move { x, y } | ManualEvent::Click { x, y, .. } => {
+            if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                return Err("Invalid position".into());
+            }
+            let button = match event {
+                ManualEvent::Click {
+                    button: MouseButton::Left,
+                    ..
+                } => 0,
+                ManualEvent::Click {
+                    button: MouseButton::Right,
+                    ..
+                } => 1,
+                ManualEvent::Click {
+                    button: MouseButton::Middle,
+                    ..
+                } => 2,
+                _ => -1,
+            };
+            unsafe { lume_display_pointer(display_id, x, y, button, context, allow) }
+        }
+        ManualEvent::Key { key } => {
+            let code = match key.as_str() {
+                "Backspace" => 51,
+                "Enter" => 36,
+                "Delete" => 117,
+                "ArrowLeft" => 123,
+                "ArrowRight" => 124,
+                "ArrowDown" => 125,
+                "ArrowUp" => 126,
+                "Home" => 115,
+                "End" => 119,
+                _ if key.chars().count() == 1 && !key.chars().any(char::is_control) => 0,
+                _ => return Err("Unsupported key".into()),
+            };
+            let text: Vec<u16> = if code == 0 {
+                key.encode_utf16().collect()
+            } else {
+                Vec::new()
+            };
+            unsafe { lume_display_key(display_id, code, text.as_ptr(), text.len(), context, allow) }
+        }
+    };
+    // A protected or unfocused target ignores input without revoking the active grant.
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
 mod macos {
     use std::ffi::c_void;
 
@@ -503,7 +641,7 @@ mod tests {
     use super::*;
     #[cfg(target_os = "macos")]
     #[test]
-    fn display_never_accepts_control_and_local_stop_revokes_the_source() {
+    fn display_needs_local_control_approval_and_stop_revokes_the_source() {
         let session = "12345678-1234-1234-1234-123456789012".to_owned();
         let state = Assistance(Mutex::new(Some(Share {
             session: session.clone(),
@@ -511,8 +649,8 @@ mod tests {
             control: None,
         })));
         assert_eq!(
-            grant_control(true, &state, session.clone(), session.clone()).unwrap_err(),
-            "Display sharing is view only"
+            grant_control(false, &state, session.clone(), session.clone()).unwrap_err(),
+            "Local approval and accessibility permission required"
         );
         assert!(manual_input(
             false,
@@ -524,6 +662,24 @@ mod tests {
         .is_err());
         end_share(&state, session.clone());
         assert_eq!(share_frame(&state, session).unwrap_err(), "Session ended");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_input_resolved_before_revocation_cannot_use_a_new_grant_or_display() {
+        let first = Arc::<str>::from("permission");
+        let mut share = Share {
+            session: "session".into(),
+            source: Source::Display { id: 12 },
+            control: Some(first.clone()),
+        };
+        assert!(same_display_grant(&share, "session", 12, &first));
+        assert!(!same_display_grant(&share, "other", 12, &first));
+        assert!(!same_display_grant(&share, "session", 13, &first));
+        share.control = None;
+        assert!(!same_display_grant(&share, "session", 12, &first));
+        share.control = Some(Arc::from("permission"));
+        assert!(!same_display_grant(&share, "session", 12, &first));
     }
 
     #[cfg(not(target_os = "macos"))]
