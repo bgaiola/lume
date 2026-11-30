@@ -68,9 +68,15 @@ final class MacConsentFlow: XCTestCase {
         add.click()
         Thread.sleep(forTimeInterval: 2)
         print("Visible settings after the Add button: " + String(settings.debugDescription.prefix(18000)))
-        let agent = XCUIApplication(bundleIdentifier: "com.apple.SecurityAgent")
-        if agent.exists && agent.windows.count > 0 {
-            print("A macOS authorization window is present; the operator must authenticate. " + String(agent.debugDescription.prefix(5000)))
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unavailable"
+        print("macOS frontmost after Add: " + front)
+        let authOwners = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier).filter {
+            $0.hasPrefix("com.apple.") && ["SecurityAgent", "LocalAuthentication", "Authorization", "CoreServicesUIAgent"].contains(where: $0.localizedCaseInsensitiveContains)
+        }
+        for owner in Set(authOwners + [front, "com.apple.systempreferences"]).sorted() where owner.hasPrefix("com.apple.") {
+            let ui = XCUIApplication(bundleIdentifier: owner)
+            guard ui.exists else { continue }
+            print("Apple permission dialog " + owner + " windows=" + String(ui.windows.count) + " protected-password-fields=" + String(ui.secureTextFields.count) + " panels=" + String(ui.sheets.count))
         }
     }
 }

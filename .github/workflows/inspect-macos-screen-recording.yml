@@ -38,7 +38,7 @@ jobs:
           python3 - "$RUNNER_TEMP/settings.log" <<'PY'
           import re,sys
           for s in open(sys.argv[1],errors="replace"):
-              if re.search(r'Privacy pane|Screen Recording|Screen & System|LumeQA|applications? to|system audio|password|SecurityAgent|authenticate|administrator|Allow|Cancel|Quit &|Add button|\bAdd\b|failed|error:|succeeded|OK\b', s, re.I):
+              if re.search(r'Privacy pane|Screen Recording|Screen & System|LumeQA|applications? to|system audio|password|SecurityAgent|Apple permission dialog|frontmost after Add|authenticate|administrator|Allow|Cancel|Quit &|Add button|\bAdd\b|failed|error:|succeeded|OK\b', s, re.I):
                   print(s.rstrip()[:420])
           PY
           exit "${result:-0}"
