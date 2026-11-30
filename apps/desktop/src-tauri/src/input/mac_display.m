@@ -37,7 +37,7 @@ static BOOL axBounds(AXUIElementRef window, CGRect *result) {
            !CGRectIsEmpty(*result);
 }
 
-static NSRunningApplication *focusedApplication(void) {
+static NSRunningApplication *readFocusedApplication(void) {
     // Read the live accessibility focus. NSWorkspace.frontmostApplication can keep
     // reporting the previous process on an input worker without an AppKit run loop.
     id system = CFBridgingRelease(AXUIElementCreateSystemWide());
@@ -45,6 +45,15 @@ static NSRunningApplication *focusedApplication(void) {
     pid_t pid = 0;
     if (!elementRef(focused) || AXUIElementGetPid(elementRef(focused), &pid) != kAXErrorSuccess) return nil;
     return [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+}
+
+static NSRunningApplication *focusedApplication(void) {
+    NSRunningApplication *front = readFocusedApplication();
+    if (front) return front;
+    // The first system-wide AX query can precede WindowServer's focus notification.
+    // Retry once, on the input worker; a missing focus still blocks this event.
+    [NSThread sleepForTimeInterval:0.045];
+    return readFocusedApplication();
 }
 
 static BOOL eligibleApplication(NSRunningApplication *app) {
@@ -88,7 +97,18 @@ struct Destination {
     BOOL needsActivation;
 };
 
-static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, struct Destination *out) {
+static id pressedControl(id item) {
+    for (int level = 0; level < 6 && elementRef(item); ++level) {
+        NSString *role = attribute(elementRef(item), kAXRoleAttribute);
+        if ([role isEqualToString:@"AXWindow"]) break;
+        if ([@[@"AXButton", @"AXCheckBox", @"AXRadioButton", @"AXLink", @"AXPopUpButton"] containsObject:role]) return item;
+        if (![role isEqualToString:@"AXStaticText"] && ![role isEqualToString:@"AXImage"]) break;
+        item = attribute(elementRef(item), kAXParentAttribute);
+    }
+    return nil;
+}
+
+static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, struct Destination *out, id __autoreleasing *hit) {
     if (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || !CGDisplayIsActive(display) ||
         CGDisplayIsAsleep(display) || IsSecureEventInputEnabled()) return NO;
     CGRect screen = CGDisplayBounds(display);
@@ -170,6 +190,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
     if (!target || focusedApplication().processIdentifier != front.processIdentifier ||
         !CGRectEqualToRect(screen, CGDisplayBounds(display))) return NO;
     if (needsActivation && (!front || (front.processIdentifier != getpid() && !eligibleApplication(front)))) return NO;
+    if (hit) *hit = hitItem;
     *out = (struct Destination){ pid, target, point, bounds, needsActivation };
     return YES;
 }
@@ -184,7 +205,10 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button, void
     @autoreleasepool {
         struct Destination dest;
         CGPoint fraction = CGPointMake(x, y);
-        if (!destination(display, &fraction, &dest) || !canDispatch(display, context, granted)) return false;
+        id hit = nil;
+        if (!destination(display, &fraction, &dest, &hit)) return false;
+        id press = button == 0 && !dest.needsActivation ? pressedControl(hit) : nil;
+        if (!canDispatch(display, context, granted)) return false;
         // Warping alone never clicks, drags or releases a physical user's mouse button.
         if (button == -1) return CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
         if (dest.needsActivation) {
@@ -192,6 +216,12 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button, void
             // A subsequent click will resolve its target afresh after WindowServer changes focus.
             id app = CFBridgingRelease(AXUIElementCreateApplication(dest.pid));
             return app && AXUIElementSetAttributeValue(elementRef(app), kAXFrontmostAttribute, kCFBooleanTrue) == kAXErrorSuccess;
+        }
+        if (press) {
+            // AppKit buttons track the physical pointer while held. The native action
+            // is a single click on the exact accessibility object under the user's finger.
+            AXUIElementSetMessagingTimeout(elementRef(press), 0.15);
+            return AXUIElementPerformAction(elementRef(press), kAXPressAction) == kAXErrorSuccess;
         }
         const NSEventType downs[] = { NSEventTypeLeftMouseDown, NSEventTypeRightMouseDown, NSEventTypeOtherMouseDown };
         const NSEventType ups[] = { NSEventTypeLeftMouseUp, NSEventTypeRightMouseUp, NSEventTypeOtherMouseUp };
@@ -220,7 +250,7 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button, void
 bool lume_display_key(uint32_t display, uint16_t code, const uint16_t *text, size_t length, void *context, GrantCheck granted) {
     @autoreleasepool {
         struct Destination dest;
-        if (!destination(display, NULL, &dest) || !canDispatch(display, context, granted)) return false;
+        if (!destination(display, NULL, &dest, NULL) || !canDispatch(display, context, granted)) return false;
         NSString *characters;
         if (length) {
             characters = [NSString stringWithCharacters:text length:length];
