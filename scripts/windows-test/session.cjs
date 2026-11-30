@@ -1,0 +1,80 @@
+const { chromium } = require('playwright-core');
+const { execFileSync } = require('node:child_process');
+const { readFileSync, existsSync } = require('node:fs');
+const { join } = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
+const assert = require('node:assert/strict');
+
+async function ready(check, seconds) {
+  const end = Date.now() + seconds * 1000;
+  while (Date.now() < end) {
+    const value = await check();
+    if (value) return value;
+    await wait(300);
+  }
+  throw Error('Timed out waiting for Windows test state');
+}
+async function front(pid) {
+  assert.ok(/^\d+$/.test(pid));
+  const shell = '$s = New-Object -ComObject WScript.Shell; if (!$s.AppActivate(' + pid + ')) { exit 1 }';
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', shell]);
+  await wait(500);
+}
+(async () => {
+  assert.equal(process.env.GITHUB_ACTIONS, 'true');
+  assert.equal(process.platform, 'win32');
+  const invite = process.env.LUME_WINDOWS_TEST_INVITE;
+  assert.match(invite || '', /^[A-Z2-9]{5}$/);
+  await ready(async () => {
+    try { return (await fetch('http://127.0.0.1:9471/json/version')).ok; } catch { return false; }
+  }, 45);
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:9471');
+  try {
+    const page = await ready(() => browser.contexts().flatMap(c => c.pages())
+      .find(p => /tauri\.localhost\/support\//.test(p.url())), 30);
+    page.setDefaultTimeout(45000);
+    const button = name => page.getByRole('button', {name, exact:true});
+    await front(process.env.LUME_TEST_APP_PID);
+    await page.getByLabel('Código de sesión').fill(invite);
+    await button('Entrar').click();
+    const title = 'LUME QA blank test document';
+    const option = page.locator('#share-window option').filter({hasText:title});
+    await option.first().waitFor({state:'attached'});
+    assert.equal(await option.count(), 1);
+    await page.locator('#share-window').selectOption(await option.first().getAttribute('value'));
+    await button('Compartir pantalla').click();
+    await page.getByRole('status').filter({hasText:'Pantalla compartida'}).waitFor();
+    await front(process.env.LUME_TEST_DOC_PID);
+    console.log('Native client connected with a selected synthetic document.');
+
+    const decide = async label => {
+      await button(label).waitFor();
+      await front(process.env.LUME_TEST_APP_PID);
+      await button(label).click();
+    };
+    await decide('Rechazar');
+    await decide('Permitir');
+    await button('Retirar control').waitFor();
+    await front(process.env.LUME_TEST_DOC_PID);
+    const clicked = join(process.env.RUNNER_TEMP,'lume-test-click');
+    const typed = join(process.env.RUNNER_TEMP,'lume-test-text');
+    await ready(() => existsSync(clicked) && existsSync(typed) && readFileSync(typed,'utf8') === 'w', 50);
+    console.log('Actual test document received the technician click and the expected character.');
+    await front(process.env.LUME_TEST_APP_PID);
+    await button('Retirar control').click();
+    await decide('Permitir');
+    await front(process.env.LUME_TEST_DOC_PID);
+    await decide('Permitir');
+    await button('Detener grabación').waitFor();
+    await front(process.env.LUME_TEST_DOC_PID);
+    await wait(4000);
+    await front(process.env.LUME_TEST_APP_PID);
+    await button('Detener grabación').click();
+    await button('Finalizar compartición').click();
+    await page.getByText('Sesión finalizada.', {exact:true}).waitFor();
+    console.log('Client revoked control, consented to capture and recording, and ended the session.');
+  } finally { await browser.close(); }
+})().catch(err => {
+  const msg = String(err.message).replaceAll(process.env.LUME_WINDOWS_TEST_INVITE || '*****', '[test invite]');
+  console.error(msg.slice(0,1600)); process.exitCode=1;
+});

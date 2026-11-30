@@ -1,0 +1,39 @@
+name: Windows pilot session
+on:
+  push:
+    branches: [qa/windows-030-session]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  session:
+    runs-on: windows-2022
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lume-Windows-x64-es
+          path: package
+          run-id: 46435607731
+          github-token: ${{ github.token }}
+      - name: Prepare desktop test driver
+        run: npm install --no-audit --no-fund --ignore-scripts --prefix "$env:RUNNER_TEMP/lume-driver" playwright-core@1.60.0
+      - name: Test an attended session with a blank Windows document
+        shell: powershell
+        env:
+          LUME_WINDOWS_TEST_INVITE: ${{ secrets.LUME_WINDOWS_PILOT_TEST_CODE_030 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Get-ChildItem package/*_es-ES.msi
+          $install = Start-Process msiexec -ArgumentList @('/i', $msi.FullName, '/qn', '/norestart') -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
+          $fixture = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile','-STA','-File',(Resolve-Path 'scripts/windows-test/fixture.ps1').Path)
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=9471'
+          $exe = Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1
+          $app = Start-Process $exe.FullName -PassThru
+          $env:LUME_TEST_APP_PID = "$($app.Id)"
+          $env:LUME_TEST_DOC_PID = "$($fixture.Id)"
+          $env:NODE_PATH = "$env:RUNNER_TEMP/lume-driver/node_modules"
+          node scripts/windows-test/session.cjs
+          exit $LASTEXITCODE
