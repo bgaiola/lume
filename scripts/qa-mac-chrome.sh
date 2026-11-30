@@ -18,10 +18,10 @@ s=s.replace('    if (!eligibleApplication(app))','''    fprintf(stderr,"current 
     if (!eligibleApplication(app))''')
 s=s.replace('        if (!safeElement(field, window))','''        fprintf(stderr,"key field %s window %s\\n", [attribute(elementRef(field),kAXRoleAttribute) UTF8String],[attribute(elementRef(window),kAXSubroleAttribute) UTF8String]);
         if (!safeElement(field, window))''')
-s=s.replace('    BOOL needsActivation = ', '    fprintf(stderr,"hit role %s subrole %s title %s focusedWindow %s selectedWindow %s\\n",[attribute(elementRef(hitItem),kAXRoleAttribute) UTF8String],[attribute(elementRef(hitItem),kAXSubroleAttribute) UTF8String],[attribute(elementRef(hitItem),kAXTitleAttribute) UTF8String],[attribute(elementRef(focusedWindow),kAXTitleAttribute) UTF8String],[attribute(elementRef(window),kAXTitleAttribute) UTF8String]);
-    BOOL needsActivation = ')
-s=s.replace('        if (match) {', '        if(fractions) fprintf(stderr,"row candidate %s layer %d name %s CG %.0f %.0f %.0f %.0f ax %.0f %.0f %.0f %.0f\\n", [row[(__bridge id)kCGWindowOwnerName] UTF8String],layer,[row[(__bridge id)kCGWindowName] UTF8String],rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height);
-        if (match) {')
+s=s.replace('    BOOL needsActivation = ', '''    fprintf(stderr,"hit role %s subrole %s title %s focusedWindow %s selectedWindow %s\\n",[attribute(elementRef(hitItem),kAXRoleAttribute) UTF8String],[attribute(elementRef(hitItem),kAXSubroleAttribute) UTF8String],[attribute(elementRef(hitItem),kAXTitleAttribute) UTF8String],[attribute(elementRef(focusedWindow),kAXTitleAttribute) UTF8String],[attribute(elementRef(window),kAXTitleAttribute) UTF8String]);
+    BOOL needsActivation = ''')
+s=s.replace('        if (match) {', '''        if(fractions) fprintf(stderr,"row candidate %s layer %d name %s CG %.0f %.0f %.0f %.0f ax %.0f %.0f %.0f %.0f\\n", [row[(__bridge id)kCGWindowOwnerName] UTF8String],layer,[row[(__bridge id)kCGWindowName] UTF8String],rect.origin.x,rect.origin.y,rect.size.width,rect.size.height,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height);
+        if (match) {''')
 p.write_text(s)
 END
 cat > main.m <<'EOF'
