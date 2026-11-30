@@ -16,6 +16,10 @@ async function ready(check, seconds) {
 }
 async function front(pid) {
   assert.ok(/^\d+$/.test(pid));
+  if (pid === process.env.LUME_TEST_DOC_PID) {
+    execFileSync('powershell.exe', ['-NoProfile','-File',join(__dirname,'front-document.ps1')], {stdio:'inherit',windowsHide:true});
+    return;
+  }
   const shell = '$s = New-Object -ComObject WScript.Shell; if (!$s.AppActivate(' + pid + ')) { exit 1 }';
   execFileSync('powershell.exe', ['-NoProfile', '-Command', shell], {windowsHide:true});
   await wait(500);
