@@ -40,9 +40,20 @@ jobs:
           path: mac-customer-start.png
           retention-days: 1
 
-      - name: Make a public browser call with synthetic video on this Mac
-        env:
-          LUME_TEST_INVITE: ${{ secrets.LUME_QA_CUSTOMER_INVITE_87AD0AF }}
+      - name: Check pilot preparation on Mac without a distribution identity
+        shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/lume-browser" --no-audit --no-fund --ignore-scripts playwright-core@1.60.0
-          NODE_PATH="$RUNNER_TEMP/lume-browser/node_modules" node scripts/qa-mac-browser.cjs
+          set -euo pipefail
+          bash -n scripts/macos/Preparar-LUME.command
+          if scripts/macos/Preparar-LUME.command --check > "$RUNNER_TEMP/pilot-check.log" 2>&1; then
+            echo "Unexpected distribution identity on this hosted runner"
+            exit 1
+          fi
+          grep -q 'Developer ID Application válido' "$RUNNER_TEMP/pilot-check.log"
+          app=/Applications/Lume.app
+          exe=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
+          /usr/bin/lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
+          test -x /usr/sbin/spctl
+          /usr/bin/xcrun notarytool submit --help > "$RUNNER_TEMP/notary-help"
+          grep -q -- '--timeout' "$RUNNER_TEMP/notary-help"
+          grep -q -- 'plist' "$RUNNER_TEMP/notary-help"
