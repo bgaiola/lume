@@ -59,8 +59,8 @@ export function WindowPicker({
       </select>
       {value?.kind === 'display' && (
         <p>
-          El técnico verá todo lo que aparezca en este monitor mientras cambias de aplicación. El
-          ratón y el teclado seguirán bajo tu control.
+          El técnico verá todo lo que aparezca en este monitor mientras cambias de aplicación.
+          Para usar el ratón y el teclado tendrá que pedirte permiso.
         </p>
       )}
       <button

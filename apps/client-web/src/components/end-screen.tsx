@@ -1,6 +1,8 @@
 import { type LumeDisconnectReason } from '@lume/webrtc';
 import { RotateCcw } from 'lucide-react';
 
+import { isDesktop } from '../lib/desktop-share';
+
 import { LumeMark } from './lume-mark';
 
 type EndReason = LumeDisconnectReason | 'capture-failed';
@@ -30,11 +32,11 @@ const RETRYABLE: ReadonlySet<EndReason> = new Set([
 const REASON_COPY: Record<EndReason, { title: string; subtitle: string }> = {
   user: {
     title: 'Sesión finalizada.',
-    subtitle: 'Has detenido la compartición. Puedes cerrar esta pestaña.',
+    subtitle: 'Has detenido la compartición.',
   },
   'host-left': {
     title: 'El técnico ha salido.',
-    subtitle: 'La sesión ha terminado. Puedes cerrar esta pestaña.',
+    subtitle: 'La sesión ha terminado.',
   },
   'client-left': {
     title: 'Sesión finalizada.',
@@ -59,7 +61,7 @@ const REASON_COPY: Record<EndReason, { title: string; subtitle: string }> = {
   },
   unknown: {
     title: 'La sesión se ha interrumpido.',
-    subtitle: 'Ha habido un problema. Puedes cerrar esta pestaña.',
+    subtitle: 'Puedes volver a intentarlo.',
   },
 };
 
@@ -84,7 +86,9 @@ export function EndScreen({ reason, message, onRetry }: EndScreenProps) {
           Volver a intentarlo
         </button>
       )}
-      <p className="font-semibold text-base text-muted-foreground">Gracias por usar Lume.</p>
+      <a className="action-secondary" href={isDesktop ? window.location.pathname : '/'}>
+        Volver al inicio
+      </a>
     </div>
   );
 }

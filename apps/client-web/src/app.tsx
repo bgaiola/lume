@@ -1,5 +1,6 @@
 import { type SessionInfoResponse } from '@lume/protocol';
 import { normalizeSessionCode } from '@lume/shared';
+import { SessionChat } from '@lume/ui';
 import { LumeClient, type LumeDisconnectReason, type LumePeerState } from '@lume/webrtc';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -267,7 +268,10 @@ export function App() {
       <>
         <SharingScreen info={state.info} state={state.state} onStop={handleStop}>
           {state.state === 'connected' && activeClient?.assistance && (
-            <CustomerPermissions channel={activeClient.assistance} native={native.current} />
+            <>
+              <CustomerPermissions channel={activeClient.assistance} native={native.current} />
+              <SessionChat key={state.info.code} channel={activeClient.assistance} peer="técnico" />
+            </>
           )}
         </SharingScreen>
         {debugEnabled && activeClient ? <DebugOverlay client={activeClient} /> : null}

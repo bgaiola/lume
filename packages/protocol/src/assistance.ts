@@ -40,3 +40,28 @@ export function readAssistance(data: unknown): AssistanceMessage | null {
     return null;
   }
 }
+
+export const chatTextLimit = 1000;
+const chatMessage = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('chat-hello'), reply: z.boolean() }),
+  z.object({
+    type: z.literal('chat-message'),
+    id,
+    text: z.string().trim().min(1).max(chatTextLimit),
+  }),
+  z.object({ type: z.literal('chat-received'), id }),
+]);
+export type ChatMessage = z.infer<typeof chatMessage>;
+
+export function readChat(data: unknown): ChatMessage | null {
+  // A JSON-escaped UTF-16 code unit can take six characters on the wire.
+  if (typeof data !== 'string' || data.length > 6 * chatTextLimit + 128) {
+    return null;
+  }
+  try {
+    const result = chatMessage.safeParse(JSON.parse(data));
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
+}

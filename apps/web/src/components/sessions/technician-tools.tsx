@@ -9,6 +9,7 @@ import { Camera, MousePointer2, Video } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 import { recordVideo, saveFile, snapshot } from './local-media';
+import { RemoteControl } from './remote-control';
 
 type Grant = { id: string; active: boolean };
 type Grants = Partial<Record<AssistanceKind, Grant>>;
@@ -23,11 +24,13 @@ export function TechnicianTools({
   channel,
   videoRef,
   code,
+  pictureVisible,
   onCaptureStateChange,
 }: {
   channel: RTCDataChannel;
   videoRef: RefObject<HTMLVideoElement>;
   code: string;
+  pictureVisible: boolean;
   onCaptureStateChange?: (state: CaptureFrameState | null) => void;
 }) {
   const grants = useRef<Grants>({});
@@ -148,6 +151,9 @@ export function TechnicianTools({
       }
       if (m.type === 'stop') {
         stop(m.kind);
+        if (m.kind === 'control') {
+          setNotice('El cliente ha terminado el control.');
+        }
         return;
       }
       if (grant.active) {
@@ -192,78 +198,12 @@ export function TechnicianTools({
           });
           setNotice('Grabando la pantalla compartida.');
         } else {
-          setNotice(
-            'Haz clic en la imagen para usar el ratón y el teclado. Escape termina el control.',
-          );
+          setNotice('El cliente ha autorizado el control.');
         }
       } catch {
         stop(m.kind);
         setNotice('La herramienta no está disponible en este dispositivo.');
       }
-    }
-    function input(event: ManualInput) {
-      const control = grants.current.control;
-      if (
-        control?.active &&
-        (!frameState.current || frameState.current === 'visible') &&
-        channel.bufferedAmount < 16_384
-      ) {
-        send({ type: 'input', id: control.id, input: event });
-      }
-    }
-    function pointer(e: MouseEvent) {
-      if (!video || !grants.current.control?.active || !video.videoWidth) {
-        return;
-      }
-      const box = video.getBoundingClientRect();
-      const scale = Math.min(box.width / video.videoWidth, box.height / video.videoHeight);
-      if (!scale) {
-        return;
-      }
-      const width = scale * video.videoWidth,
-        height = scale * video.videoHeight;
-      const x = (e.clientX - box.left - (box.width - width) / 2) / width;
-      const y = (e.clientY - box.top - (box.height - height) / 2) / height;
-      if (x < 0 || x > 1 || y < 0 || y > 1) {
-        return;
-      }
-      if (e.type === 'mousemove') {
-        input({ kind: 'move', x, y });
-        return;
-      }
-      e.preventDefault();
-      video.focus();
-      input({ kind: 'click', x, y, button: e.type === 'contextmenu' ? 'right' : 'left' });
-    }
-    function key(e: KeyboardEvent) {
-      if (!grants.current.control?.active) {
-        return;
-      }
-      if (e.key === 'Escape') {
-        stop('control');
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey || e.key === 'Tab') {
-        return;
-      }
-      if (
-        [...e.key].length !== 1 &&
-        ![
-          'Enter',
-          'Backspace',
-          'Delete',
-          'ArrowLeft',
-          'ArrowRight',
-          'ArrowUp',
-          'ArrowDown',
-          'Home',
-          'End',
-        ].includes(e.key)
-      ) {
-        return;
-      }
-      e.preventDefault();
-      input({ kind: 'key', key: e.key });
     }
     const listen = (e: MessageEvent) => {
       void receive(e);
@@ -274,10 +214,6 @@ export function TechnicianTools({
     if (channel.readyState === 'open') {
       connected();
     }
-    for (const event of ['mousemove', 'click', 'contextmenu'] as const) {
-      video?.addEventListener(event, pointer);
-    }
-    video?.addEventListener('keydown', key);
     return () => {
       live = false;
       frameState.current = null;
@@ -288,12 +224,27 @@ export function TechnicianTools({
       channel.removeEventListener('message', listen);
       channel.removeEventListener('open', connected);
       channel.removeEventListener('close', reset);
-      for (const event of ['mousemove', 'click', 'contextmenu'] as const) {
-        video?.removeEventListener(event, pointer);
-      }
-      video?.removeEventListener('keydown', key);
     };
   }, [channel, videoRef, file, send, stop, capture]);
+
+  const endControl = useCallback(() => {
+    stop('control');
+    setNotice('Has terminado el control.');
+  }, [stop]);
+  const sendInput = useCallback(
+    (input: ManualInput) => {
+      const grant = grants.current.control;
+      if (
+        pictureVisible &&
+        grant?.active &&
+        (!frameState.current || frameState.current === 'visible') &&
+        channel.bufferedAmount < 16_384
+      ) {
+        send({ type: 'input', id: grant.id, input });
+      }
+    },
+    [channel, send, pictureVisible],
+  );
 
   function request(kind: AssistanceKind) {
     if (kind === 'capture' && grants.current.capture?.active) {
@@ -301,7 +252,13 @@ export function TechnicianTools({
       return;
     }
     if (grants.current[kind]) {
+      const wasActive = grants.current[kind]?.active;
       stop(kind);
+      if (!wasActive) {
+        setNotice('Solicitud cancelada.');
+      } else if (kind === 'control') {
+        setNotice('Has terminado el control.');
+      }
       return;
     }
     const id = crypto.randomUUID();
@@ -348,10 +305,16 @@ export function TechnicianTools({
           );
         })}
       </div>
+      {pictureVisible &&
+        ready &&
+        grants.current.control?.active &&
+        (!frameState.current || frameState.current === 'visible') && (
+          <RemoteControl videoRef={videoRef} sendInput={sendInput} onStop={endControl} />
+        )}
       {ready === true && frameState.current === null && (
         <p className="text-sm text-ink-secondary">
-          Si ves la pantalla en negro, pide al cliente que ponga delante la ventana que ha
-          elegido en Lume.
+          Si ves la pantalla en negro, pide al cliente que ponga delante la ventana que ha elegido
+          en Lume.
         </p>
       )}
       {ready === false && (

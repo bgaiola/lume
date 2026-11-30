@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, devices, webkit } from 'playwright-core';
+import { checkMobileControl } from '../apps/web/test/mobile-viewer-actions.mjs';
 
 const mailLog = process.env.LUME_TEST_MAIL_LOG;
 if (!mailLog) throw new Error('Set LUME_TEST_MAIL_LOG to a disposable local API log.');
@@ -46,10 +47,15 @@ function installCaptureFixture() {
     privateWindow: false,
     starts: [],
     ends: [],
+    actions: [],
   };
   window.lumeDesktop = {
     async invoke(command, args) {
       const capture = window.testWindow;
+      if (['grant_control', 'manual_input', 'revoke_control'].includes(command)) {
+        capture.actions.push({ command, ...args });
+        return;
+      }
       if (command === 'share_displays')
         return [
           { id: 11, title: 'Primer monitor' },
@@ -139,7 +145,7 @@ async function createRoom(panel) {
 }
 
 async function chooseSource(customer, invite, value) {
-  await customer.goto(new URL('/', invite.joinUrl).href);
+  if (customer.url() === 'about:blank') await customer.goto(new URL('/', invite.joinUrl).href);
   await customer.getByLabel('Código de sesión').fill(invite.session.code);
   await customer.getByRole('button', { name: 'Entrar', exact: true }).click();
   await customer.locator('#share-window').selectOption(value, { timeout: 5_000 });
@@ -164,7 +170,51 @@ async function checkMonitor(panel, customer) {
     .and(panel.locator(':enabled'))
     .waitFor();
   const control = panel.getByRole('button', { name: 'Solicitar control' });
-  assert.ok(await control.isDisabled(), 'The monitor is view-only.');
+  assert.ok(
+    await control.isEnabled(),
+    'Monitor control should be available on the installed client.',
+  );
+  await control.tap();
+  await customer.getByRole('button', { name: 'Rechazar' }).click();
+  assert.equal(
+    await customer.evaluate(() =>
+      window.testWindow.actions.some((a) => a.command === 'grant_control'),
+    ),
+    false,
+  );
+  await control.tap();
+  await customer.getByRole('button', { name: 'Permitir', exact: true }).click();
+  await customer.getByRole('button', { name: 'Retirar control' }).waitFor();
+  await panel.getByRole('button', { name: 'Pantalla completa', exact: true }).tap();
+  const exitFullscreen = panel.getByRole('button', { name: /Salir de pantalla completa/i });
+  await exitFullscreen.waitFor({ timeout: 5000 });
+  await expectVisibleFrame(panel, 'green');
+  await checkMobileControl(panel, customer);
+  await exitFullscreen.tap();
+  await customer.getByRole('button', { name: 'Retirar control' }).click();
+  await control.and(panel.locator(':enabled')).waitFor();
+  await panel.locator('video').tap();
+  for (const [page, text, other] of [
+    [panel, '¿Ves el escritorio?', customer],
+    [customer, 'Sí, lo veo.', panel],
+  ]) {
+    const input = page.getByRole('textbox', { name: 'Mensaje', exact: true });
+    if (!(await input.isVisible()))
+      await page.getByRole('button', { name: /Chat de la sesión/ }).click();
+    await input.fill(text);
+    await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+    const log = other.getByRole('log');
+    if (!(await log.isVisible()))
+      await other.getByRole('button', { name: /Chat de la sesión/ }).click();
+    await log.getByText(text, { exact: true }).waitFor();
+    await page.getByRole('log').getByText('Entregado', { exact: true }).waitFor();
+  }
+  assert.equal(
+    await customer.evaluate(
+      () => window.testWindow.actions.filter((a) => a.event?.kind === 'click').length,
+    ),
+    1,
+  );
   await customer.evaluate(() => {
     window.testWindow.privateWindow = true;
     window.testWindow.colour = '#d02020';
@@ -178,6 +228,9 @@ async function checkMonitor(panel, customer) {
   );
   await panel.getByRole('heading', { name: /Esperando al cliente/ }).waitFor();
   assert.equal(await panel.locator('video').evaluate((v) => v.srcObject), null);
+  await customer.getByRole('link', { name: 'Volver al inicio' }).click();
+  await customer.getByLabel('Código de sesión').waitFor();
+  assert.equal(await customer.getByLabel('Código de sesión').inputValue(), '');
 }
 
 const mobile = await webkit.launch();
@@ -196,6 +249,8 @@ try {
     });
   }
   await technician.addInitScript(() => {
+    Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined });
+    Object.defineProperty(Element.prototype, 'webkitRequestFullscreen', { value: undefined });
     Object.defineProperty(navigator, 'clipboard', {
       value: {
         writeText: async (text) => {
@@ -284,8 +339,12 @@ try {
   }, image.toString('base64'));
   assert.ok(pixel.slice(0, 3).every((channel) => channel < 10) && pixel[3] === 255);
 
+  assert.equal(await panel.getByText('¿Ves el escritorio?', { exact: true }).count(), 0);
+  await panel.getByRole('button', { name: 'Finalizar sesión', exact: true }).tap();
+  await customer.getByRole('link', { name: 'Volver al inicio' }).click();
+  await customer.getByLabel('Código de sesión').waitFor();
   console.log(
-    'PASS: one tap to the room, invite, consent, delayed first frame, colour recovery, privacy pause and authorized black PNG in mobile WebKit.',
+    'PASS: monitor consent/refusal/revocation, mobile input and fullscreen, two-way chat and delivery, returning home from both ends, and a fresh session in the same window. WebKit also showed delayed video, recovery, privacy pause and the authorized PNG.',
   );
 } finally {
   await desktop?.close();

@@ -51,13 +51,46 @@
   aspect-ratio: 16/10;
   background: #111815;
 }
-.stage:fullscreen {
-  display: flex;
-  flex-direction: column;
+.room-layout[data-expanded] {
+  position: fixed;
+  inset: var(--room-top, 0) 0 auto;
+  z-index: 20;
+  width: 100%;
+  height: 100%;
+  height: var(--room-height, 100dvh);
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+  background: #17201d;
 }
-.stage:fullscreen .stage-view {
+.room-layout[data-expanded] .stage {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: auto;
+}
+.room-layout[data-expanded] .stage-view {
   flex: 1;
   min-height: 0;
+  aspect-ratio: auto;
+}
+.room-layout[data-expanded] > aside {
+  max-height: calc(var(--room-height, 100dvh) * 0.45);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0.75rem 1rem;
+  background: hsl(var(--background));
+}
+@media (min-width: 48rem) {
+  .room-layout[data-expanded]:has(> aside:not([hidden])) {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(16rem, 19rem);
+  }
+  .room-layout[data-expanded] > aside {
+    max-height: none;
+  }
 }
 .stage :focus-visible {
   outline-color: #b9ff66;

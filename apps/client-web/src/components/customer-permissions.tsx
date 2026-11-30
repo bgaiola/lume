@@ -3,6 +3,7 @@ import {
   type AssistanceKind,
   type AssistanceMessage,
   type CaptureFrameState,
+  type ManualInput,
 } from '@lume/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -58,14 +59,38 @@ export function CustomerPermissions({
 
   useEffect(() => {
     let active = true;
-    let processing = Promise.resolve();
-    let queued = 0;
+    const inputs: { id: string; input: ManualInput }[] = [];
+    let processing = false;
+    async function flushInputs() {
+      if (processing || !native) {
+        return;
+      }
+      processing = true;
+      try {
+        while (active && inputs.length) {
+          const next = inputs.shift()!;
+          if (current.current.control !== next.id) {
+            continue;
+          }
+          try {
+            await native.input(next.id, next.input);
+          } catch {
+            if (active && current.current.control === next.id) {
+              stop('control');
+              setNotice('Control interrumpido. Puedes volver a autorizarlo.');
+            }
+          }
+        }
+      } finally {
+        processing = false;
+      }
+    }
     const frame = (state: CaptureFrameState) => {
       setFrameState(state);
       send({ type: 'frame', state });
     };
     const ready = () => {
-      send({ type: 'ready', control: native?.kind === 'window' });
+      send({ type: 'ready', control: native !== null });
       if (native) {
         frame(native.frameState);
       }
@@ -87,11 +112,7 @@ export function CustomerPermissions({
       }
       const grants = current.current;
       if (m.type === 'request') {
-        if (
-          grants.pending ||
-          (m.kind === 'control' && native?.kind !== 'window') ||
-          grants[m.kind]
-        ) {
+        if (grants.pending || (m.kind === 'control' && !native) || grants[m.kind]) {
           send({ ...m, type: 'decision', allow: false });
           return;
         }
@@ -110,25 +131,19 @@ export function CustomerPermissions({
         }
         refresh();
       } else if (m.type === 'input' && grants.control === m.id && native) {
-        if (queued >= 12) {
+        const last = inputs.at(-1);
+        // Keep the latest pointer position without dropping a click or typed character behind it.
+        if (last?.id === m.id && last.input.kind === 'move' && m.input.kind === 'move') {
+          last.input = m.input;
+        } else if (inputs.length < 64) {
+          inputs.push(m);
+        } else {
+          stop('control');
+          inputs.length = 0;
+          setNotice('Se ha detenido el control porque el equipo tarda en responder.');
           return;
         }
-        queued++;
-        processing = processing
-          .then(async () => {
-            if (active && current.current.control === m.id) {
-              await native.input(m.id, m.input);
-            }
-          })
-          .catch(() => {
-            if (active && current.current.control === m.id) {
-              stop('control');
-              setNotice('Control interrumpido. Puedes volver a autorizarlo.');
-            }
-          })
-          .finally(() => {
-            queued--;
-          });
+        void flushInputs();
       }
     };
     channel.addEventListener('message', message);
@@ -164,7 +179,11 @@ export function CustomerPermissions({
         await native!.allowControl(request.id);
       } catch {
         allow = false;
-        setNotice('Revisa el permiso de accesibilidad del sistema y vuelve a intentarlo.');
+        setNotice(
+          native?.kind === 'display'
+            ? 'Para permitir el control, activa Lume en Ajustes del Sistema > Privacidad y seguridad > Accesibilidad. Después, vuelve a solicitar el control desde el iPhone u ordenador del técnico.'
+            : 'Revisa el permiso de accesibilidad del sistema y vuelve a intentarlo.',
+        );
       }
     }
     if (
@@ -218,7 +237,9 @@ export function CustomerPermissions({
       )}
       {control && (
         <p>
-          Control activo. Pon delante la ventana compartida.{' '}
+          {native?.kind === 'display'
+            ? 'Control activo. Deja visible en este monitor la ventana que quieres que maneje el técnico.'
+            : 'Control activo. Pon delante la ventana compartida.'}{' '}
           <button className="action-stop" onClick={() => stop('control')}>
             Retirar control
           </button>
@@ -226,7 +247,11 @@ export function CustomerPermissions({
       )}
       {pending && (
         <div className="space-y-3 bg-muted p-4">
-          <p>{question[pending.kind]}</p>
+          <p>
+            {pending.kind === 'control' && native?.kind === 'display'
+              ? '¿Permites al técnico usar el ratón y el teclado en el monitor compartido? Puedes retirar el control en cualquier momento.'
+              : question[pending.kind]}
+          </p>
           <div className="flex flex-wrap gap-2">
             <button className={button} onClick={() => void decide(false)}>
               Rechazar

@@ -1,7 +1,8 @@
 import { type CaptureFrameState, type JoinSessionResponse } from '@lume/protocol';
+import { SessionChat } from '@lume/ui';
 import { LumeHost, type LumePeerState } from '@lume/webrtc';
 import { Loader2, Maximize, Minimize, X, Monitor } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { SessionInvitation } from './session-invitation';
 import { SessionNotes } from './session-notes';
@@ -107,32 +108,103 @@ export function LiveSessionView({
   const [captureState, setCaptureState] = useState<CaptureFrameState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const wantsFullscreen = useRef(false);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   const [now, setNow] = useState<number>(() => Date.now());
   const [stats, setStats] = useState<ConnectionStats>(EMPTY_STATS);
 
-  useEffect(() => {
-    const onFullscreenChange = (): void => {
-      setIsFullscreen(document.fullscreenElement === containerRef.current);
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-  }, []);
+  function leaveFullscreen() {
+    wantsFullscreen.current = false;
+    setIsFullscreen(false);
+    setToolsOpen(false);
+    if (document.fullscreenElement === containerRef.current && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  }
 
-  const toggleFullscreen = useCallback(async (): Promise<void> => {
-    if (!containerRef.current) {
+  function toggleFullscreen() {
+    const room = containerRef.current;
+    if (!room) {
       return;
     }
-    try {
-      if (document.fullscreenElement === containerRef.current) {
-        await document.exitFullscreen();
-      } else {
-        await containerRef.current.requestFullscreen();
-      }
-    } catch {
-      // Browser may block fullscreen if not triggered by a user gesture.
+    if (wantsFullscreen.current) {
+      leaveFullscreen();
+      return;
     }
-  }, []);
+    // The expanded layout also works in Mobile Safari when element fullscreen is unavailable.
+    wantsFullscreen.current = true;
+    setIsFullscreen(true);
+    if (room.requestFullscreen && document.fullscreenEnabled) {
+      void room
+        .requestFullscreen()
+        .then(async () => {
+          if (!wantsFullscreen.current && document.fullscreenElement === room) {
+            await document.exitFullscreen();
+          }
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      return;
+    }
+    const onChange = () => {
+      if (!document.fullscreenElement) {
+        leaveFullscreen();
+      }
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        leaveFullscreen();
+      }
+    };
+    // Keep focus inside the expanded room, including during Safari's CSS fallback.
+    const surrounding: { element: HTMLElement; inert: boolean }[] = [];
+    let branch = containerRef.current as HTMLElement | null;
+    while (branch && branch !== document.body && branch.parentElement) {
+      for (const sibling of branch.parentElement.children) {
+        if (sibling !== branch && sibling instanceof HTMLElement) {
+          surrounding.push({ element: sibling, inert: sibling.inert });
+          sibling.inert = true;
+        }
+      }
+      branch = branch.parentElement;
+    }
+    const room = containerRef.current;
+    const viewport = window.visualViewport;
+    const fitViewport = () => {
+      if (viewport && room && viewport.scale === 1) {
+        room.style.setProperty('--room-height', viewport.height + 'px');
+        room.style.setProperty('--room-top', viewport.offsetTop + 'px');
+      }
+    };
+    fitViewport();
+    viewport?.addEventListener('resize', fitViewport);
+    viewport?.addEventListener('scroll', fitViewport);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('fullscreenchange', onChange);
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      viewport?.removeEventListener('resize', fitViewport);
+      viewport?.removeEventListener('scroll', fitViewport);
+      room?.style.removeProperty('--room-height');
+      room?.style.removeProperty('--room-top');
+      document.body.style.overflow = overflow;
+      for (const { element, inert } of surrounding) {
+        element.inert = inert;
+      }
+      document.removeEventListener('fullscreenchange', onChange);
+      document.removeEventListener('keydown', onEscape);
+    };
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    leaveFullscreen();
+  }, [sessionCode]);
 
   useEffect(() => {
     setErrorMessage(null);
@@ -203,6 +275,7 @@ export function LiveSessionView({
       setErrorMessage(message);
     });
     host.on('disconnect', ({ message }) => {
+      leaveFullscreen();
       clearPicture();
       setChannel(null);
       setErrorMessage(message ?? null);
@@ -396,17 +469,23 @@ export function LiveSessionView({
           </button>
         )}
       </header>
-      <div className="room-layout mt-3">
-        <section ref={containerRef} className="stage" aria-label="Visor de la sesión">
+      <div
+        ref={containerRef}
+        className="room-layout mt-3"
+        data-expanded={isFullscreen || undefined}
+      >
+        <section className="stage" aria-label="Visor de la sesión">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1">
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <Monitor size={17} aria-hidden />
               <span className="truncate">{frameTitle}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-3">
               <button
                 className="flex min-h-11 items-center gap-2 text-sm hover:underline"
-                onClick={() => void toggleFullscreen()}
+                type="button"
+                aria-pressed={isFullscreen}
+                onClick={toggleFullscreen}
               >
                 {isFullscreen ? (
                   <Minimize size={16} aria-hidden />
@@ -415,9 +494,15 @@ export function LiveSessionView({
                 )}
                 {isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
               </button>
-              {isFullscreen && !finished && (
-                <button className="action-stop" onClick={handleStop}>
-                  Finalizar sesión
+              {isFullscreen && (
+                <button
+                  type="button"
+                  className="min-h-11 text-sm hover:underline"
+                  aria-expanded={toolsOpen}
+                  aria-controls="room-tools"
+                  onClick={() => setToolsOpen((open) => !open)}
+                >
+                  Herramientas y chat
                 </button>
               )}
             </div>
@@ -473,7 +558,12 @@ export function LiveSessionView({
             )}
           </div>
         </section>
-        <aside className="min-w-0" aria-label="Herramientas de la sesión">
+        <aside
+          id="room-tools"
+          hidden={isFullscreen && !toolsOpen}
+          className="min-w-0"
+          aria-label="Herramientas de la sesión"
+        >
           <h2 className="section-title mb-4">Herramientas</h2>
           {isConnected && channel ? (
             <TechnicianTools
@@ -481,6 +571,7 @@ export function LiveSessionView({
               channel={channel}
               videoRef={videoRef}
               code={sessionCode}
+              pictureVisible={showVideo}
             />
           ) : (
             <p className="mb-4 text-sm text-ink-secondary">
@@ -488,6 +579,15 @@ export function LiveSessionView({
                 ? 'La sesión ha terminado.'
                 : 'El control, las capturas y la grabación estarán disponibles cuando se conecte el cliente.'}
             </p>
+          )}
+          {isConnected && channel && (
+            <SessionChat key={sessionCode} channel={channel} peer="cliente" />
+          )}
+          {isFullscreen && !finished && (
+            <button type="button" className="action-stop my-2" onClick={handleStop}>
+              <X size={16} aria-hidden />
+              Finalizar sesión
+            </button>
           )}
           <SessionNotes key={sessionCode} code={sessionCode} />
           {isConnected && (

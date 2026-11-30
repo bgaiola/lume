@@ -158,6 +158,9 @@ importers:
       '@lume/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@lume/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@lume/webrtc':
         specifier: workspace:*
         version: link:../../packages/webrtc
@@ -235,6 +238,9 @@ importers:
       '@lume/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@lume/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@lume/webrtc':
         specifier: workspace:*
         version: link:../../packages/webrtc
@@ -351,6 +357,19 @@ importers:
       typescript:
         specifier: ^5.5.4
         version: 5.9.3
+
+  packages/ui:
+    dependencies:
+      '@lume/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@types/react':
+        specifier: ^18.3.11
+        version: 18.3.28
+      react:
+        specifier: ^18.3.1
+        version: 18.3.1
 
   packages/webrtc:
     dependencies:
