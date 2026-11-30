@@ -30,7 +30,7 @@ type AppState =
   | { kind: 'sharing'; info: SessionInfoResponse; state: LumePeerState }
   | {
       kind: 'ended';
-      reason: LumeDisconnectReason;
+      reason: LumeDisconnectReason | 'capture-failed';
       message?: string;
     };
 
@@ -69,6 +69,7 @@ export function App() {
     if (code === null) {
       return;
     }
+    setWindowId(null);
     setState({ kind: 'loading-info' });
     setAttempt((n) => n + 1);
   };
@@ -138,6 +139,12 @@ export function App() {
       return;
     }
 
+    if (native.current?.captureFailed) {
+      native.current = null;
+      setState({ kind: 'ended', reason: 'capture-failed' });
+      return;
+    }
+
     const client = new LumeClient({
       signalingUrl: joinResponse.signalingUrl ?? env.signalingUrl,
       joinToken: joinResponse.joinToken,
@@ -152,9 +159,14 @@ export function App() {
       setState({ kind: 'sharing', info, state: peerState });
     });
     client.on('disconnect', ({ reason, message }) => {
+      const captureFailed = native.current?.captureFailed;
       native.current?.stop();
       native.current = null;
-      setState({ kind: 'ended', reason, message });
+      setState(
+        captureFailed
+          ? { kind: 'ended', reason: 'capture-failed' }
+          : { kind: 'ended', reason, message },
+      );
       clientRef.current = null;
       setActiveClient(null);
     });

@@ -1,4 +1,9 @@
-import { readAssistance, type AssistanceKind, type AssistanceMessage } from '@lume/protocol';
+import {
+  readAssistance,
+  type AssistanceKind,
+  type AssistanceMessage,
+  type CaptureFrameState,
+} from '@lume/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { NativeShare } from '../lib/desktop-share';
@@ -26,6 +31,7 @@ export function CustomerPermissions({
   }>({});
   const [, render] = useState(0);
   const [notice, setNotice] = useState('');
+  const [frameState, setFrameState] = useState<CaptureFrameState | null>(null);
   const refresh = () => render((n) => n + 1);
   const send = useCallback(
     (message: AssistanceMessage) => {
@@ -54,7 +60,17 @@ export function CustomerPermissions({
     let active = true;
     let processing = Promise.resolve();
     let queued = 0;
-    const ready = () => send({ type: 'ready', control: Boolean(native) });
+    const frame = (state: CaptureFrameState) => {
+      setFrameState(state);
+      send({ type: 'frame', state });
+    };
+    const ready = () => {
+      send({ type: 'ready', control: Boolean(native) });
+      if (native) {
+        frame(native.frameState);
+      }
+    };
+    const unsubscribe = native?.onFrameState(frame);
     const reset = () => {
       current.current = {};
       void native?.revokeControl().catch(() => undefined);
@@ -119,6 +135,7 @@ export function CustomerPermissions({
     }
     return () => {
       active = false;
+      unsubscribe?.();
       for (const kind of ['control', 'record', 'capture'] as const) {
         const id = current.current[kind];
         if (id) {
@@ -213,6 +230,12 @@ export function CustomerPermissions({
             </button>
           </div>
         </div>
+      )}
+      {frameState === 'paused' && (
+        <p>Para que el técnico vea la imagen, pon delante la ventana que has elegido.</p>
+      )}
+      {frameState === 'recovering' && (
+        <p>Lume está recuperando la imagen. Comprueba que la ventana compartida sigue abierta.</p>
       )}
       {notice && <p>{notice}</p>}
     </section>

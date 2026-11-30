@@ -6,13 +6,11 @@ import {
 } from '@lume/protocol';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createRoute, redirect, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { Route as RootRoute } from './__root';
 
 import { AppShell } from '@/components/layout/app-shell';
-import { NewSessionDialog } from '@/components/sessions/new-session-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ApiClientError, apiRequest } from '@/lib/api';
@@ -22,7 +20,7 @@ function NewSessionPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [created, setCreated] = useState<CreateSessionResponse | null>(null);
+  const userId = useAuthStore((s) => s.user?.id);
 
   const form = useForm<CreateSessionRequest>({
     resolver: zodResolver(createSessionRequestSchema),
@@ -36,9 +34,23 @@ function NewSessionPage() {
         body: input,
         token: accessToken,
       }),
-    onSuccess: (response) => {
-      setCreated(response);
+    onSuccess: async ({
+      session,
+      joinUrl,
+      hostToken,
+      hostTokenExpiresAt,
+      iceServers,
+      signalingUrl,
+    }) => {
+      queryClient.setQueryData(['sessions', 'host-token', userId, session.code], {
+        hostToken,
+        hostTokenExpiresAt,
+        iceServers,
+        signalingUrl,
+        joinUrl,
+      });
       void queryClient.invalidateQueries({ queryKey: ['sessions', 'list'] });
+      await navigate({ to: '/session/$code', params: { code: session.code }, replace: true });
     },
   });
 
@@ -47,13 +59,6 @@ function NewSessionPage() {
       clientName: values.clientName?.trim() ? values.clientName : undefined,
     });
   });
-
-  const handleJoinAsHost = () => {
-    if (!created) {
-      return;
-    }
-    void navigate({ to: '/session/$code', params: { code: created.session.code } });
-  };
 
   return (
     <AppShell>
@@ -110,17 +115,6 @@ function NewSessionPage() {
           )}
         </form>
       </div>
-
-      <NewSessionDialog
-        open={created !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setCreated(null);
-          }
-        }}
-        session={created}
-        onJoinAsHost={handleJoinAsHost}
-      />
     </AppShell>
   );
 }

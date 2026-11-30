@@ -79,6 +79,26 @@ fn matches_window(w: &Window, share: &Share) -> bool {
     w.id().ok() == Some(share.window_id) && w.pid().ok() == Some(share.pid)
 }
 
+fn selected_window_visible(windows: &[Window], index: usize) -> Result<bool, String> {
+    let target = &windows[index];
+    if !target.is_focused().map_err(|_| "Window focus unavailable")?
+        || target.is_minimized().map_err(|_| "Window state unavailable")?
+    {
+        return Ok(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // xcap reports the active application on macOS. Its windows are listed front to back.
+        let owner = target.pid().map_err(|_| "Window owner unavailable")?;
+        for other in &windows[..index] {
+            if other.pid().map_err(|_| "Window owner unavailable")? == owner {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, String> {
     let (id, pid) = {
         let guard = state.0.lock().map_err(|_| "Session unavailable")?;
@@ -89,21 +109,17 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
         (share.window_id, share.pid)
     };
     let bytes = {
-        let target = available()?
-            .into_iter()
-            .find(|w| w.id().ok() == Some(id) && w.pid().ok() == Some(pid))
+        let windows = available()?;
+        let index = windows.iter()
+            .position(|w| w.id().ok() == Some(id) && w.pid().ok() == Some(pid))
             .ok_or("Window closed")?;
-        // Blank while the customer reads or answers a permission prompt, and while another app is in front.
-        let frame =
-            if target.is_focused().unwrap_or(false) && !target.is_minimized().unwrap_or(true) {
-                DynamicImage::ImageRgba8(
-                    target
-                        .capture_image()
-                        .map_err(|_| "Window capture failed")?,
-                )
-            } else {
-                DynamicImage::new_rgb8(480, 270)
-            };
+        // An empty response is an explicit privacy pause. A black JPEG may be real content.
+        if !selected_window_visible(&windows, index)? {
+            return Ok(Vec::new());
+        }
+        let frame = DynamicImage::ImageRgba8(
+            windows[index].capture_image().map_err(|_| "Window capture failed")?,
+        );
         let frame = if frame.width() > 1600 || frame.height() > 1000 {
             frame.thumbnail(1600, 1000)
         } else {
@@ -116,7 +132,7 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
         data
     };
     let guard = state.0.lock().map_err(|_| "Session unavailable")?;
-    if !guard.as_ref().is_some_and(|s| s.session == session) {
+    if !guard.as_ref().is_some_and(|s| s.session == session && s.window_id == id && s.pid == pid) {
         return Err("Session ended".into());
     }
     Ok(bytes)
@@ -193,7 +209,7 @@ pub fn manual_input(
         .position(|w| matches_window(w, share))
         .ok_or("Window closed")?;
     let target = &windows[index];
-    if !target.is_focused().unwrap_or(false) || target.is_minimized().unwrap_or(true) {
+    if !selected_window_visible(&windows, index)? {
         return Ok(());
     }
 

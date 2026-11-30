@@ -3,8 +3,10 @@ import { RotateCcw } from 'lucide-react';
 
 import { LumeMark } from './lume-mark';
 
+type EndReason = LumeDisconnectReason | 'capture-failed';
+
 interface EndScreenProps {
-  reason: LumeDisconnectReason;
+  reason: EndReason;
   message?: string;
   /** Restarts the flow. Absent when there is nothing sensible to retry. */
   onRetry?: () => void;
@@ -17,13 +19,14 @@ interface EndScreenProps {
  * there would be noise. A dropped connection is, and every one of those used
  * to end in a phone call because the screen had no way forward.
  */
-const RETRYABLE: ReadonlySet<LumeDisconnectReason> = new Set([
+const RETRYABLE: ReadonlySet<EndReason> = new Set([
+  'capture-failed',
   'signaling-error',
   'ice-failed',
   'unknown',
 ]);
 
-const REASON_COPY: Record<LumeDisconnectReason, { title: string; subtitle: string }> = {
+const REASON_COPY: Record<EndReason, { title: string; subtitle: string }> = {
   user: {
     title: 'Sesión finalizada.',
     subtitle: 'Has detenido la compartición. Puedes cerrar esta pestaña.',
@@ -35,6 +38,11 @@ const REASON_COPY: Record<LumeDisconnectReason, { title: string; subtitle: strin
   'client-left': {
     title: 'Sesión finalizada.',
     subtitle: 'La compartición se ha detenido.',
+  },
+  'capture-failed': {
+    title: 'Lume ha perdido la imagen de la ventana.',
+    subtitle:
+      'Comprueba que la ventana sigue abierta y que Lume tiene permiso para grabar la pantalla. Puedes volver a elegir la ventana mientras la sesión siga abierta.',
   },
   'media-revoked': {
     title: 'Has revocado el permiso.',

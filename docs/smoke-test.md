@@ -67,12 +67,8 @@ Turborepo construye primero los paquetes compartidos (`@lume/protocol`,
    Copia esa URL en la barra de direcciones del mismo navegador.
 3. La app intercambia el token por una sesión y aterriza en `/dashboard`.
 4. **Crea una sesión**: pulsa "Nueva sesión", deja vacío "Nombre del cliente"
-   (o pon uno), envía. Aparece un modal con:
-   - Código de 5 caracteres en grande, tipografía mono.
-   - Enlace `http://localhost:5174/<CODE>`, copiable.
-   - QR del enlace.
-5. Pulsa "Entrar a la sesión". El panel se queda en `/session/<CODE>`,
-   estado "Esperando al cliente", punto verde pulsando.
+   (o pon uno) y pulsa "Crear sesión". El panel abre la sala del técnico.
+5. Comprueba que aparece "Esperando al cliente..." con el código, el enlace y su QR.
 6. **Abre el cliente final** en otro navegador o perfil distinto, en la URL
    `http://localhost:5174/<CODE>`. El navegador valida el código contra el
    API, dibuja la pantalla de bienvenida con el nombre del técnico y el aviso

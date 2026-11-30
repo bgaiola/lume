@@ -70,7 +70,7 @@ try {
   await panel.getByRole('button', { name: 'Crear sesión' }).click();
   const { joinUrl } = await (await created).json();
   assert.equal(new URL(joinUrl).origin, 'http://localhost:5174');
-  await panel.getByRole('button', { name: 'Entrar a la sesión' }).click();
+  await panel.waitForURL('**/session/' + new URL(joinUrl).pathname.slice(1));
   await panel.getByText('Esperando al cliente...', { exact: true }).waitFor();
   await panel.getByText('Notas y resumen con IA', { exact: true }).click();
   const notes =
@@ -105,7 +105,7 @@ try {
   panel.on('download', (d) => files.push(d));
   await png.click();
   await choose('Rechazar');
-  await panel.getByText('El cliente ha rechazado la solicitud.').waitFor();
+  await panel.getByText('No se ha concedido el permiso.').waitFor();
   assert.equal(files.length, 0);
   await png.click();
   const picture = panel.waitForEvent('download');

@@ -2,6 +2,7 @@ import {
   readAssistance,
   type AssistanceKind,
   type AssistanceMessage,
+  type CaptureFrameState,
   type ManualInput,
 } from '@lume/protocol';
 import { Camera, MousePointer2, Video } from 'lucide-react';
@@ -22,12 +23,19 @@ export function TechnicianTools({
   channel,
   videoRef,
   code,
+  onCaptureStateChange,
 }: {
   channel: RTCDataChannel;
   videoRef: RefObject<HTMLVideoElement>;
   code: string;
+  onCaptureStateChange?: (state: CaptureFrameState | null) => void;
 }) {
   const grants = useRef<Grants>({});
+  const frameState = useRef<CaptureFrameState | null>(null);
+  const captureStateChange = useRef(onCaptureStateChange);
+  useEffect(() => {
+    captureStateChange.current = onCaptureStateChange;
+  }, [onCaptureStateChange]);
   const isDesktop = useRef(false);
   const writing = useRef<Grant | null>(null);
   const endRecording = useRef<(() => void) | null>(null);
@@ -64,13 +72,21 @@ export function TechnicianTools({
   const capture = useCallback(
     async (grant: Grant) => {
       const video = videoRef.current;
-      if (!video || writing.current === grant) {
+      if (
+        !video ||
+        writing.current === grant ||
+        (frameState.current && frameState.current !== 'visible')
+      ) {
         return;
       }
       writing.current = grant;
       try {
-        const blob = await snapshot(video, isDesktop.current);
-        if (grants.current.capture !== grant || channel.readyState !== 'open') {
+        const blob = await snapshot(video, isDesktop.current && frameState.current === null);
+        if (
+          grants.current.capture !== grant ||
+          channel.readyState !== 'open' ||
+          (frameState.current && frameState.current !== 'visible')
+        ) {
           return;
         }
         if (!blob) {
@@ -97,8 +113,14 @@ export function TechnicianTools({
     const video = videoRef.current;
     let live = true;
     const connected = () => send({ type: 'hello' });
+    const frame = (state: CaptureFrameState | null) => {
+      frameState.current = state;
+      captureStateChange.current?.(state);
+      refresh();
+    };
     function reset() {
       grants.current = {};
+      frame(null);
       endRecording.current?.();
       setReady(null);
       refresh();
@@ -106,6 +128,10 @@ export function TechnicianTools({
     async function receive(e: MessageEvent) {
       const m = readAssistance(e.data);
       if (!m) {
+        return;
+      }
+      if (m.type === 'frame') {
+        frame(m.state);
         return;
       }
       if (m.type === 'ready') {
@@ -129,7 +155,7 @@ export function TechnicianTools({
       }
       if (!m.allow) {
         stop(m.kind);
-        setNotice('El cliente ha rechazado la solicitud.');
+        setNotice('No se ha concedido el permiso.');
         return;
       }
       grant.active = true;
@@ -177,7 +203,11 @@ export function TechnicianTools({
     }
     function input(event: ManualInput) {
       const control = grants.current.control;
-      if (control?.active && channel.bufferedAmount < 16_384) {
+      if (
+        control?.active &&
+        (!frameState.current || frameState.current === 'visible') &&
+        channel.bufferedAmount < 16_384
+      ) {
         send({ type: 'input', id: control.id, input: event });
       }
     }
@@ -250,6 +280,8 @@ export function TechnicianTools({
     video?.addEventListener('keydown', key);
     return () => {
       live = false;
+      frameState.current = null;
+      captureStateChange.current?.(null);
       for (const kind of ['control', 'record', 'capture'] as const) {
         stop(kind);
       }
@@ -286,6 +318,10 @@ export function TechnicianTools({
           const Icon = toolIcons[kind];
           const disabled =
             ready === null ||
+            (kind === 'capture' &&
+              grant?.active &&
+              frameState.current !== null &&
+              frameState.current !== 'visible') ||
             (kind === 'control' && !ready) ||
             (kind === 'record' && typeof MediaRecorder === 'undefined');
           const text = grant
@@ -312,6 +348,12 @@ export function TechnicianTools({
           );
         })}
       </div>
+      {ready === true && frameState.current === null && (
+        <p className="text-sm text-ink-secondary">
+          Si ves la pantalla en negro, pide al cliente que ponga delante la ventana que ha
+          elegido en Lume.
+        </p>
+      )}
       {ready === false && (
         <p className="text-xs text-ink-secondary">
           Para usar el ratón y el teclado, el cliente necesita abrir la sesión en la aplicación

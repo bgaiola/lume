@@ -1,8 +1,9 @@
-import { type JoinSessionResponse } from '@lume/protocol';
+import { type CaptureFrameState, type JoinSessionResponse } from '@lume/protocol';
 import { LumeHost, type LumePeerState } from '@lume/webrtc';
 import { Loader2, Maximize, Minimize, X, Monitor } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { SessionInvitation } from './session-invitation';
 import { SessionNotes } from './session-notes';
 import { TechnicianTools } from './technician-tools';
 
@@ -10,6 +11,7 @@ import { env } from '@/lib/env';
 
 interface LiveSessionViewProps {
   sessionCode: string;
+  joinUrl: string;
   /**
    * Session-scoped credential from `POST /v1/sessions/:code/host-token`.
    * The account token is not accepted by the signaling service any more:
@@ -22,12 +24,7 @@ interface LiveSessionViewProps {
   organizationName?: string | null;
   /** Optional client display name once the customer has joined. */
   clientName?: string | null;
-  /**
-   * ICE servers from the API. The host technically does not call
-   * /sessions/:code/join (that endpoint is for customers), but the same
-   * STUN/TURN config applies. Phase 2 introduces a host-specific
-   * /sessions/:id/host bootstrap; for now we pass a sane default.
-   */
+  /** Session-specific relay configuration issued to the technician. */
   iceServers?: JoinSessionResponse['iceServers'];
 }
 
@@ -92,6 +89,7 @@ function pickQualityLabel(stats: ConnectionStats): string {
 
 export function LiveSessionView({
   sessionCode,
+  joinUrl,
   hostToken,
   signalingUrl = env.signalingUrl,
   hostName,
@@ -104,6 +102,9 @@ export function LiveSessionView({
   const hostRef = useRef<LumeHost | null>(null);
   const [channel, setChannel] = useState<RTCDataChannel | null>(null);
   const [state, setState] = useState<LumePeerState>('idle');
+  const [hasPicture, setHasPicture] = useState(false);
+  const [needsPlay, setNeedsPlay] = useState(false);
+  const [captureState, setCaptureState] = useState<CaptureFrameState | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
@@ -149,7 +150,26 @@ export function LiveSessionView({
 
     setChannel(null);
     host.on('assistance', setChannel);
-    host.on('peerLeft', () => setChannel(null));
+    const video = videoRef.current;
+    let frameCallback: number | undefined;
+    const clearPicture = () => {
+      if (frameCallback !== undefined) {
+        video?.cancelVideoFrameCallback(frameCallback);
+      }
+      frameCallback = undefined;
+      if (video) {
+        video.srcObject = null;
+      }
+      setHasPicture(false);
+      setNeedsPlay(false);
+      setCaptureState(null);
+    };
+    clearPicture();
+    host.on('peerLeft', () => {
+      clearPicture();
+      setConnectedAt(null);
+      setChannel(null);
+    });
     host.on('stateChange', ({ state: peerState }) => {
       setState(peerState);
       if (peerState === 'connected') {
@@ -157,18 +177,34 @@ export function LiveSessionView({
       }
     });
     host.on('stream', ({ stream }) => {
-      const video = videoRef.current;
-      if (video) {
-        video.srcObject = stream;
-        void video.play().catch(() => {
-          // Autoplay can be blocked; the user can click the video to start.
+      if (!video || video.srcObject === stream) {
+        return;
+      }
+      setHasPicture(false);
+      setNeedsPlay(false);
+      if (frameCallback !== undefined) {
+        video.cancelVideoFrameCallback(frameCallback);
+      }
+      video.srcObject = stream;
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        frameCallback = video.requestVideoFrameCallback(() => {
+          if (video.srcObject === stream) {
+            setHasPicture(true);
+          }
         });
       }
+      void video.play().catch(() => {
+        if (video.srcObject === stream) {
+          setNeedsPlay(true);
+        }
+      });
     });
     host.on('error', ({ message }) => {
       setErrorMessage(message);
     });
     host.on('disconnect', ({ message }) => {
+      clearPicture();
+      setChannel(null);
       setErrorMessage(message ?? null);
       setState('closed');
     });
@@ -181,12 +217,31 @@ export function LiveSessionView({
 
     return () => {
       host.disconnect('user');
+      clearPicture();
       hostRef.current = null;
     };
   }, [sessionCode, hostToken, iceServers, signalingUrl]);
 
   const isConnected = state === 'connected';
-  const showVideo = isConnected || state === 'reconnecting';
+  const waiting = state === 'awaiting-peer';
+  const capturePaused = captureState === 'paused' || captureState === 'recovering';
+  const showVideo = isConnected && hasPicture && !capturePaused;
+  const stageMessage =
+    capturePaused && isConnected
+      ? captureState === 'paused'
+        ? 'Imagen en pausa. En el ordenador, vuelve a poner delante la ventana compartida.'
+        : 'Recuperando la imagen de la ventana compartida…'
+      : isConnected
+        ? 'Esperando la primera imagen…'
+        : STATE_COPY[state];
+  const statusLabel =
+    capturePaused && isConnected
+      ? captureState === 'paused'
+        ? 'Imagen en pausa'
+        : 'Recuperando la imagen'
+      : showVideo
+        ? 'En vivo'
+        : stageMessage;
 
   // Tick once per second while connected, for the timer. Don't run when
   // disconnected to avoid pointless renders.
@@ -327,10 +382,10 @@ export function LiveSessionView({
           <p
             role="status"
             className={
-              isConnected ? 'text-sm font-semibold text-primary' : 'text-sm text-ink-secondary'
+              showVideo ? 'text-sm font-semibold text-primary' : 'text-sm text-ink-secondary'
             }
           >
-            {STATE_COPY[state]}
+            {statusLabel}
           </p>
           {connectedAt && !finished && <span className="text-sm tabular-nums">{elapsedLabel}</span>}
         </div>
@@ -367,31 +422,44 @@ export function LiveSessionView({
               )}
             </div>
           </div>
-          <div className="stage-view">
+          <div className={waiting ? 'relative' : 'stage-view'}>
             <video
               ref={videoRef}
+              onPlaying={(event) => {
+                const video = event.currentTarget;
+                setNeedsPlay(false);
+                if (
+                  typeof video.requestVideoFrameCallback !== 'function' &&
+                  video.readyState >= 2 &&
+                  video.videoWidth > 0
+                ) {
+                  setHasPicture(true);
+                }
+              }}
               autoPlay
               playsInline
               muted
               tabIndex={showVideo ? 0 : -1}
               aria-label="Pantalla compartida"
-              className={`absolute inset-0 h-full w-full object-contain ${showVideo ? 'opacity-100' : 'opacity-0'}`}
+              className={`absolute inset-0 h-full w-full object-contain ${showVideo ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
             />
-            {!showVideo && (
+            {waiting && (
+              <SessionInvitation key={sessionCode} code={sessionCode} joinUrl={joinUrl} />
+            )}
+            {!waiting && !showVideo && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
-                {state === 'awaiting-peer' ? (
-                  <>
-                    <Monitor size={32} aria-hidden className="mb-2 text-[#b9ff66]" />
-                    <h2 className="text-lg font-semibold">Esperando al cliente...</h2>
-                    <p className="max-w-sm text-sm text-[#cdd5d0]">
-                      Comparte el código <strong>{sessionCode}</strong> con tu cliente.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    {!finished && <Loader2 className="animate-spin" size={22} aria-hidden />}
-                    <p>{STATE_COPY[state]}</p>
-                  </>
+                {!finished && !capturePaused && !needsPlay && (
+                  <Loader2 className="animate-spin" size={22} aria-hidden />
+                )}
+                <p>{stageMessage}</p>
+                {needsPlay && !finished && (
+                  <button
+                    type="button"
+                    className="action-secondary"
+                    onClick={() => void videoRef.current?.play().catch(() => setNeedsPlay(true))}
+                  >
+                    Ver pantalla
+                  </button>
                 )}
               </div>
             )}
@@ -408,7 +476,12 @@ export function LiveSessionView({
         <aside className="min-w-0" aria-label="Herramientas de la sesión">
           <h2 className="section-title mb-4">Herramientas</h2>
           {isConnected && channel ? (
-            <TechnicianTools channel={channel} videoRef={videoRef} code={sessionCode} />
+            <TechnicianTools
+              onCaptureStateChange={setCaptureState}
+              channel={channel}
+              videoRef={videoRef}
+              code={sessionCode}
+            />
           ) : (
             <p className="mb-4 text-sm text-ink-secondary">
               {finished

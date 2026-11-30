@@ -7,10 +7,12 @@ import { Route as RootRoute } from './__root';
 import { AppShell } from '@/components/layout/app-shell';
 import { LiveSessionView } from '@/components/sessions/live-session-view';
 import { apiRequest } from '@/lib/api';
+import { env } from '@/lib/env';
 import { useAuthStore } from '@/stores/auth-store';
 
 function SessionLivePage() {
   const { code } = useParams({ from: Route.id });
+  const userId = useAuthStore((s) => s.user?.id);
   const accessToken = useAuthStore((s) => s.accessToken);
 
   const { data } = useQuery({
@@ -28,7 +30,7 @@ function SessionLivePage() {
     isPending: credentialsPending,
     error: credentialsError,
   } = useQuery({
-    queryKey: ['sessions', 'host-token', code],
+    queryKey: ['sessions', 'host-token', userId, code],
     enabled: Boolean(accessToken),
     queryFn: () =>
       apiRequest<{
@@ -36,9 +38,9 @@ function SessionLivePage() {
         hostTokenExpiresAt: string;
         iceServers: IceServers;
         signalingUrl: string;
+        joinUrl?: string;
       }>(`/sessions/${code}/host-token`, { method: 'POST', token: accessToken }),
-    // Re-mint before the credential expires so a long support call does not
-    // lose the ability to reconnect.
+    // Reuse the creation response on first entry. Older rooms fetch a fresh credential.
     staleTime: 5 * 60_000,
     retry: 1,
   });
@@ -61,9 +63,10 @@ function SessionLivePage() {
         {credentials && (
           <LiveSessionView
             sessionCode={code}
+            joinUrl={credentials.joinUrl ?? new URL('/' + code, env.clientPublicUrl).href}
             hostToken={credentials.hostToken}
             signalingUrl={credentials.signalingUrl}
-            iceServers={credentials.iceServers as never}
+            iceServers={credentials.iceServers}
             hostName={data?.hostName}
             organizationName={data?.organizationName ?? null}
           />

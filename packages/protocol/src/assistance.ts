@@ -3,6 +3,8 @@ import { z } from 'zod';
 export const assistanceChannel = 'lume.assistance.v1';
 export const assistanceKind = z.enum(['control', 'capture', 'record']);
 export type AssistanceKind = z.infer<typeof assistanceKind>;
+const captureFrameState = z.enum(['visible', 'paused', 'recovering']);
+export type CaptureFrameState = z.infer<typeof captureFrameState>;
 const id = z.string().uuid();
 const point = z.number().finite().min(0).max(1);
 export const manualInput = z.discriminatedUnion('kind', [
@@ -19,6 +21,7 @@ export type ManualInput = z.infer<typeof manualInput>;
 export const assistanceMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello') }),
   z.object({ type: z.literal('ready'), control: z.boolean() }),
+  z.object({ type: z.literal('frame'), state: captureFrameState }),
   z.object({ type: z.literal('request'), kind: assistanceKind, id }),
   z.object({ type: z.literal('decision'), kind: assistanceKind, id, allow: z.boolean() }),
   z.object({ type: z.literal('stop'), kind: assistanceKind, id }),
