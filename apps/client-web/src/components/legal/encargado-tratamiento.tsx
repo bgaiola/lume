@@ -57,7 +57,7 @@ export const encargadoDoc: LegalDocument = {
         },
         {
           type: 'note',
-          text: 'El flujo de pantalla viaja cifrado extremo a extremo entre los dos participantes. El Encargado no lo graba ni lo almacena, y su infraestructura de retransmisión solo maneja paquetes cifrados que no puede descifrar. El acceso a los datos que se muestran en pantalla se produce únicamente en el dispositivo del técnico y solo mientras dura la sesión autorizada.',
+          text: 'El flujo de pantalla viaja cifrado extremo a extremo entre los dos participantes. El Encargado no lo graba ni lo almacena, y su infraestructura de retransmisión solo maneja paquetes cifrados que no puede descifrar. El técnico puede conservar en su equipo una captura o grabación si la persona asistida autoriza esa acción. El Responsable gestiona la conservación de esos archivos.',
         },
       ],
     },

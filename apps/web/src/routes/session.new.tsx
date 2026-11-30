@@ -76,7 +76,7 @@ function NewSessionPage() {
               id="clientName"
               autoFocus
               placeholder="p. ej. María, equipo de ventas"
-              {...form.register('clientName')}
+              {...form.register('clientName', { setValueAs: (value: string) => value.trim() || undefined })}
             />
           </div>
 

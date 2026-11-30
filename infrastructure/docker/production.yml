@@ -1,0 +1,47 @@
+name: lume-production
+services:
+  api:
+    image: ${LUME_SERVER_IMAGE:-lume-server:production}
+    restart: unless-stopped
+    env_file: ${LUME_CONFIG:?Set LUME_CONFIG}/api.env
+    networks: [lume]
+    mem_limit: 384m
+    cpus: 1
+    volumes:
+      - waitlist:/app/apps/api/data
+    command: ["sh", "-ec", "cd apps/api && node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+  signaling:
+    image: ${LUME_SERVER_IMAGE:-lume-server:production}
+    restart: unless-stopped
+    env_file: ${LUME_CONFIG:?Set LUME_CONFIG}/signaling.env
+    networks: [lume]
+    mem_limit: 192m
+    cpus: 1
+    command: ["node", "services/signaling/dist/main.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 4s
+      retries: 3
+  tunnel:
+    image: ${LUME_TUNNEL_IMAGE:?Set LUME_TUNNEL_IMAGE to a pinned cloudflared image}
+    restart: unless-stopped
+    user: "${LUME_CONFIG_UID:?Set LUME_CONFIG_UID}:${LUME_CONFIG_GID:?Set LUME_CONFIG_GID}"
+    read_only: true
+    cap_drop: [ALL]
+    networks: [lume]
+    volumes:
+      - ${LUME_CONFIG:?Set LUME_CONFIG}/tunnel:/etc/cloudflared:ro
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    mem_limit: 128m
+networks:
+  lume:
+    name: lume-production
+    external: true
+volumes:
+  waitlist:

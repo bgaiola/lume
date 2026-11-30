@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up LUME once a day, retry the next hour if needed
+
+[Timer]
+OnCalendar=*-*-* *:15:00 UTC
+Persistent=true
+RandomizedDelaySec=2m
+
+[Install]
+WantedBy=timers.target

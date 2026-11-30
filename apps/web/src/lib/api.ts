@@ -44,7 +44,7 @@ export async function apiRequest<T>(
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal,
+    signal: signal ?? AbortSignal.timeout(75_000),
     credentials: 'include',
   });
 

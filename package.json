@@ -6,11 +6,11 @@
   "license": "UNLICENSED",
   "packageManager": "pnpm@10.33.0",
   "engines": {
-    "node": ">=20.0.0",
+    "node": ">=20.17.0",
     "pnpm": ">=9.0.0"
   },
   "scripts": {
-    "dev": "turbo run dev",
+    "dev": "turbo run dev --filter=@lume/web --filter=@lume/client-web --filter=@lume/api --filter=@lume/signaling",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "lint:fix": "turbo run lint -- --fix",
@@ -27,7 +27,10 @@
     "infra:up": "docker compose -f infrastructure/docker/docker-compose.yml up -d",
     "infra:down": "docker compose -f infrastructure/docker/docker-compose.yml down",
     "infra:logs": "docker compose -f infrastructure/docker/docker-compose.yml logs -f",
-    "clean": "turbo run clean && rm -rf node_modules"
+    "clean": "turbo run clean && rm -rf node_modules",
+    "local": "node scripts/start-local.mjs",
+    "desktop:web": "node scripts/desktop-web.mjs",
+    "test:assistance": "node scripts/assistance-browser-test.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -36,7 +39,25 @@
       "@prisma/engines",
       "esbuild",
       "prisma"
-    ]
+    ],
+    "overrides": {
+      "proxy-addr@2.0.7": "2.0.8",
+      "seroval@1.5.2": "1.8.2",
+      "seroval-plugins@1.5.2": "1.8.0",
+      "engine.io@6.6.7": "6.6.13",
+      "body-parser@1.20.4": "1.20.9",
+      "multer@2.0.2": "2.5.0",
+      "nanoid@3.3.11": "3.3.20",
+      "lodash@4.17.21": "4.18.1",
+      "postcss@8.5.12": "8.5.34",
+      "postcss-selector-parser@6.1.2": "6.1.5",
+      "socket.io-parser@4.2.6": "4.2.7",
+      "source-map-js@1.2.1": "1.3.0",
+      "ws@8.18.3": "8.23.1",
+      "qs@6.14.2": "6.17.1",
+      "fflate@0.8.2": "0.8.3",
+      "fast-copy@3.0.2": "3.1.0"
+    }
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
@@ -45,6 +66,7 @@
     "eslint": "^8.57.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-import": "^2.31.0",
+    "playwright-core": "1.60.0",
     "prettier": "^3.3.3",
     "turbo": "^2.1.3",
     "typescript": "^5.5.4"

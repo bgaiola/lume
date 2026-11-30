@@ -2,6 +2,8 @@ import { normalizeSessionCode } from '@lume/shared';
 import { ArrowRight } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 
+import { isDesktop } from '../lib/desktop-share';
+
 
 /**
  * Lets a customer reach their session by typing the code.
@@ -22,7 +24,7 @@ export function CodeEntry(): JSX.Element {
       setError('El código son 5 caracteres. Compruébalo con tu técnico.');
       return;
     }
-    window.location.href = `/${code}`;
+    window.location.href = isDesktop ? `?code=${code}` : `/${code}`;
   };
 
   return (

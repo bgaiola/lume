@@ -12,7 +12,7 @@ export default defineConfig({
     },
   },
   server: {
-    port: 4173,
+    port: 5173,
     strictPort: true,
     // Cloudflare Tunnel proxies app.lumeapp.es to this dev server. Vite 5
     // rejects unknown Host headers by default, so we whitelist the

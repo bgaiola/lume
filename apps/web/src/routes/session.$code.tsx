@@ -17,7 +17,7 @@ function SessionLivePage() {
     queryKey: ['sessions', 'info', code],
     queryFn: () =>
       apiRequest<SessionInfoResponse>(`/sessions/${code}/info`, { token: accessToken }),
-    refetchInterval: (query) => (query.state.data?.status === 'PENDING' ? 5_000 : false),
+    staleTime: 60_000,
   });
 
   // The credential that authorises hosting THIS session, plus the relay
@@ -62,6 +62,7 @@ function SessionLivePage() {
           <LiveSessionView
             sessionCode={code}
             hostToken={credentials.hostToken}
+            signalingUrl={credentials.signalingUrl}
             iceServers={credentials.iceServers as never}
             hostName={data?.hostName}
             organizationName={data?.organizationName ?? null}

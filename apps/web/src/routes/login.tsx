@@ -29,9 +29,6 @@ interface PlatformCard {
   detail: string;
   /** When true, downloads directly. Otherwise the card shows the waitlist form. */
   available: boolean;
-  /** File size in MB, only shown when available. */
-  sizeMb?: number;
-  /** File extension shown next to the size (.dmg, .msi, .AppImage). */
   extension?: string;
 }
 
@@ -39,9 +36,8 @@ const PLATFORMS: PlatformCard[] = [
   {
     platform: 'macos-arm64',
     name: 'macOS',
-    detail: 'Apple Silicon · M1, M2, M3, M4',
+    detail: 'Apple Silicon',
     available: true,
-    sizeMb: 2.5,
     extension: '.dmg',
   },
   {
@@ -49,16 +45,14 @@ const PLATFORMS: PlatformCard[] = [
     name: 'Windows',
     detail: 'Windows 10 y 11 · 64 bits',
     available: true,
-    sizeMb: 2.3,
     extension: '.msi',
   },
   {
     platform: 'linux-x64',
     name: 'Linux',
-    detail: 'AppImage · 64 bits',
+    detail: 'Debian/Ubuntu X11 · 64 bits',
     available: true,
-    sizeMb: 74,
-    extension: '.AppImage',
+    extension: '.deb',
   },
   {
     platform: 'macos-intel',
@@ -95,6 +89,7 @@ function LoginPage() {
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-12">
         <header className="flex flex-col items-center gap-3 text-center">
           <LumeMark size={56} />
+          {('__TAURI_INTERNALS__' in window || 'lumeDesktop' in window) && <a className="block py-2 underline" href="/support/index.html">Recibir asistencia</a>}
           <h1 className="font-display text-5xl italic text-ink-primary">Lume</h1>
           <p className="text-sm text-ink-secondary">Acceso remoto premium para profesionales.</p>
         </header>
@@ -149,7 +144,7 @@ function LoginPage() {
             >
               O baja la aplicación de escritorio
             </h2>
-            <span className="font-mono text-[10px] text-ink-tertiary">v0.1.0</span>
+            <span className="font-mono text-[10px] text-ink-tertiary">v0.2.0</span>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -198,9 +193,9 @@ function DownloadCard({ card }: { card: PlatformCard }): JSX.Element {
         >
           <Download className="h-4 w-4" aria-hidden />
           Descargar
-          {card.sizeMb && card.extension && (
+          {card.extension && (
             <span className="font-mono text-[11px] font-normal opacity-70">
-              {card.extension} · {card.sizeMb} MB
+              {card.extension}
             </span>
           )}
         </a>

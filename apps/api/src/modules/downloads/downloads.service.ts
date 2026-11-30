@@ -51,7 +51,7 @@ const ASSET_MATCHERS: Record<DesktopPlatform, RegExp | null> = {
   'macos-arm64': /aarch64.*\.dmg$|arm64.*\.dmg$/i,
   'macos-intel': null,
   'windows-x64': /x64.*\.msi$/i,
-  'linux-x64': /amd64.*\.AppImage$|x86_64.*\.AppImage$/i,
+  'linux-x64': /(?:amd64|x86_64).*\.(?:deb|AppImage)$/i,
 };
 
 const RELEASES_API = 'https://api.github.com/repos/bgaiola/lume/releases/latest';

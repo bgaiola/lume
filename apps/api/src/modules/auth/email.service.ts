@@ -17,7 +17,7 @@ export class EmailService {
   constructor(private readonly config: ConfigService<AppConfig, true>) {
     const apiKey = this.config.get('resendApiKey', { infer: true });
     this.resend = apiKey ? new Resend(apiKey) : null;
-    if (!this.resend) {
+    if (!this.resend && this.config.get('nodeEnv', { infer: true }) !== 'production') {
       this.log.warn(
         'RESEND_API_KEY not set. Magic-link emails will be logged to stdout only (dev mode).',
       );
@@ -33,6 +33,7 @@ export class EmailService {
     const text = renderMagicLinkText(url);
 
     if (!this.resend) {
+      if (this.config.get('nodeEnv', { infer: true }) === 'production') {throw new Error('Email delivery unavailable');}
       this.log.warn({ to, url }, '[dev] would have sent magic link email');
       return;
     }

@@ -1,4 +1,5 @@
 import {
+  assistanceChannel,
   iceCandidateMessageSchema,
   sdpMessageSchema,
   SIGNALING_EVENTS,
@@ -39,6 +40,7 @@ interface RemotePeer {
 }
 
 type LumeHostEventMap = {
+  assistance: RTCDataChannel;
   /** Overall connection lifecycle state, summarized across viewers. */
   stateChange: { state: LumePeerState };
   /** Fired once a remote peer (a customer) attaches a media stream. */
@@ -124,6 +126,10 @@ export class LumeHost extends TypedEmitter<LumeHostEventMap> {
       this.emit('signalingReady', undefined);
     });
 
+    this.socket.on('disconnect', () => {
+      if (!this.stopped) {this.disconnect('signaling-error', 'Conexión interrumpida.');}
+    });
+
     this.socket.on('connect_error', (err) => {
       this.emit('error', { code: 'NETWORK', message: err.message, cause: err });
       this.disconnect('signaling-error', err.message);
@@ -194,6 +200,12 @@ export class LumeHost extends TypedEmitter<LumeHostEventMap> {
     const remoteStream = new MediaStream();
     const peer: RemotePeer = { socketId, pc, remoteStream };
 
+    let assistanceReceived = false;
+    pc.ondatachannel = ({ channel }) => {
+      if (channel.label !== assistanceChannel || assistanceReceived) { channel.close(); return; }
+      assistanceReceived = true;
+      this.emit('assistance', channel);
+    };
     pc.ontrack = (event) => {
       remoteStream.addTrack(event.track);
       this.emit('stream', { socketId, stream: remoteStream });

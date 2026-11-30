@@ -1,16 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capabilities granted to the Lume desktop main window. Phase 2 Block 2 adds the path-asset permission so the renderer can preview a screenshot we just wrote to the app cache directory. The IPC commands themselves are gated by Tauri's invoke whitelist (lib.rs).",
-  "windows": ["main"],
+  "description": "Local Lume application window.",
+  "windows": [
+    "main"
+  ],
   "permissions": [
-    "core:default",
-    "log:default",
-    "core:path:default",
-    "core:path:allow-resolve-directory",
-    {
-      "identifier": "core:webview:allow-create-webview",
-      "allow": []
-    }
+    "core:default"
   ]
 }

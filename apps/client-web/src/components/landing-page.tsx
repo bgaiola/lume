@@ -108,11 +108,11 @@ interface FaqItem {
 const FAQ: FaqItem[] = [
   {
     q: '¿Mi cliente tiene que instalar algo?',
-    a: 'No. Le mandas un enlace tipo lumeapp.es/abc123, lo abre en su navegador y comparte la pantalla con un click. Funciona en Chrome, Edge, Firefox y Safari.',
+    a: 'Para compartir la pantalla basta con abrir el enlace en un navegador de escritorio. Para permitir el uso del ratón y el teclado, abre la sesión en la aplicación compatible y elige una ventana.',
   },
   {
     q: '¿En qué sistemas funciona la app del técnico?',
-    a: 'macOS Apple Silicon (M1, M2, M3, M4), Windows 10 y 11 de 64 bits, y Linux como AppImage. macOS Intel llegará en una release próxima.',
+    a: 'macOS Apple Silicon (M1, M2, M3, M4), Windows 10 y 11 de 64 bits, y Linux X11 (paquete .deb). macOS Intel llegará en una release próxima.',
   },
   {
     q: '¿Cómo se conecta? ¿Hay que abrir puertos?',
@@ -456,7 +456,7 @@ function Features(): JSX.Element {
     {
       icon: Monitor,
       title: 'Apps nativas para el técnico',
-      body: 'macOS Apple Silicon, Windows 10 y 11 de 64 bits, y Linux AppImage. Built con Tauri, así que pesan ~3MB en lugar de 100.',
+      body: 'macOS Apple Silicon, Windows 10 y 11 de 64 bits, y Linux X11 (paquete .deb). El cliente elige qué ventana compartir.',
     },
     {
       icon: Lock,
@@ -465,9 +465,8 @@ function Features(): JSX.Element {
     },
     {
       icon: Bot,
-      title: 'Copilot IA',
-      body: 'Mira la pantalla del cliente contigo, detecta patrones (PG parado, error de DNS, app crasheada) y sugiere la solución.',
-      soon: true,
+      title: 'Resumen de asistencia con IA',
+      body: 'Escribe tus notas, genera un borrador y revísalo. El resumen se prepara en tu equipo si el navegador admite IA local.',
     },
     {
       icon: Store,
@@ -477,8 +476,8 @@ function Features(): JSX.Element {
     },
     {
       icon: Video,
-      title: 'Multimonitor + grabación',
-      body: 'Cambia entre monitores en una pestaña. Graba la sesión en local o en cloud para auditoría y formación.',
+      title: 'Capturas y grabación local',
+      body: 'Pide permiso para cada captura o para grabar la pantalla. Los archivos se guardan en el equipo del técnico.',
     },
   ];
   return (
@@ -698,9 +697,9 @@ function FaqRow({ item }: { item: FaqItem }): JSX.Element {
 function FinalCta(): JSX.Element {
   const apiBase = env.apiUrl.replace(/\/$/, '');
   const downloads = [
-    { platform: 'macos-arm64', label: 'macOS', sub: 'Apple Silicon · 2.5 MB · .dmg' },
-    { platform: 'windows-x64', label: 'Windows', sub: '10 y 11 · 2.3 MB · .msi' },
-    { platform: 'linux-x64', label: 'Linux', sub: 'AppImage · 74 MB' },
+    { platform: 'macos-arm64', label: 'macOS', sub: 'Apple Silicon · .dmg' },
+    { platform: 'windows-x64', label: 'Windows', sub: '10 y 11 · .msi' },
+    { platform: 'linux-x64', label: 'Linux', sub: 'X11 · Debian/Ubuntu · .deb' },
   ];
   return (
     <section id="descargas" className="relative mx-auto max-w-6xl px-6 py-20 lg:py-28">

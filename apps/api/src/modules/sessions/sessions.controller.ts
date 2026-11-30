@@ -101,7 +101,6 @@ export class SessionsController {
     const { token, expiresAt, iceServers } = await this.sessions.refreshHostToken(
       idOrCode,
       user.id,
-      user.organizationId,
     );
     return {
       hostToken: token,

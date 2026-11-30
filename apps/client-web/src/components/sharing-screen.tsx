@@ -5,6 +5,7 @@ import { Eye, X } from 'lucide-react';
 import { LumeMark } from './lume-mark';
 
 interface SharingScreenProps {
+  children?: React.ReactNode;
   info: SessionInfoResponse;
   state: LumePeerState;
   onStop: () => void;
@@ -20,7 +21,7 @@ const STATE_COPY: Record<LumePeerState, string> = {
   closed: 'Sesión cerrada.',
 };
 
-export function SharingScreen({ info, state, onStop }: SharingScreenProps) {
+export function SharingScreen({ info, state, onStop, children }: SharingScreenProps) {
   const presenter = info.organizationName ? `${info.hostName} de ${info.organizationName}` : info.hostName;
   const isConnected = state === 'connected';
 
@@ -69,6 +70,7 @@ export function SharingScreen({ info, state, onStop }: SharingScreenProps) {
             Solo se transmite lo que has elegido compartir.
           </p>
         )}
+        {children}
       </main>
 
       <footer className="flex justify-center px-6 py-8">

@@ -8,7 +8,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 
+import { CodeEntry } from './components/code-entry';
 import { CookieConsentBanner } from './components/cookie-consent-banner';
+import { CustomerPermissions } from './components/customer-permissions';
 import { DebugOverlay } from './components/debug-overlay';
 import { EndScreen } from './components/end-screen';
 import { InvalidCodeScreen } from './components/invalid-code-screen';
@@ -17,6 +19,8 @@ import { LegalDocPage, resolveLegalDoc } from './components/legal';
 import { SharingScreen } from './components/sharing-screen';
 import { canShareScreen, UnsupportedBrowserScreen } from './components/unsupported-browser-screen';
 import { WelcomeScreen } from './components/welcome-screen';
+import { WindowPicker } from './components/window-picker';
+import { isDesktop, openWindowShare, type NativeShare } from './lib/desktop-share';
 
 import { ApiClientError, fetchSessionInfo, joinSession } from '@/lib/api';
 import { env } from '@/lib/env';
@@ -46,6 +50,8 @@ export function App() {
   const [activeClient, setActiveClient] = useState<LumeClient | null>(null);
   // Bumped by the retry buttons to re-run the session lookup without a
   // full page reload, which would lose the screen-share permission prompt.
+  const native = useRef<NativeShare | null>(null);
+  const [windowId, setWindowId] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<AppState>(() => {
     if (!hasPath) {
@@ -97,6 +103,7 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      native.current?.stop();
       clientRef.current?.disconnect('user');
       clientRef.current = null;
     };
@@ -107,10 +114,12 @@ export function App() {
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: 'monitor' },
-        audio: false,
-      });
+      if (isDesktop && windowId !== null) {
+        native.current = await openWindowShare(windowId);
+        stream = native.current.stream;
+      } else {
+        stream = await navigator.mediaDevices.getDisplayMedia({video: {displaySurface: 'monitor'}, audio: false});
+      }
     } catch (err) {
       const message =
         err instanceof Error && err.name === 'NotAllowedError'
@@ -124,6 +133,7 @@ export function App() {
     try {
       joinResponse = await joinSession(info.code, {});
     } catch (err) {
+      native.current?.stop();
       stream.getTracks().forEach((t) => t.stop());
       setState({ kind: 'welcome', info, isStarting: false, errorMessage: customerMessage(err) });
       return;
@@ -143,12 +153,14 @@ export function App() {
       setState({ kind: 'sharing', info, state: peerState });
     });
     client.on('disconnect', ({ reason, message }) => {
+      native.current?.stop();
+      native.current = null;
       setState({ kind: 'ended', reason, message });
       clientRef.current = null;
       setActiveClient(null);
     });
 
-    void client.connect();
+    try { await client.connect(); } catch { client.disconnect('signaling-error', 'No se ha podido conectar.'); }
   };
 
   const handleStop = (): void => {
@@ -158,6 +170,10 @@ export function App() {
   // Se comprueba después de todos los hooks para no romper las Rules of Hooks.
   if (legalDoc) {
     return <LegalDocPage doc={legalDoc} />;
+  }
+
+  if (state.kind === 'landing' && isDesktop) {
+    return <main className="mx-auto max-w-lg space-y-6 px-6 py-16"><h1 className="text-3xl font-semibold">Recibir asistencia</h1><CodeEntry /><a className="underline" href="/login">Abrir panel del técnico</a></main>;
   }
 
   if (state.kind === 'landing') {
@@ -188,6 +204,8 @@ export function App() {
   if (state.kind === 'welcome') {
     return (
       <WelcomeScreen
+        picker={isDesktop ? <WindowPicker value={windowId} onChange={setWindowId} /> : undefined}
+        disabled={isDesktop && windowId === null}
         info={state.info}
         onStart={() => void handleStart(state.info)}
         isStarting={state.isStarting}
@@ -199,7 +217,9 @@ export function App() {
   if (state.kind === 'sharing') {
     return (
       <>
-        <SharingScreen info={state.info} state={state.state} onStop={handleStop} />
+        <SharingScreen info={state.info} state={state.state} onStop={handleStop}>
+          {state.state === 'connected' && activeClient?.assistance && <CustomerPermissions channel={activeClient.assistance} native={native.current} />}
+        </SharingScreen>
         {debugEnabled && activeClient ? <DebugOverlay client={activeClient} /> : null}
       </>
     );
@@ -244,6 +264,10 @@ function isDebugEnabled(): boolean {
  * `resolveLegalDoc` before this function ever runs.
  */
 function readCodeFromLocation(): { code: string | null; hasPath: boolean } {
+  if (isDesktop) {
+    const raw = new URLSearchParams(window.location.search).get('code');
+    return { code: raw ? normalizeSessionCode(raw) : null, hasPath: raw !== null };
+  }
   const segments = window.location.pathname.split('/').filter(Boolean);
   if (segments.length === 0) {
     return { code: null, hasPath: false };

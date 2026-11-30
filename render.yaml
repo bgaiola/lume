@@ -70,10 +70,7 @@ services:
       - key: CLOUDFLARE_TURN_API_TOKEN
         sync: false
       - key: LUME_API_PUBLIC_URL
-        fromService:
-          type: web
-          name: lume-api
-          property: host
+        value: https://api.lumeapp.es
       - key: LUME_SIGNALING_PUBLIC_URL
         sync: false
       - key: LUME_PUBLIC_URL

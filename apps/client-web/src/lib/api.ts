@@ -61,6 +61,7 @@ async function apiRequest<T>(
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
+      signal: AbortSignal.timeout(75_000),
       ...rest,
       headers,
       body: json === undefined ? rest.body : JSON.stringify(json),
@@ -81,8 +82,14 @@ async function apiRequest<T>(
   return payload as T;
 }
 
+const pendingInfo = new Map<string, Promise<SessionInfoResponse>>();
 export function fetchSessionInfo(code: string): Promise<SessionInfoResponse> {
-  return apiRequest<SessionInfoResponse>(`/sessions/${encodeURIComponent(code)}/info`);
+  const existing = pendingInfo.get(code);
+  if (existing) { return existing; }
+  const request = apiRequest<SessionInfoResponse>(`/sessions/${encodeURIComponent(code)}/info`)
+    .finally(() => pendingInfo.delete(code));
+  pendingInfo.set(code, request);
+  return request;
 }
 
 export function joinSession(code: string, body: JoinSessionRequest): Promise<JoinSessionResponse> {

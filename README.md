@@ -1,10 +1,6 @@
 # Lume
 
-> Premium remote access for the AI era. Browser-first, privacy-first, multi-technician native.
-
-Lume is a TypeScript monorepo orchestrated with Turborepo and pnpm workspaces. This repository is at **Phase 1, Foundations**: the goal is a working browser-to-browser remote screen-sharing session backed by a NestJS API, a Socket.io signaling service, and a shared WebRTC SDK.
-
-Differentiators (full product, multi-phase): AI Copilot during the session, Whisper mode (ghost cursor), indexed and searchable recordings, install-free browser join, native multi-technician, privacy-first defaults, automation marketplace.
+Lume connects a technician and a customer for attended remote support. Customers can share their screen in a browser. The installed desktop client also allows mouse and keyboard input in a window they select. Each screenshot, recording and control session needs separate customer consent. Image and video downloads stay on the technician's computer. Supported browsers can summarise the technician's own notes locally.
 
 ---
 
@@ -15,7 +11,7 @@ apps/
   api/             NestJS 10 backend (auth, users, organizations, sessions)
   web/             React + Vite technician panel
   client-web/      React + Vite end-customer screen-share UI
-  desktop/         Tauri 2 desktop wrapper around apps/web (Phase 2)
+  desktop/         Desktop customer and technician apps (Tauri / Electron for Linux X11)
 packages/
   protocol/        Shared message contracts (Zod schemas + types)
   shared/          Shared utils, validators, common types
@@ -38,49 +34,28 @@ docs/
 - **Node.js** ≥ 20 (use `nvm use` to honor `.nvmrc`)
 - **pnpm** ≥ 9 (`npm i -g pnpm` or via `corepack enable`)
 - **Docker Desktop** (for Postgres, Redis, MinIO and coturn locally)
-- A **Resend** account for transactional email (free tier is enough for development)
+- A **Resend** sending domain for public sign-in emails. Local development prints links in the terminal.
 - **Rust** ≥ 1.77 only if you work on the desktop client (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)
 
 ---
 
-## Quickstart (under 5 minutes)
+## Start Lume locally
+
+With Node 20.17 or newer, pnpm 10.33 and Docker running, from this folder:
 
 ```bash
-# 1. Install dependencies
-pnpm install
-
-# 2. Generate a local .env with random JWT + magic-link secrets
-pnpm env:bootstrap
-
-# 3. Start local infrastructure (Postgres, Redis, MinIO, coturn)
-pnpm infra:up
-
-# 4. Run database migrations and seed
-pnpm db:migrate
-pnpm db:seed
-
-# 5. Start every app in parallel (Turbo orchestrates)
-pnpm dev
+pnpm local
 ```
 
-For the full end-to-end smoke test (technician + customer in two
-browsers), see [docs/smoke-test.md](docs/smoke-test.md).
+This installs the locked dependencies, creates a private local configuration, starts PostgreSQL, applies migrations and opens the services for the technician panel (http://localhost:5173) and customer (http://localhost:5174). Open the panel in your browser. For a first local sign-in, request the email and open the link printed in the API terminal. Existing configuration and database volumes are preserved. Stop the applications with Ctrl+C. Start again with the same command.
 
-When everything is running you should reach:
-
-- Technician panel: <http://localhost:5173>
-- End-customer client: <http://localhost:5174>
-- API: <http://localhost:3000>
-- Signaling (WebSocket): `ws://localhost:3001`
-- MinIO console: <http://localhost:9001>
-
----
+Desktop development uses `pnpm desktop:dev` and requires Rust and the Tauri system dependencies. For two computers on separate networks, use the public HTTPS services and configure a TURN relay. The local quickstart is for one computer.
 
 ## Top-level scripts
 
 | Command           | What it does                                |
 | ----------------- | ------------------------------------------- |
-| `pnpm dev`        | Run every app in dev mode through Turborepo |
+| `pnpm dev`        | Run panel, customer, API and signaling in development |
 | `pnpm build`      | Production build for every app and package  |
 | `pnpm lint`       | Run ESLint across the monorepo              |
 | `pnpm typecheck`  | TypeScript project-wide typecheck           |
@@ -112,7 +87,7 @@ When everything is running you should reach:
 
 ## Phase plan
 
-- **Phase 1 (current)**: monorepo, API, signaling, web panel, client-web, WebRTC SDK, browser-to-browser smoke test.
+- **Phase 1**: monorepo, API, signaling, web panel, client-web, WebRTC SDK, browser-to-browser smoke test.
 - **Phase 2**: Tauri 2 desktop client (native screen capture, input control, multi-monitor).
 - **Phase 3**: AI Copilot, indexed recordings, Whisper mode.
 - **Phase 4**: payments, self-hosted edition, automation marketplace.

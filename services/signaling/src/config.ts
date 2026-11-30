@@ -45,7 +45,7 @@ export function loadConfig(): SignalingConfig {
     nodeEnv: env.NODE_ENV,
     logLevel: env.LOG_LEVEL,
     port: env.PORT ?? env.SIGNALING_PORT,
-    corsOrigins: env.SIGNALING_CORS_ORIGINS.split(',')
+    corsOrigins: env.SIGNALING_CORS_ORIGINS.split(',').concat(['lume://app', 'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'], env.NODE_ENV === 'development' ? ['http://localhost:5175'] : [])
       .map((s) => s.trim())
       .filter(Boolean),
     jwtSecret: env.JWT_SECRET,

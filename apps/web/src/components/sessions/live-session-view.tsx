@@ -1,22 +1,16 @@
 import { type JoinSessionResponse } from '@lume/protocol';
 import { LumeHost, type LumePeerState } from '@lume/webrtc';
 import {
-  Camera,
-  Clock,
-  Edit3,
-  FileDown,
   Loader2,
   Maximize,
-  MessageCircle,
-  Mic,
   Minimize,
-  MonitorSmartphone,
-  MousePointer2,
-  ScanSearch,
   X,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { SessionNotes } from './session-notes';
+import { TechnicianTools } from './technician-tools';
 
 import { env } from '@/lib/env';
 import { cn } from '@/lib/utils';
@@ -29,6 +23,7 @@ interface LiveSessionViewProps {
    * it proves who you are, not which session you may host.
    */
   hostToken: string;
+  signalingUrl?: string;
   /** Optional metadata coming from the API (host name, organization). */
   hostName?: string;
   organizationName?: string | null;
@@ -95,6 +90,7 @@ function pickQualityLabel(stats: ConnectionStats): string {
 export function LiveSessionView({
   sessionCode,
   hostToken,
+  signalingUrl = env.signalingUrl,
   hostName,
   organizationName,
   clientName,
@@ -103,6 +99,7 @@ export function LiveSessionView({
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<LumeHost | null>(null);
+  const [channel, setChannel] = useState<RTCDataChannel | null>(null);
   const [state, setState] = useState<LumePeerState>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -140,13 +137,16 @@ export function LiveSessionView({
     setStats(EMPTY_STATS);
 
     const host = new LumeHost({
-      signalingUrl: env.signalingUrl,
+      signalingUrl,
       hostToken,
       sessionCode,
       iceServers: ((iceServers ?? DEFAULT_ICE_SERVERS) as RTCIceServer[]),
     });
     hostRef.current = host;
 
+    setChannel(null);
+    host.on('assistance', setChannel);
+    host.on('peerLeft', () => setChannel(null));
     host.on('stateChange', ({ state: peerState }) => {
       setState(peerState);
       if (peerState === 'connected') {
@@ -170,13 +170,13 @@ export function LiveSessionView({
       setState('closed');
     });
 
-    void host.connect();
+    void host.connect().catch(() => host.disconnect('signaling-error', 'Este navegador no permite iniciar la sesión.'));
 
     return () => {
       host.disconnect('user');
       hostRef.current = null;
     };
-  }, [sessionCode, hostToken, iceServers]);
+  }, [sessionCode, hostToken, iceServers, signalingUrl]);
 
   const isConnected = state === 'connected';
   const showVideo = isConnected || state === 'reconnecting';
@@ -323,7 +323,7 @@ export function LiveSessionView({
             <span>{resolutionLabel}</span>
             <span className="flex items-center gap-1 text-lime">
               <Zap className="h-2.5 w-2.5" aria-hidden />
-              {stats.rttMs == null ? '...' : `${stats.rttMs}ms`}
+              {stats.rttMs === null ? '...' : `${stats.rttMs}ms`}
             </span>
             <span>{transportLabel}</span>
           </div>
@@ -335,7 +335,8 @@ export function LiveSessionView({
             autoPlay
             playsInline
             muted
-            onDoubleClick={() => void toggleFullscreen()}
+            tabIndex={0}
+            aria-label="Pantalla compartida"
             className={`h-full w-full bg-black object-contain ${showVideo ? 'opacity-100' : 'opacity-0'}`}
           />
 
@@ -371,7 +372,8 @@ export function LiveSessionView({
         </div>
       </div>
 
-      <Toolbar isConnected={isConnected} elapsedLabel={elapsedLabel} />
+      {isConnected && channel && <TechnicianTools channel={channel} videoRef={videoRef} code={sessionCode} />}
+      <SessionNotes key={sessionCode} code={sessionCode} />
     </div>
   );
 }
@@ -472,8 +474,8 @@ interface StatsRowProps {
 
 function StatsRow({ stats, isConnected }: StatsRowProps): JSX.Element {
   const placeholder = '...';
-  const latencyLabel = !isConnected || stats.rttMs == null ? placeholder : `${stats.rttMs}ms`;
-  const fpsLabel = !isConnected || stats.fps == null ? placeholder : `${stats.fps}fps`;
+  const latencyLabel = !isConnected || stats.rttMs === null ? placeholder : `${stats.rttMs}ms`;
+  const fpsLabel = !isConnected || stats.fps === null ? placeholder : `${stats.fps}fps`;
   const qualityLabel = !isConnected ? placeholder : pickQualityLabel(stats);
 
   return (
@@ -501,70 +503,4 @@ function StatCard({ label, value, accent }: { label: string; value: string; acce
       </div>
     </div>
   );
-}
-
-interface ToolbarProps {
-  isConnected: boolean;
-  elapsedLabel: string;
-}
-
-function Toolbar({ isConnected, elapsedLabel }: ToolbarProps): JSX.Element {
-  return (
-    <div className="flex flex-shrink-0 items-center gap-2 rounded-xl border border-line bg-surface-base px-3 py-2.5">
-      <ToolButton icon={MousePointer2} title="Control del ratón (próximamente)" />
-      <ToolButton icon={ScanSearch} title="Modo Whisper (próximamente)" />
-      <ToolButton icon={Edit3} title="Anotación (próximamente)" />
-      <ToolButton icon={FileDown} title="Transferir archivos (próximamente)" />
-      <ToolButton icon={MessageCircle} title="Chat (próximamente)" />
-      <ToolDivider />
-      <ToolButton icon={Mic} title="Micrófono (próximamente)" />
-      <ToolButton icon={Camera} title="Cámara (próximamente)" />
-      <ToolDivider />
-      <ToolButton icon={Clock} title="Time travel (próximamente)" />
-      <ToolButton icon={MonitorSmartphone} title="Multimonitor (próximamente)" />
-      {/*
-        Session timer. This used to read "REC" with a red pulsing dot while
-        nothing was being recorded, so the technician believed they had a
-        record of the session and did not. Recording is a Phase 3 feature.
-      */}
-      {isConnected && (
-        <div className="ml-auto flex items-center gap-2 rounded-lg border border-line bg-surface-elev px-3 py-1.5 font-mono text-[11px] text-ink-secondary">
-          <span className="h-2 w-2 rounded-full bg-lime animate-pulse-soft" aria-hidden />
-          <span>En directo, {elapsedLabel}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ToolButton({
-  icon: Icon,
-  title,
-  active,
-}: {
-  icon: typeof MousePointer2;
-  title: string;
-  active?: boolean;
-}): JSX.Element {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      disabled
-      className={cn(
-        'flex h-9 w-9 items-center justify-center rounded-lg border transition-colors',
-        active
-          ? 'border-lime bg-lime text-surface-deep'
-          : 'border-line bg-transparent text-ink-secondary hover:border-line-bright hover:bg-surface-hover hover:text-ink-primary',
-        'disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-ink-secondary',
-      )}
-    >
-      <Icon className="h-3.5 w-3.5" aria-hidden />
-    </button>
-  );
-}
-
-function ToolDivider(): JSX.Element {
-  return <div className="mx-1 h-6 w-px bg-line" aria-hidden />;
 }

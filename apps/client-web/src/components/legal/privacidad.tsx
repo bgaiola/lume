@@ -63,7 +63,7 @@ export const privacidadDoc: LegalDocument = {
         },
         {
           type: 'note',
-          text: 'El contenido de la pantalla compartida durante una sesión viaja cifrado extremo a extremo entre los dos participantes mediante DTLS-SRTP. Cuando la conexión directa no es posible, los paquetes pasan por un servidor de retransmisión TURN que solo ve tráfico cifrado y no puede descifrarlo. No grabamos ni almacenamos el contenido de las sesiones.',
+          text: 'El contenido de la pantalla compartida durante una sesión viaja cifrado extremo a extremo entre los dos participantes mediante DTLS-SRTP. Cuando la conexión directa no es posible, los paquetes pasan por un servidor de retransmisión TURN que solo ve tráfico cifrado y no puede descifrarlo. El técnico puede guardar una captura o una grabación en su equipo tras obtener tu permiso para esa acción. Puedes detener la grabación durante la sesión. Los archivos se guardan en el equipo del técnico.',
         },
         'No tratamos categorías especiales de datos (salud, ideología, biometría y similares). Si en el transcurso de una sesión de soporte se muestran en pantalla datos de ese tipo, el responsable de esa información sigue siendo el titular del equipo asistido y nosotros actuamos como encargado del tratamiento en los términos descritos en el documento de Encargado del tratamiento.',
       ],

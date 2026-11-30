@@ -1,6 +1,8 @@
 import { Copy, Laptop, Check } from 'lucide-react';
 import { useState } from 'react';
 
+import { isDesktop } from '../lib/desktop-share';
+
 import { LumeMark } from './lume-mark';
 
 interface UnsupportedBrowserScreenProps {
@@ -33,6 +35,12 @@ export function UnsupportedBrowserScreen({ code }: UnsupportedBrowserScreenProps
     }
   };
 
+  if (isDesktop) {
+    return <main className="mx-auto max-w-lg space-y-4 px-6 py-16">
+      <h1 className="text-2xl font-semibold">Este sistema no permite iniciar la llamada desde Lume.</h1>
+      <p>Para compartir la pantalla, abre lumeapp.es en Chrome o Firefox y escribe el código <strong>{code}</strong>. Las capturas y la grabación se autorizan durante la sesión.</p>
+    </main>;
+  }
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-8 px-6 py-12 text-center">
       <LumeMark size={80} />
@@ -90,5 +98,6 @@ export function UnsupportedBrowserScreen({ code }: UnsupportedBrowserScreenProps
  * implements it should work without a code change here.
  */
 export function canShareScreen(): boolean {
+  if (isDesktop) {return typeof RTCPeerConnection === 'function' && typeof HTMLCanvasElement.prototype.captureStream === 'function';}
   return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
 }

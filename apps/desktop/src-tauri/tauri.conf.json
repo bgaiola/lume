@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Lume",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "app.lume.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --filter @lume/web dev",
-    "beforeBuildCommand": "pnpm --filter @lume/web build",
-    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "pnpm -w desktop:web --dev",
+    "beforeBuildCommand": "pnpm -w desktop:web",
+    "devUrl": "http://localhost:5175",
     "frontendDist": "../../web/dist"
   },
   "app": {
@@ -16,29 +16,31 @@
         "title": "Lume",
         "width": 1280,
         "height": 800,
-        "minWidth": 960,
-        "minHeight": 600,
+        "minWidth": 480,
+        "minHeight": 440,
         "resizable": true,
         "fullscreen": false,
         "decorations": true,
         "transparent": false,
         "titleBarStyle": "Visible",
-        "backgroundColor": "#0a0e0d"
+        "backgroundColor": "#0a0e0d",
+        "url": "support/index.html"
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://api.lumeapp.es https://signaling.lumeapp.es wss://signaling.lumeapp.es; object-src 'none'; base-uri 'self'; frame-src 'none'",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost http://localhost:3000 http://localhost:3001 ws://localhost:3001; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
     "category": "Productivity",
-    "shortDescription": "Lume technician panel",
-    "longDescription": "Premium remote access for the AI era. Lume desktop hosts the technician panel as a native window with native screen capture, mouse and keyboard control across the customer session.",
+    "shortDescription": "Lume attended remote support",
+    "longDescription": "Share a selected window and grant a technician temporary mouse and keyboard control during attended support.",
     "publisher": "Lume",
     "copyright": "© 2026 Lume. All rights reserved.",
-    "homepage": "https://lume.app",
+    "homepage": "https://lumeapp.es",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

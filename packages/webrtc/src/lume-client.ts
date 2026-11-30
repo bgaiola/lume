@@ -1,4 +1,5 @@
 import {
+  assistanceChannel,
   iceCandidateMessageSchema,
   sdpMessageSchema,
   SIGNALING_EVENTS,
@@ -52,6 +53,7 @@ export interface LumeClientOptions {
 }
 
 type LumeClientEventMap = {
+  assistance: RTCDataChannel;
   stateChange: { state: LumePeerState };
   error: LumeSdkError;
   disconnect: { reason: LumeDisconnectReason; message?: string };
@@ -76,6 +78,7 @@ export class LumeClient extends TypedEmitter<LumeClientEventMap> {
   private hostSocketId: string | null = null;
   private mySocketId: string | null = null;
   private state: LumePeerState = 'idle';
+  assistance: RTCDataChannel | null = null;
   private stopped = false;
   private bitrateController: AdaptiveBitrateController | null = null;
 
@@ -120,6 +123,9 @@ export class LumeClient extends TypedEmitter<LumeClientEventMap> {
     this.transition('signaling-connecting');
 
     this.peer = new RTCPeerConnection({ iceServers: this.options.iceServers });
+    const channel = this.peer.createDataChannel(assistanceChannel, { ordered: true });
+    this.assistance = channel;
+    this.emit('assistance', channel);
     let videoSender: RTCRtpSender | null = null;
     for (const track of this.options.stream.getTracks()) {
       const sender = this.peer.addTrack(track, this.options.stream);
@@ -189,7 +195,7 @@ export class LumeClient extends TypedEmitter<LumeClientEventMap> {
         this.disconnect('signaling-error', 'the server closed the connection');
         return;
       }
-      this.transition('reconnecting');
+      this.disconnect('signaling-error', 'Conexión interrumpida.');
     });
 
     this.socket.on(SIGNALING_EVENTS.error, (event: SignalingErrorEvent) => {
@@ -224,6 +230,8 @@ export class LumeClient extends TypedEmitter<LumeClientEventMap> {
     }
     this.stopped = true;
 
+    this.assistance?.close();
+    this.assistance = null;
     this.bitrateController?.stop();
     for (const track of this.options.stream.getTracks()) {
       track.stop();

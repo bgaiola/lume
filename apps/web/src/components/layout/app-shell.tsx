@@ -90,7 +90,7 @@ const navItemActiveClass =
 
 const navItemDisabledClass = 'cursor-default opacity-60 hover:bg-transparent hover:text-ink-secondary';
 
-export function AppShell({ children, showCopilot = true, copilotSlot }: AppShellProps) {
+export function AppShell({ children, showCopilot = false, copilotSlot }: AppShellProps) {
   const user = useAuthStore((s) => s.user);
   const clear = useAuthStore((s) => s.clear);
   const navigate = useNavigate();
@@ -193,7 +193,7 @@ export function AppShell({ children, showCopilot = true, copilotSlot }: AppShell
         )}
       </aside>
 
-      <main className="overflow-y-auto p-8">{children}</main>
+      <main className="overflow-y-auto p-8">{('__TAURI_INTERNALS__' in window || 'lumeDesktop' in window) && <a className="block py-2 underline" href="/support/index.html">Recibir asistencia</a>}{children}</main>
 
       {showCopilot && (
         <aside className="hidden flex-col border-l border-line bg-surface-base xl:flex">

@@ -296,7 +296,6 @@ export class SessionsService {
   async refreshHostToken(
     idOrCode: string,
     userId: string,
-    organizationId: string | null,
   ): Promise<{ token: string; expiresAt: Date; iceServers: JoinSessionResponse['iceServers'] }> {
     // The panel reaches a live session by its code (that is what the URL
     // carries), while other callers hold the id. Accepting either saves the
@@ -307,10 +306,7 @@ export class SessionsService {
     if (!session) {
       throw new NotFoundException('Session not found');
     }
-    const ownsIt =
-      session.hostUserId === userId ||
-      (organizationId !== null && session.organizationId === organizationId);
-    if (!ownsIt) {
+    if (session.hostUserId !== userId) {
       throw new ForbiddenException('Not your session');
     }
     this.assertJoinable(session);

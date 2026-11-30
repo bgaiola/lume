@@ -4,13 +4,15 @@ import { Lock, Monitor } from 'lucide-react';
 import { LumeMark } from './lume-mark';
 
 interface WelcomeScreenProps {
+  picker?: React.ReactNode;
+  disabled?: boolean;
   info: SessionInfoResponse;
   onStart: () => void;
   isStarting: boolean;
   errorMessage?: string;
 }
 
-export function WelcomeScreen({ info, onStart, isStarting, errorMessage }: WelcomeScreenProps) {
+export function WelcomeScreen({ info, onStart, isStarting, errorMessage, picker, disabled }: WelcomeScreenProps) {
   const presenter = info.organizationName ? `${info.hostName} de ${info.organizationName}` : info.hostName;
 
   return (
@@ -27,10 +29,10 @@ export function WelcomeScreen({ info, onStart, isStarting, errorMessage }: Welco
       <div className="grid w-full max-w-md gap-3 text-sm text-muted-foreground">
         <div className="flex items-start gap-3 rounded-lg border border-border bg-card p-4">
           <Monitor aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
-          <p>
+          {picker ?? <p>
             Verás un diálogo del navegador para elegir qué pantalla, ventana o pestaña compartir. Puedes finalizar la
             sesión en cualquier momento.
-          </p>
+          </p>}
         </div>
         <div className="flex items-start gap-3 rounded-lg border border-border bg-card p-4">
           <Lock aria-hidden className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
@@ -44,7 +46,7 @@ export function WelcomeScreen({ info, onStart, isStarting, errorMessage }: Welco
       <button
         type="button"
         onClick={onStart}
-        disabled={isStarting}
+        disabled={isStarting || disabled}
         className="group relative inline-flex items-center justify-center rounded-full bg-primary px-10 py-5 text-lg font-semibold text-primary-foreground shadow-lg transition-transform focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/50 disabled:opacity-60 hover:scale-[1.02] active:scale-[0.99]"
       >
         {isStarting ? 'Solicitando permiso...' : 'Compartir pantalla'}

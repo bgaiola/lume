@@ -36,6 +36,11 @@ const replaced = readFileSync(examplePath, 'utf8')
   .replace('replace_me_with_another_64_random_hex_chars', magicLinkSecret)
   .replace('replace_me_with_32_random_hex_chars', signalingWebhookSecret);
 
-writeFileSync(targetPath, replaced, { mode: 0o600 });
+try {
+  writeFileSync(targetPath, replaced, { mode: 0o600, flag: 'wx' });
+} catch (error) {
+  if (error.code === 'EEXIST') process.exit(0);
+  throw error;
+}
 console.warn(`[generate-env] wrote ${targetPath} with fresh JWT and magic-link secrets.`);
 console.warn('[generate-env] edit it to set RESEND_API_KEY and other production-only values.');

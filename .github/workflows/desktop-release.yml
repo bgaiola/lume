@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         platform:
-          - { name: macos-arm64, runner: macos-14, target: aarch64-apple-darwin }
+          - { name: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
           # macOS Intel temporarily disabled: macos-13 runners are
           # scarce (50+ min queue times). Re-enable when GitHub frees
           # capacity, or build it locally on an Intel Mac and stage
@@ -41,7 +41,7 @@ jobs:
       - name: Install Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install Rust
@@ -85,7 +85,12 @@ jobs:
         # web app build.
         run: pnpm exec turbo run build --filter=@lume/web
 
+      - name: Build Linux X11 installer
+        if: matrix.platform.name == 'linux-x64'
+        run: pnpm -w desktop:web && bash apps/desktop/linux/package.sh
+
       - name: Build desktop bundle
+        if: matrix.platform.name != 'linux-x64'
         # No code-signing env vars yet: Apple Developer ID is pending
         # and Windows EV cert is not on the roadmap. Tauri reads APPLE_*
         # / WINDOWS_* from the environment and tries to sign as soon as
@@ -106,7 +111,7 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/**/*.deb
             apps/desktop/src-tauri/target/release/bundle/**/*.rpm
-          if-no-files-found: warn
+          if-no-files-found: error
 
   release:
     name: Publish GitHub release

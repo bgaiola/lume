@@ -122,7 +122,7 @@ export const appConfigLoader = (): AppConfig => {
     logLevel: env.LOG_LEVEL,
 
     apiPort: env.PORT ?? env.API_PORT,
-    apiCorsOrigins: env.API_CORS_ORIGINS.split(',')
+    apiCorsOrigins: env.API_CORS_ORIGINS.split(',').concat(['lume://app', 'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'], env.NODE_ENV === 'development' ? ['http://localhost:5175'] : [])
       .map((s) => s.trim())
       .filter(Boolean),
 

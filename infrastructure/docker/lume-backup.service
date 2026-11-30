@@ -1,0 +1,8 @@
+[Unit]
+Description=LUME encrypted database backup
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.local/share/lume-production/backup/run.sh
+TimeoutStartSec=12min
+UMask=0077
