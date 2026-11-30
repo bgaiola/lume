@@ -136,21 +136,73 @@ static BOOL isSystemCursor(NSDictionary *row, pid_t owner, int layer) {
            found && info.kp_eproc.e_ucred.cr_uid == found->pw_uid;
 }
 
-static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, struct Destination *out, id __autoreleasing *hit) {
+static CGWindowID windowOnScreen(CGRect screen, const CGPoint *point, pid_t pid, const CGRect *bounds) {
+    // WindowServer includes otherwise inaccessible overlays. A pointer must hit the topmost
+    // surface at this point; a keyboard event must name the focused window on this display.
+    NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *row in rows) {
+        if ([row[(__bridge id)kCGWindowAlpha] doubleValue] <= 0) continue;
+        CGRect rect;
+        NSDictionary *rawBounds = row[(__bridge id)kCGWindowBounds];
+        if (!rawBounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rawBounds, &rect)) return kCGNullWindowID;
+        if (point && !CGRectContainsPoint(rect, *point)) continue;
+        pid_t owner = [row[(__bridge id)kCGWindowOwnerPID] intValue];
+        int layer = [row[(__bridge id)kCGWindowLayer] intValue];
+        if (point && isSystemCursor(row, owner, layer)) continue;
+        if (point && layer == CGWindowLevelForKey(kCGDockWindowLevelKey) && CGRectEqualToRect(rect, screen)) {
+            // macOS Tahoe's Dock publishes a full-display surface even over normal apps.
+            // The pointer is independently checked by AX. Only this
+            // Apple-owned full-display surface is transparent to this secondary z-order check.
+            NSRunningApplication *overlay = [NSRunningApplication runningApplicationWithProcessIdentifier:owner];
+            if ([overlay.bundleIdentifier isEqualToString:@"com.apple.dock"] &&
+                [overlay.bundleURL.path isEqualToString:@"/System/Library/CoreServices/Dock.app"]) continue;
+        }
+        if (layer == 0 && (!pid || owner == pid) && (!bounds || CGRectEqualToRect(rect, *bounds)))
+            return [row[(__bridge id)kCGWindowNumber] unsignedIntValue];
+        if (point) return kCGNullWindowID;
+    }
+    return kCGNullWindowID;
+}
+
+static id accessibleApplication(pid_t pid) {
+    id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
+    if (elementRef(app)) {
+        AXUIElementSetMessagingTimeout(elementRef(app), 0.4);
+        // Chromium creates its native accessibility tree when a client first requests
+        // the application role. Do this before asking which control is under the finger.
+        attribute(elementRef(app), kAXRoleAttribute);
+        AXUIElementSetMessagingTimeout(elementRef(app), 0.15);
+    }
+    return app;
+}
+
+static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, BOOL firstClick,
+                        struct Destination *out, id __autoreleasing *hit) {
     if (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || !CGDisplayIsActive(display) ||
         CGDisplayIsAsleep(display) || IsSecureEventInputEnabled()) return NO;
     CGRect screen = CGDisplayBounds(display);
     if (CGRectIsEmpty(screen)) return NO;
     NSRunningApplication *front = focusedApplication();
     NSRunningApplication *app = front;
+    id frontAX = nil;
+    CGWindowID originalWindow = kCGNullWindowID;
     id hitItem = nil;
     CGPoint point = CGPointZero;
     if (fractions) {
         point = CGPointMake(screen.origin.x + round(fractions->x * (screen.size.width - 1)),
                             screen.origin.y + round(fractions->y * (screen.size.height - 1)));
+        if (firstClick) {
+            // Pin the visible window before a cold application's accessibility tree loads.
+            originalWindow = windowOnScreen(screen, &point, 0, NULL);
+            if (!originalWindow) return NO;
+            if (eligibleApplication(front)) frontAX = accessibleApplication(front.processIdentifier);
+        }
         id system = CFBridgingRelease(AXUIElementCreateSystemWide());
         if (!elementRef(system)) return NO;
-        AXUIElementSetMessagingTimeout(elementRef(system), 0.15);
+        // A newly opened app can take longer to answer its first hit test. Pointer
+        // motion and the final pre-dispatch recheck keep their short deadline.
+        AXUIElementSetMessagingTimeout(elementRef(system), firstClick ? 3.2 : 0.15);
         AXUIElementRef hit = NULL;
         if (AXUIElementCopyElementAtPosition(elementRef(system), point.x, point.y, &hit) != kAXErrorSuccess) return NO;
         hitItem = CFBridgingRelease(hit);
@@ -160,12 +212,8 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
     }
     if (!eligibleApplication(app)) return NO;
     pid_t pid = app.processIdentifier;
-    id axApp = CFBridgingRelease(AXUIElementCreateApplication(pid));
+    id axApp = frontAX && pid == front.processIdentifier ? frontAX : accessibleApplication(pid);
     if (!elementRef(axApp)) return NO;
-    AXUIElementSetMessagingTimeout(elementRef(axApp), 0.15);
-    // Browsers build their accessibility tree on demand when a client asks for the
-    // application's role. The individual hit or focused field must still pass every check.
-    attribute(elementRef(axApp), kAXRoleAttribute);
     id focusedWindow = attribute(elementRef(axApp), kAXFocusedWindowAttribute);
     id window = fractions ? ownerWindow(hitItem) : focusedWindow;
     BOOL needsActivation = pid != front.processIdentifier;
@@ -192,33 +240,8 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
         }
     }
 
-    // WindowServer includes otherwise inaccessible overlays. A pointer must hit the topmost
-    // surface at this point; a keyboard event must name the focused window on this display.
-    NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    CGWindowID target = 0;
-    for (NSDictionary *row in rows) {
-        if ([row[(__bridge id)kCGWindowAlpha] doubleValue] <= 0) continue;
-        CGRect rect;
-        NSDictionary *rawBounds = row[(__bridge id)kCGWindowBounds];
-        if (!rawBounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rawBounds, &rect)) return NO;
-        if (fractions && !CGRectContainsPoint(rect, point)) continue;
-        pid_t owner = [row[(__bridge id)kCGWindowOwnerPID] intValue];
-        int layer = [row[(__bridge id)kCGWindowLayer] intValue];
-        if (fractions && isSystemCursor(row, owner, layer)) continue;
-        if (fractions && layer == CGWindowLevelForKey(kCGDockWindowLevelKey) && CGRectEqualToRect(rect, screen)) {
-            // macOS Tahoe's Dock publishes a full-display surface even over normal apps.
-            // AX already hit the actual ordinary application at this point. Only this
-            // Apple-owned full-display surface is transparent to this secondary z-order check.
-            NSRunningApplication *overlay = [NSRunningApplication runningApplicationWithProcessIdentifier:owner];
-            if ([overlay.bundleIdentifier isEqualToString:@"com.apple.dock"] &&
-                [overlay.bundleURL.path isEqualToString:@"/System/Library/CoreServices/Dock.app"]) continue;
-        }
-        BOOL match = owner == pid && layer == 0 &&
-                     CGRectEqualToRect(rect, bounds);
-        if (match) { target = [row[(__bridge id)kCGWindowNumber] unsignedIntValue]; break; }
-        if (fractions) return NO;
-    }
+    CGWindowID target = windowOnScreen(screen, fractions ? &point : NULL, pid, &bounds);
+    if (firstClick && target != originalWindow) return NO;
     if (!target || focusedApplication().processIdentifier != front.processIdentifier ||
         !CGRectEqualToRect(screen, CGDisplayBounds(display))) return NO;
     if (needsActivation && (!front || (front.processIdentifier != getpid() && !eligibleApplication(front)))) return NO;
@@ -299,7 +322,7 @@ static BOOL coordinateClick(CGDirectDisplayID display, CGPoint fractions, struct
         CGEventGetIntegerValueField(motion, kCGEventTargetUnixProcessID) == dest.pid &&
         CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointer) == dest.window &&
         CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent) == dest.window &&
-        destination(display, &fractions, &current, NULL) && !current.needsActivation &&
+        destination(display, &fractions, NO, &current, NULL) && !current.needsActivation &&
         current.pid == dest.pid && current.window == dest.window &&
         CGRectEqualToRect(current.bounds, dest.bounds) && CGPointEqualToPoint(current.location, dest.location);
     CGEventRef down = matches ? CGEventCreateCopy(motion) : NULL;
@@ -334,7 +357,7 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button,
         struct Destination dest;
         CGPoint fraction = CGPointMake(x, y);
         id hit = nil;
-        if (!destination(display, &fraction, &dest, &hit)) return false;
+        if (!destination(display, &fraction, button >= 0, &dest, &hit)) return false;
         if (button == -1) {
             return pointerIsFree() && canDispatch(display, context, granted) &&
                 CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
@@ -363,7 +386,7 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button,
 bool lume_display_key(uint32_t display, uint16_t code, const uint16_t *text, size_t length, void *context, GrantCheck granted) {
     @autoreleasepool {
         struct Destination dest;
-        if (!destination(display, NULL, &dest, NULL) || !canDispatch(display, context, granted)) return false;
+        if (!destination(display, NULL, NO, &dest, NULL) || !canDispatch(display, context, granted)) return false;
         NSString *characters;
         if (length) {
             characters = [NSString stringWithCharacters:text length:length];
