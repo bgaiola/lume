@@ -1,0 +1,41 @@
+name: Verify native macOS capture for Lume 0.3.2
+on:
+  push:
+    branches: [qa/macos-0.3.2-native]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: macos-arm64
+      - run: pnpm install --frozen-lockfile
+      - name: Verify real window frames with synthetic content and normal macOS permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc scripts/qa/fixture-window-032.swift -o "$RUNNER_TEMP/fixture-window"
+          if ! "$RUNNER_TEMP/fixture-window" permissions; then
+            echo 'Screen Recording is not granted to this test runner.'
+            echo 'Screen Recording is unavailable to the runner; native content and focus changes remain unverified.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pnpm -w desktop:web
+          cargo build --locked --release --manifest-path apps/desktop/src-tauri/Cargo.toml -p lume-window-helper
+          swiftc scripts/qa/verify-colour-032.swift -o "$RUNNER_TEMP/verify-colour"
+          python3 scripts/qa/verify-window-032.py "$RUNNER_TEMP" "$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release/lume-window-helper"
