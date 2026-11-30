@@ -52,9 +52,24 @@ async function front(pid) {
     await option.first().waitFor({state:'attached'});
     assert.equal(await option.count(), 1);
     await page.locator('#share-window').selectOption(await option.first().getAttribute('value'));
+    const dbg = await page.context().newCDPSession(page);
+    dbg.on('Debugger.paused', async ev => {
+      if (ev.data) console.log('Share exception:', String(ev.data.description || ev.data.value || ev.data.type).split('\n')[0].slice(0,180));
+      await dbg.send('Debugger.resume').catch(() => {});
+    });
+    await dbg.send('Debugger.enable');
+    await dbg.send('Debugger.setPauseOnExceptions', {state:'all'});
+    await front(process.env.LUME_TEST_APP_PID);
+    console.log('Desktop capabilities:', await page.evaluate(()=>({focus:document.hasFocus(),secure:isSecureContext, uuid:!!crypto.randomUUID,stream:!!HTMLCanvasElement.prototype.captureStream})));
     await button('Compartir pantalla').click();
-    await page.getByRole('status').filter({hasText:'Pantalla compartida'}).waitFor();
+    try {
+      await button('Finalizar compartición').waitFor({timeout:20000});
+    } catch(e) {
+      console.log('Share screen:',(await page.locator('h1,[role=alert]').allTextContents()).join(' ').slice(0,240));
+      throw e;
+    } finally {await dbg.detach();}
     await front(process.env.LUME_TEST_DOC_PID);
+    await page.getByRole('status').filter({hasText:'Pantalla compartida'}).waitFor();
     console.log('Native client connected with a selected synthetic document.');
 
     const decide = async label => {
