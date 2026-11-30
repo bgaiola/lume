@@ -1,57 +1,55 @@
-# Daily dump of the production database, kept as a workflow artifact.
-#
-# The free Postgres on Render is deleted 30 days after creation, and even a
-# paid one has no protection against a bad migration. This is the copy that
-# makes both survivable. It is deliberately boring: pg_dump, gzip, upload.
-#
-# Requires one repository secret:
-#   DATABASE_URL_BACKUP  the EXTERNAL connection string of the database
-#                        (Render dashboard -> lume-db -> Connections)
-#
-# To restore:
-#   gunzip -c lume-YYYY-MM-DD.sql.gz | psql "<connection string>"
 name: db-backup
-
 on:
   schedule:
-    # 03:15 UTC daily, outside Spanish working hours.
     - cron: '15 3 * * *'
-  workflow_dispatch:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lume-database-backup
+  cancel-in-progress: false
 
 jobs:
   dump:
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     steps:
-      - name: Install a pg_dump matching the server
-        run: |
-          sudo sh -c 'echo "deb https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
-          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
-          sudo sed -i 's|deb |deb [signed-by=/usr/share/keyrings/pgdg.gpg] |' /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client-16
-
-      - name: Dump
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL_BACKUP }}
-        run: |
-          if [ -z "${DATABASE_URL}" ]; then
-            echo "DATABASE_URL_BACKUP não está definido. Adicione o segredo no repositório."
-            exit 1
-          fi
-          name="lume-$(date -u +%Y-%m-%d).sql"
-          pg_dump --no-owner --no-privileges "$DATABASE_URL" > "$name"
-          # A dump that restores nothing is worse than no dump, because it
-          # looks like a backup. Fail loudly if the schema is missing.
-          grep -q 'CREATE TABLE public."Session"' "$name" || {
-            echo "O dump não contém a tabela Session. Abortando."; exit 1; }
-          gzip "$name"
-          ls -lh "$name.gz"
-          echo "ARTIFACT_NAME=$name.gz" >> "$GITHUB_ENV"
-
-      - name: Keep it
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: lume-db-backup-${{ github.run_number }}
-          path: '*.sql.gz'
-          # GitHub's maximum for a public repository.
-          retention-days: 90
+          persist-credentials: false
+
+      - name: Encrypt database copy and keep it in the private vault
+        shell: bash
+        env:
+          PGDATABASE: ${{ secrets.DATABASE_URL_BACKUP }}
+          BACKUP_DEPLOY_KEY: ${{ secrets.BACKUP_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${PGDATABASE:?Set DATABASE_URL_BACKUP}" "${BACKUP_DEPLOY_KEY:?Set BACKUP_DEPLOY_KEY}"
+          work=$(mktemp -d "$RUNNER_TEMP/lume-backup.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s\n' "$BACKUP_DEPLOY_KEY" > "$work/key"
+          unset BACKUP_DEPLOY_KEY
+          curl --fail --silent --show-error https://api.github.com/meta |
+            jq -er '.ssh_keys[] | select(startswith("ssh-ed25519 ")) | "github.com " + .' > "$work/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i '$work/key' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$work/known_hosts'"
+          git clone --depth 1 git@github.com:bgaiola/lume-backups.git "$work/vault"
+          export GNUPGHOME="$work/keys"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --import .github/backup-recipient.asc
+          fingerprint=$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr"{print $10;exit}')
+          test -n "$fingerprint"
+          docker run --rm -e PGDATABASE postgres:16-alpine pg_dump -Fc --no-owner --no-privileges > "$work/database.dump"
+          unset PGDATABASE
+          docker run --rm -i --network none postgres:16-alpine pg_restore --list < "$work/database.dump" > "$work/contents"
+          grep -qE ' TABLE public Session ' "$work/contents"
+          name="$(date -u +%Y-%m-%d)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.dump.gpg"
+          mkdir -p "$work/vault/daily"
+          gpg --batch --trust-model always --recipient "$fingerprint" --output "$work/vault/daily/$name" --encrypt "$work/database.dump"
+          git -C "$work/vault" add "daily/$name"
+          git -C "$work/vault" -c user.name='LUME backup' -c user.email='backup@lume.invalid' commit -qm 'backup: encrypted database snapshot'
+          git -C "$work/vault" push origin HEAD:main
