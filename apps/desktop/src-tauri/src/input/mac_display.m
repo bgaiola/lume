@@ -33,7 +33,7 @@ static BOOL axBounds(AXUIElementRef window, CGRect *result) {
     id pos = attribute(window, kAXPositionAttribute);
     id size = attribute(window, kAXSizeAttribute);
     if (!pos || !size || CFGetTypeID((__bridge CFTypeRef)pos) != AXValueGetTypeID() ||
-        CFGetTypeID((__bridge CFTypeRef)size) != AXValueGetTypeID()) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+        CFGetTypeID((__bridge CFTypeRef)size) != AXValueGetTypeID()) return NO;
     return AXValueGetValue((__bridge AXValueRef)pos, kAXValueCGPointType, &result->origin) &&
            AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &result->size) &&
            !CGRectIsEmpty(*result);
@@ -68,15 +68,15 @@ static NSRunningApplication *focusedApplication(void) {
 }
 
 static BOOL eligibleApplication(NSRunningApplication *app) {
-    if (!app || app.processIdentifier == getpid() || app.activationPolicy != NSApplicationActivationPolicyRegular) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+    if (!app || app.processIdentifier == getpid() || app.activationPolicy != NSApplicationActivationPolicyRegular) return NO;
     NSString *bundle = app.bundleIdentifier.lowercaseString;
-    if (!bundle.length || [bundle isEqualToString:@"app.lume.desktop"]) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+    if (!bundle.length || [bundle isEqualToString:@"app.lume.desktop"]) return NO;
     // Some privileged Apple windows (notably System Settings) are ordinary AXStandardWindows.
     for (NSString *prefix in @[@"com.apple.systempreferences", @"com.apple.systemsettings",
                                 @"com.apple.securityagent", @"com.apple.securityui", @"com.apple.authorization",
                                 @"com.apple.loginwindow", @"com.apple.localauthentication", @"com.apple.installer",
                                 @"com.apple.keychainaccess", @"com.apple.passwords", @"com.apple.security.keychainaccess"])
-        if ([bundle hasPrefix:prefix]) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+        if ([bundle hasPrefix:prefix]) return NO;
     return YES;
 }
 
@@ -93,11 +93,11 @@ static BOOL safeElement(id item, id window) {
         NSString *subrole = attribute(elementRef(item), kAXSubroleAttribute);
         if (!role || [role isEqualToString:@"AXSheet"] || [role isEqualToString:@"AXDialog"] ||
             [subrole isEqualToString:@"AXSecureTextField"] || [subrole isEqualToString:@"AXSystemDialog"] ||
-            [subrole isEqualToString:@"AXDialog"]) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+            [subrole isEqualToString:@"AXDialog"]) return NO;
         // A browser may expose more than 64 DOM ancestors; an unresolved target stays blocked.
         item = attribute(elementRef(item), kAXParentAttribute);
     }
-    return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+    return NO;
 }
 
 struct Destination {
@@ -121,14 +121,14 @@ static id pressedControl(id item) {
 
 static BOOL isSystemCursor(NSDictionary *row, pid_t owner, int layer) {
     if (layer != CGWindowLevelForKey(kCGCursorWindowLevelKey) ||
-        ![row[(__bridge id)kCGWindowOwnerName] isEqualToString:@"Window Server"]) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+        ![row[(__bridge id)kCGWindowOwnerName] isEqualToString:@"Window Server"]) return NO;
     // On Tahoe the pointer itself can be a WindowServer window above the clicked
     // pixel. Never treat another process' window at this level as a cursor.
     int query[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, owner };
     struct kinfo_proc info = {0};
     size_t size = sizeof(info);
     if (sysctl(query, 4, &info, &size, NULL, 0) != 0 || size != sizeof(info) ||
-        strcmp(info.kp_proc.p_comm, "WindowServer") != 0) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+        strcmp(info.kp_proc.p_comm, "WindowServer") != 0) return NO;
     struct passwd account;
     struct passwd *found = NULL;
     char buffer[2048];
@@ -136,92 +136,115 @@ static BOOL isSystemCursor(NSDictionary *row, pid_t owner, int layer) {
            found && info.kp_eproc.e_ucred.cr_uid == found->pw_uid;
 }
 
-static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, struct Destination *out, id __autoreleasing *hit) {
-    if (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || !CGDisplayIsActive(display) ||
-        CGDisplayIsAsleep(display) || IsSecureEventInputEnabled()) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    CGRect screen = CGDisplayBounds(display);
-    if (CGRectIsEmpty(screen)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    NSRunningApplication *front = focusedApplication();
-    NSRunningApplication *app = front;
-    id hitItem = nil;
-    CGPoint point = CGPointZero;
-    if (fractions) {
-        point = CGPointMake(screen.origin.x + round(fractions->x * (screen.size.width - 1)),
-                            screen.origin.y + round(fractions->y * (screen.size.height - 1)));
-        id system = CFBridgingRelease(AXUIElementCreateSystemWide());
-        if (!elementRef(system)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-        AXUIElementSetMessagingTimeout(elementRef(system), 0.15);
-        AXUIElementRef hit = NULL;
-        if (AXUIElementCopyElementAtPosition(elementRef(system), point.x, point.y, &hit) != kAXErrorSuccess) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-        hitItem = CFBridgingRelease(hit);
-        pid_t hitPid = 0;
-        if (!elementRef(hitItem) || AXUIElementGetPid(elementRef(hitItem), &hitPid) != kAXErrorSuccess) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-        app = [NSRunningApplication runningApplicationWithProcessIdentifier:hitPid];
-    }
-    if (!eligibleApplication(app)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    pid_t pid = app.processIdentifier;
-    id axApp = CFBridgingRelease(AXUIElementCreateApplication(pid));
-    if (!elementRef(axApp)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    AXUIElementSetMessagingTimeout(elementRef(axApp), 0.15);
-    // Browsers build their accessibility tree on demand when a client asks for the
-    // application's role. The individual hit or focused field must still pass every check.
-    attribute(elementRef(axApp), kAXRoleAttribute);
-    id focusedWindow = attribute(elementRef(axApp), kAXFocusedWindowAttribute);
-    id window = fractions ? ownerWindow(hitItem) : focusedWindow;
-    BOOL needsActivation = pid != front.processIdentifier;
-    // Activating a process selects its own key window; never bring forward a different
-    // window (which might be on another display) in place of the one actually touched.
-    if (!sameElement(window, focusedWindow)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    if (!elementRef(window) ||
-        ![attribute(elementRef(window), kAXSubroleAttribute) isEqual:@"AXStandardWindow"] ||
-        [attribute(elementRef(window), kAXModalAttribute) boolValue] ||
-        [attribute(elementRef(window), CFSTR("AXSheets")) count] > 0) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    CGRect bounds = CGRectZero;
-    if (!axBounds(elementRef(window), &bounds) || !CGRectIntersectsRect(screen, bounds)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-
-    if (fractions) {
-        if (!CGRectContainsPoint(bounds, point) || !safeElement(hitItem, window)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    } else {
-        id field = attribute(elementRef(axApp), kAXFocusedUIElementAttribute);
-        if (!safeElement(field, window)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-        // A maximised window can extend below the display. For a window crossing its edge,
-        // bind the keyboard to the focused control only when its bounds are on this display.
-        if (!CGRectContainsRect(screen, bounds)) {
-            CGRect fieldBounds = CGRectZero;
-            if (!axBounds(elementRef(field), &fieldBounds) || !CGRectContainsRect(screen, fieldBounds)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-        }
-    }
-
+static CGWindowID windowOnScreen(CGRect screen, const CGPoint *point, pid_t pid, const CGRect *bounds) {
     // WindowServer includes otherwise inaccessible overlays. A pointer must hit the topmost
     // surface at this point; a keyboard event must name the focused window on this display.
     NSArray *rows = CFBridgingRelease(CGWindowListCopyWindowInfo(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    CGWindowID target = 0;
     for (NSDictionary *row in rows) {
         if ([row[(__bridge id)kCGWindowAlpha] doubleValue] <= 0) continue;
         CGRect rect;
         NSDictionary *rawBounds = row[(__bridge id)kCGWindowBounds];
-        if (!rawBounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rawBounds, &rect)) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-        if (fractions && !CGRectContainsPoint(rect, point)) continue;
+        if (!rawBounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)rawBounds, &rect)) return kCGNullWindowID;
+        if (point && !CGRectContainsPoint(rect, *point)) continue;
         pid_t owner = [row[(__bridge id)kCGWindowOwnerPID] intValue];
         int layer = [row[(__bridge id)kCGWindowLayer] intValue];
-        if (fractions && isSystemCursor(row, owner, layer)) continue;
-        if (fractions && layer == CGWindowLevelForKey(kCGDockWindowLevelKey) && CGRectEqualToRect(rect, screen)) {
+        if (point && isSystemCursor(row, owner, layer)) continue;
+        if (point && layer == CGWindowLevelForKey(kCGDockWindowLevelKey) && CGRectEqualToRect(rect, screen)) {
             // macOS Tahoe's Dock publishes a full-display surface even over normal apps.
-            // AX already hit the actual ordinary application at this point. Only this
+            // The pointer is independently checked by AX. Only this
             // Apple-owned full-display surface is transparent to this secondary z-order check.
             NSRunningApplication *overlay = [NSRunningApplication runningApplicationWithProcessIdentifier:owner];
             if ([overlay.bundleIdentifier isEqualToString:@"com.apple.dock"] &&
                 [overlay.bundleURL.path isEqualToString:@"/System/Library/CoreServices/Dock.app"]) continue;
         }
-        BOOL match = owner == pid && layer == 0 &&
-                     CGRectEqualToRect(rect, bounds);
-        if (match) { target = [row[(__bridge id)kCGWindowNumber] unsignedIntValue]; break; }
-        if (fractions) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+        if (layer == 0 && (!pid || owner == pid) && (!bounds || CGRectEqualToRect(rect, *bounds)))
+            return [row[(__bridge id)kCGWindowNumber] unsignedIntValue];
+        if (point) return kCGNullWindowID;
     }
+    return kCGNullWindowID;
+}
+
+static id accessibleApplication(pid_t pid) {
+    id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
+    if (elementRef(app)) {
+        AXUIElementSetMessagingTimeout(elementRef(app), 0.4);
+        // Chromium creates its native accessibility tree when a client first requests
+        // the application role. Do this before asking which control is under the finger.
+        attribute(elementRef(app), kAXRoleAttribute);
+        AXUIElementSetMessagingTimeout(elementRef(app), 0.15);
+    }
+    return app;
+}
+
+static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, BOOL firstClick,
+                        struct Destination *out, id __autoreleasing *hit) {
+    if (!AXIsProcessTrusted() || !CGPreflightScreenCaptureAccess() || !CGDisplayIsActive(display) ||
+        CGDisplayIsAsleep(display) || IsSecureEventInputEnabled()) return NO;
+    CGRect screen = CGDisplayBounds(display);
+    if (CGRectIsEmpty(screen)) return NO;
+    NSRunningApplication *front = focusedApplication();
+    NSRunningApplication *app = front;
+    id frontAX = nil;
+    CGWindowID originalWindow = kCGNullWindowID;
+    id hitItem = nil;
+    CGPoint point = CGPointZero;
+    if (fractions) {
+        point = CGPointMake(screen.origin.x + round(fractions->x * (screen.size.width - 1)),
+                            screen.origin.y + round(fractions->y * (screen.size.height - 1)));
+        if (firstClick) {
+            // Pin the visible window before a cold application's accessibility tree loads.
+            originalWindow = windowOnScreen(screen, &point, 0, NULL);
+            if (!originalWindow) return NO;
+            if (eligibleApplication(front)) frontAX = accessibleApplication(front.processIdentifier);
+        }
+        id system = CFBridgingRelease(AXUIElementCreateSystemWide());
+        if (!elementRef(system)) return NO;
+        // A newly opened app can take longer to answer its first hit test. Pointer
+        // motion and the final pre-dispatch recheck keep their short deadline.
+        AXUIElementSetMessagingTimeout(elementRef(system), firstClick ? 3.2 : 0.15);
+        AXUIElementRef hit = NULL;
+        if (AXUIElementCopyElementAtPosition(elementRef(system), point.x, point.y, &hit) != kAXErrorSuccess) return NO;
+        hitItem = CFBridgingRelease(hit);
+        pid_t hitPid = 0;
+        if (!elementRef(hitItem) || AXUIElementGetPid(elementRef(hitItem), &hitPid) != kAXErrorSuccess) return NO;
+        app = [NSRunningApplication runningApplicationWithProcessIdentifier:hitPid];
+    }
+    if (!eligibleApplication(app)) return NO;
+    pid_t pid = app.processIdentifier;
+    id axApp = frontAX && pid == front.processIdentifier ? frontAX : accessibleApplication(pid);
+    if (!elementRef(axApp)) return NO;
+    id focusedWindow = attribute(elementRef(axApp), kAXFocusedWindowAttribute);
+    id window = fractions ? ownerWindow(hitItem) : focusedWindow;
+    BOOL needsActivation = pid != front.processIdentifier;
+    // Activating a process selects its own key window; never bring forward a different
+    // window (which might be on another display) in place of the one actually touched.
+    if (!sameElement(window, focusedWindow)) return NO;
+    if (!elementRef(window) ||
+        ![attribute(elementRef(window), kAXSubroleAttribute) isEqual:@"AXStandardWindow"] ||
+        [attribute(elementRef(window), kAXModalAttribute) boolValue] ||
+        [attribute(elementRef(window), CFSTR("AXSheets")) count] > 0) return NO;
+    CGRect bounds = CGRectZero;
+    if (!axBounds(elementRef(window), &bounds) || !CGRectIntersectsRect(screen, bounds)) return NO;
+
+    if (fractions) {
+        if (!CGRectContainsPoint(bounds, point) || !safeElement(hitItem, window)) return NO;
+    } else {
+        id field = attribute(elementRef(axApp), kAXFocusedUIElementAttribute);
+        if (!safeElement(field, window)) return NO;
+        // A maximised window can extend below the display. For a window crossing its edge,
+        // bind the keyboard to the focused control only when its bounds are on this display.
+        if (!CGRectContainsRect(screen, bounds)) {
+            CGRect fieldBounds = CGRectZero;
+            if (!axBounds(elementRef(field), &fieldBounds) || !CGRectContainsRect(screen, fieldBounds)) return NO;
+        }
+    }
+
+    CGWindowID target = windowOnScreen(screen, fractions ? &point : NULL, pid, &bounds);
+    if (firstClick && target != originalWindow) return NO;
     if (!target || focusedApplication().processIdentifier != front.processIdentifier ||
-        !CGRectEqualToRect(screen, CGDisplayBounds(display))) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
-    if (needsActivation && (!front || (front.processIdentifier != getpid() && !eligibleApplication(front)))) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+        !CGRectEqualToRect(screen, CGDisplayBounds(display))) return NO;
+    if (needsActivation && (!front || (front.processIdentifier != getpid() && !eligibleApplication(front)))) return NO;
     if (hit) *hit = hitItem;
     *out = (struct Destination){ pid, target, point, bounds, needsActivation };
     return YES;
@@ -291,15 +314,15 @@ static CGEventRef copyWindowMove(CGDirectDisplayID display, struct Destination d
 
 static BOOL coordinateClick(CGDirectDisplayID display, CGPoint fractions, struct Destination dest,
                             int button, void *context, GrantCheck granted, ReleaseGrant release) {
-    if (button < 0 || button > 2) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+    if (button < 0 || button > 2) return NO;
     CGEventRef motion = copyWindowMove(display, dest, context, granted, release);
-    if (!motion) return (fprintf(stderr,"LUME QA native blocked at %d\n", __LINE__), NO);
+    if (!motion) return NO;
     struct Destination current;
     BOOL matches = CGPointEqualToPoint(CGEventGetLocation(motion), dest.location) &&
         CGEventGetIntegerValueField(motion, kCGEventTargetUnixProcessID) == dest.pid &&
         CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointer) == dest.window &&
         CGEventGetIntegerValueField(motion, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent) == dest.window &&
-        destination(display, &fractions, &current, NULL) && !current.needsActivation &&
+        destination(display, &fractions, NO, &current, NULL) && !current.needsActivation &&
         current.pid == dest.pid && current.window == dest.window &&
         CGRectEqualToRect(current.bounds, dest.bounds) && CGPointEqualToPoint(current.location, dest.location);
     CGEventRef down = matches ? CGEventCreateCopy(motion) : NULL;
@@ -334,7 +357,7 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button,
         struct Destination dest;
         CGPoint fraction = CGPointMake(x, y);
         id hit = nil;
-        if (!destination(display, &fraction, &dest, &hit)) return false;
+        if (!destination(display, &fraction, button >= 0, &dest, &hit)) return false;
         if (button == -1) {
             return pointerIsFree() && canDispatch(display, context, granted) &&
                 CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
@@ -363,7 +386,7 @@ bool lume_display_pointer(uint32_t display, double x, double y, int button,
 bool lume_display_key(uint32_t display, uint16_t code, const uint16_t *text, size_t length, void *context, GrantCheck granted) {
     @autoreleasepool {
         struct Destination dest;
-        if (!destination(display, NULL, &dest, NULL) || !canDispatch(display, context, granted)) return false;
+        if (!destination(display, NULL, NO, &dest, NULL) || !canDispatch(display, context, granted)) return false;
         NSString *characters;
         if (length) {
             characters = [NSString stringWithCharacters:text length:length];
@@ -392,7 +415,6 @@ bool lume_display_key(uint32_t display, uint16_t code, const uint16_t *text, siz
             if (!cg) return false;
             CGEventSetFlags(cg, 0);
             if (length) CGEventKeyboardSetUnicodeString(cg, length, text);
-            fprintf(stderr,"LUME QA posted target event type=%d\n",(int)CGEventGetType(cg));
             CGEventPostToPid(dest.pid, cg);
         }
         return true;
