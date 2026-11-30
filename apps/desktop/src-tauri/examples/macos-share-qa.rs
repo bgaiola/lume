@@ -98,7 +98,8 @@ mod macos {
         let title = format!("LUME browser fixture {}", std::process::id());
         let html = dir.join("browser.html");
         fs::write(&html, format!(r#"<!doctype html><meta charset="utf-8"><title>{title}</title>
-        <style>*{{box-sizing:border-box}} body{{margin:0}} button,input{{display:block;width:100%;height:50vh}}</style>
+        <style>*{{box-sizing:border-box}} body{{margin:0}} button,input{{display:block;width:100%;height:50vh}}
+        button{{background:rgb(235,130,30)}} input{{background:rgb(90,66,210)}}</style>
         <button onclick="document.title='{title} clicked'">Test button</button>
         <input aria-label="Test field" oninput="if(this.value==='q')document.title='{title} typed'">"#)).unwrap();
         let chrome = Command::new(binary)
@@ -141,30 +142,47 @@ mod macos {
             "Chrome window {}x{} on monitor {}x{}.",
             stage.width().unwrap(), stage.height().unwrap(), monitor.width().unwrap(), monitor.height().unwrap()
         );
-        let tap = |height: f64| {
+        let point = |height: f64| {
             let px = f64::from(stage.x().unwrap() - monitor.x().unwrap())
-                + f64::from(stage.width().unwrap()) * 0.50;
+                + f64::from(stage.width().unwrap()) * 0.42;
             let py = f64::from(stage.y().unwrap() - monitor.y().unwrap())
                 + f64::from(stage.height().unwrap()) * height;
+            (px / f64::from(monitor.width().unwrap() - 1), py / f64::from(monitor.height().unwrap() - 1))
+        };
+        let button = point(0.35);
+        let field = point(0.75);
+        // A tab title is published before its first painted frame. Touch only when
+        // both controls can be seen at the intended positions on the shared display.
+        wait(|| {
+            let frame = assistance::share_frame(state, session.into()).unwrap();
+            let image = image::load_from_memory(&frame).unwrap().to_rgb8();
+            let belongs_to = |point: (f64, f64), colour: [u8; 3]| {
+                let x = (point.0 * f64::from(image.width() - 1)).round() as u32;
+                let y = (point.1 * f64::from(image.height() - 1)).round() as u32;
+                image.get_pixel(x, y).0.iter().zip(colour).all(|(value, expected)| value.abs_diff(expected) < 20)
+            };
+            belongs_to(button, [235,130,30]) && belongs_to(field, [90,66,210])
+        }, "The shared display must show the Chrome button and field at the touch positions");
+        let tap = |(x, y): (f64, f64)| {
             assistance::manual_input(
                 false,
                 state,
                 session.into(),
                 grant.into(),
                 ManualEvent::Click {
-                    x: px / f64::from(monitor.width().unwrap() - 1),
-                    y: py / f64::from(monitor.height().unwrap() - 1),
+                    x,
+                    y,
                     button: MouseButton::Left,
                 },
             )
             .unwrap();
         };
-        tap(0.35);
+        tap(button);
         wait(
             || window(&format!("{title} clicked")).is_some(),
             "The maximised Chrome page must receive the click",
         );
-        tap(0.75);
+        tap(field);
         thread::sleep(Duration::from_millis(200));
         assistance::manual_input(
             false,
