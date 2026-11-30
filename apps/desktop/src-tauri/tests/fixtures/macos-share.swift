@@ -31,6 +31,9 @@ let buttonHandler = QAButton()
 let button = NSButton(title: "Test", target: buttonHandler, action: #selector(QAButton.clicked(_:)))
 final class DrawingSurface: NSView {
     override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        guard event.window === window,
+              abs(local.x - bounds.midX) < 2, abs(local.y - bounds.midY) < 2 else { return }
         try? Data("received".utf8).write(to: work.appendingPathComponent(token + ".drawing"), options: .atomic)
     }
 }

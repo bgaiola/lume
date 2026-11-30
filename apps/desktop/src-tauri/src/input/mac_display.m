@@ -144,6 +144,9 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
     id axApp = CFBridgingRelease(AXUIElementCreateApplication(pid));
     if (!elementRef(axApp)) return NO;
     AXUIElementSetMessagingTimeout(elementRef(axApp), 0.15);
+    // Browsers build their accessibility tree on demand when a client asks for the
+    // application's role. The individual hit or focused field must still pass every check.
+    attribute(elementRef(axApp), kAXRoleAttribute);
     id focusedWindow = attribute(elementRef(axApp), kAXFocusedWindowAttribute);
     id window = fractions ? ownerWindow(hitItem) : focusedWindow;
     BOOL needsActivation = pid != front.processIdentifier;
@@ -206,7 +209,7 @@ static BOOL destination(CGDirectDisplayID display, const CGPoint *fractions, str
 
 typedef bool (*GrantCheck)(void *);
 static BOOL canDispatch(CGDirectDisplayID display, void *context, GrantCheck granted) {
-    return CGDisplayIsActive(display) && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() &&
+    return CGDisplayIsActive(display) && !CGDisplayIsAsleep(display) && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() &&
            !IsSecureEventInputEnabled() && granted(context);
 }
 
@@ -252,9 +255,10 @@ static CGEventRef copyWindowMove(CGDirectDisplayID display, struct Destination d
         CFRunLoopAddSource(loop, source, mode);
         CGEventSetIntegerValueField(motion, kCGEventSourceUserData, move.tag);
         if (pointerIsFree() && canDispatch(display, context, granted)) {
-            CGEventPost(kCGSessionEventTap, motion);
+            BOOL positioned = CGWarpMouseCursorPosition(dest.location) == kCGErrorSuccess;
+            if (positioned) CGEventPost(kCGSessionEventTap, motion);
             release(context);
-            CFRunLoopRunInMode(mode, 0.18, false);
+            if (positioned) CFRunLoopRunInMode(mode, 0.18, false);
         }
         CFRunLoopRemoveSource(loop, source, mode);
     }

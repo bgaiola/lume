@@ -10,6 +10,16 @@ HTML
 chrome_pid=$!
 trap 'kill "$chrome_pid" >/dev/null 2>&1 || true' EXIT
 cp "$native/src/input/mac_display.m" product.m
+python3 - <<'END'
+from pathlib import Path
+p=Path('product.m');s=p.read_text().replace('return NO;','return (fprintf(stderr,"guard line %d\\n",__LINE__), NO);').replace('return false;','return (fprintf(stderr,"block %d\\n",__LINE__), false);')
+s=s.replace('    if (!bundle.length', '    if (app.processIdentifier != atoi(getenv("TEST_CHROME_PID"))) return NO;\n    if (!bundle.length')
+s=s.replace('    if (!eligibleApplication(app))','''    fprintf(stderr,"current front %d receiver %d target %s\\n",front.processIdentifier,app.processIdentifier,[attribute(elementRef(hitItem),kAXRoleAttribute) UTF8String]);
+    if (!eligibleApplication(app))''')
+s=s.replace('        if (!safeElement(field, window))','''        fprintf(stderr,"key field %s window %s\\n", [attribute(elementRef(field),kAXRoleAttribute) UTF8String],[attribute(elementRef(window),kAXSubroleAttribute) UTF8String]);
+        if (!safeElement(field, window))''')
+p.write_text(s)
+END
 cat > main.m <<'EOF'
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
