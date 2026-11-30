@@ -39,3 +39,10 @@ jobs:
           name: customer-start
           path: mac-customer-start.png
           retention-days: 1
+
+      - name: Make a public browser call with synthetic video on this Mac
+        env:
+          LUME_TEST_INVITE: ${{ secrets.LUME_QA_CUSTOMER_INVITE_87AD0AF }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/lume-browser" --no-audit --no-fund --ignore-scripts playwright-core@1.60.0
+          NODE_PATH="$RUNNER_TEMP/lume-browser/node_modules" node scripts/qa-mac-browser.cjs
