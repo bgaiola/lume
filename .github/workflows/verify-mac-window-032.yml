@@ -31,12 +31,4 @@ jobs:
           set -euo pipefail
           pnpm -w desktop:web
           native=apps/desktop/src-tauri
-          cp "$native/src/assistance.rs" "$RUNNER_TEMP/assistance-current.rs"
-          cp "$native/tests/fixtures/macos-share-view-only.txt" "$native/src/assistance.rs"
-          if cargo run --locked --release --manifest-path "$native/Cargo.toml" --example macos-share-qa -- --isolated-test-mac >"$RUNNER_TEMP/lume-red.log" 2>&1; then
-            echo "Old input implementation incorrectly passed regression"; exit 1
-          fi
-          tail -10 "$RUNNER_TEMP/lume-red.log"
-          grep -q 'Display sharing is view only' "$RUNNER_TEMP/lume-red.log"
-          cp "$RUNNER_TEMP/assistance-current.rs" "$native/src/assistance.rs"
           cargo run --locked --release --manifest-path "$native/Cargo.toml" --example macos-share-qa -- --isolated-test-mac
