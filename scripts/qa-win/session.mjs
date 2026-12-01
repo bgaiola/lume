@@ -61,16 +61,50 @@ const localPath = (name)=>path.join(process.env.RUNNER_TEMP,name);
 const reportText=async(name)=>readFile(localPath(name),'utf8').catch(()=> '');
 const btn=(page,name)=>page.getByRole('button',{name,exact:true});
 let webview,chrome,customer,panel;
+function observeMedia() {
+  const Base=window.RTCPeerConnection;
+  window.pilotPeers=[];
+  window.RTCPeerConnection=class extends Base {
+    constructor(...args){super(...args);window.pilotPeers.push(this);}
+  };
+  window.qaFrames={started:0,finished:0,errors:0,bytes:0};
+  const bridge=window.lumeDesktop || window.__TAURI_INTERNALS__;
+  if(bridge){
+    const original=bridge.invoke;
+    try {
+      bridge.invoke=async function(cmd,...args){
+        if(cmd!=='share_frame') return original.call(this,cmd,...args);
+        window.qaFrames.started++;
+        try { const bytes=await original.call(this,cmd,...args);window.qaFrames.finished++;window.qaFrames.bytes=bytes.byteLength??bytes.length;return bytes; }
+        catch(e){window.qaFrames.errors++;throw e;}
+      };
+    } catch{}
+  }
+}
+async function mediaDiagnostics(page) {
+  return Promise.race([
+    page.evaluate(async()=>{
+      const states=await Promise.all(window.pilotPeers.map(async pc=>{
+        const reports=Array.from((await pc.getStats()).values());
+        const tracks=reports.filter(t=>t.type==='inbound-rtp'||t.type==='outbound-rtp').map(t=>({type:t.type,frame:t.framesEncoded??t.framesDecoded,bytes:t.bytesSent??t.bytesReceived}));
+        return {connection:pc.connectionState,ice:pc.iceConnectionState,tracks};
+      }));
+      return {visibility:document.visibilityState,frames:window.qaFrames,states};
+    }),
+    wait(1600).then(()=>({timeout:true}))
+  ]);
+}
 try {
   await until(async()=> (await fetch('http://127.0.0.1:3001/health')).ok,'Signaling service startup');
   await until(async()=> (await fetch('http://127.0.0.1:9222/json/version')).ok,'Installed WebView2 automation interface',55000);
   await until(async()=> (await reportText('qa-fixture.txt'))==='ready','Synthetic Windows window startup');
   webview=await chromium.connectOverCDP('http://127.0.0.1:9222');
   const context=webview.contexts()[0]; customer=await until(()=>context.pages().find(p=>p.url().includes('tauri.localhost')),'Customer WebView2 document');
+  await customer.evaluate(observeMedia);
   customer.on('close',()=>console.log('Native webview closed'));
   customer.on('crash',()=>console.log('Native webview crashed'));
   customer.on('pageerror',e=>console.log('Native script error:',e.message.slice(0,200)));
-  await context.route('https://**',r=>r.abort());
+  await context.route('https://*.lumeapp.es/**',r=>r.abort());
   await context.route('https://api.lumeapp.es/**',api);
   await context.route('https://signaling.lumeapp.es/**',r=>r.abort());
   await context.routeWebSocket('wss://signaling.lumeapp.es/**',socket=>{
@@ -86,6 +120,7 @@ try {
   chrome=await chromium.launch({channel:'msedge',headless:true});
   const tech=await chrome.newContext({viewport:{width:1360,height:840}});panel=await tech.newPage();
   customer.setDefaultTimeout(16000);panel.setDefaultTimeout(16000);
+  await tech.addInitScript(observeMedia);
   await tech.route('**/v1/**',api);
   await tech.addInitScript(({sub,expiresAt})=>{localStorage.setItem('lume-auth',JSON.stringify({version:0,state:{user:{id:sub,name:'QA',email:'qa@example.invalid',organizationId:null},accessToken:'disposable-local-ui',accessTokenExpiresAt:expiresAt}}));},{sub,expiresAt});
   await panel.goto('http://127.0.0.1:5173/session/'+code);
@@ -111,7 +146,9 @@ try {
     await recipient.getByRole('log').getByText(content,{exact:true}).waitFor();
   }
   await pass('Chat delivered a text message in both directions');
+  console.log('Media before foreground switch',await mediaDiagnostics(customer),await mediaDiagnostics(panel));
   focus(process.env.QA_WINDOW_PID);
+  console.log('Media after foreground switch',await mediaDiagnostics(customer),await mediaDiagnostics(panel));
   const position=mode==='display'?await customer.evaluate(()=>[275/screen.width,185/screen.height]):[0.5,0.5];
   const colors = new Set();
   const sampleVideo=()=>panel.evaluate(([fx,fy])=>{
@@ -160,6 +197,7 @@ try {
   await btn(panel,'Finalizar sesión').first().click();await customer.getByRole('link',{name:'Volver al inicio'}).click();
   await btn(customer,'Entrar').waitFor();await pass('Technician ended the session; customer returned to enter another code without restarting');
 } catch(error) {
+  for (const [k,p] of [['native',customer],['technician',panel]]) if(p) console.log('Media at failure',k,JSON.stringify(await mediaDiagnostics(p).catch(()=>({unavailable:true}))));
   try {focus(process.env.QA_APP_PID)} catch{}
   console.log('App alive before evidence collection:',(()=>{try{process.kill(Number(process.env.QA_APP_PID),0);return true;}catch{return false;}})());
   console.log(execFileSync('powershell',['-NoProfile','-Command',"$since=(Get-Date).AddMinutes(-4); Get-Process -Id "+Number(process.env.QA_APP_PID)+" -ErrorAction SilentlyContinue|Select Name,Responding,HasExited; Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$since;Id=1000,1001,1002} -ErrorAction SilentlyContinue|ForEach-Object {$_.Message -split '\n'|Select-Object -First 8}; exit 0"],{encoding:'utf8',windowsHide:true}));

@@ -11,7 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mode: window, version: 0.3.4, package_run: '46491544010' }
+          - { mode: window, version: 0.3.5, package_run: '46550462561' }
+          - { mode: display, version: 0.3.5, package_run: '46550462561' }
     name: ${{ matrix.version }} ${{ matrix.mode }}
     env:
       QA_MODE: ${{ matrix.mode }}
@@ -20,6 +21,19 @@ jobs:
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+      - name: Wait for the nominated candidate installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN: ${{ matrix.package_run }}
+        run: |
+          $ready=$false
+          for ($i=0; $i -lt 50; $i++) {
+            $found=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PACKAGE_RUN/artifacts" --jq '.artifacts[].name'
+            if ($found -contains 'Lume-Windows-x64-es') {$ready=$true;break}
+            Start-Sleep -Seconds 8
+          }
+          if (!$ready) { throw 'Candidate missing from the nominated packaging run' }
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
