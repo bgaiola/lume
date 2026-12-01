@@ -2,9 +2,12 @@ use crate::input::{self, ButtonAction, InputPermission, KeyAction, MouseButton};
 use image::{codecs::jpeg::JpegEncoder, DynamicImage};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use xcap::Monitor;
 use xcap::Window;
+
+#[cfg(windows)]
+mod windows_display;
 
 #[derive(Default)]
 pub struct Assistance(Mutex<Option<Share>>);
@@ -20,7 +23,7 @@ enum Source {
         id: u32,
         pid: u32,
     },
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Display {
         id: u32,
     },
@@ -67,13 +70,13 @@ pub fn share_windows(owner_pid: u32) -> Result<Vec<Choice>, String> {
         .collect())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn displays() -> Result<Vec<Monitor>, String> {
     Monitor::all().map_err(|_| "Display list unavailable".into())
 }
 
 pub fn share_displays() -> Result<Vec<DisplayChoice>, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         displays()?
             .into_iter()
@@ -90,11 +93,11 @@ pub fn share_displays() -> Result<Vec<DisplayChoice>, String> {
             })
             .collect()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     Ok(Vec::new())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn selected_display(id: u32) -> Result<Monitor, String> {
     displays()?
         .into_iter()
@@ -111,10 +114,13 @@ pub fn begin_display_share(
     if !focused || session.len() != 36 {
         return Err("Local selection required".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         selected_display(display_id)?;
+        #[cfg(target_os = "macos")]
         macos::screen_permission(true)?;
+        #[cfg(windows)]
+        windows_display::require_user_desktop()?;
         *state.0.lock().map_err(|_| "Session unavailable")? = Some(Share {
             session,
             source: Source::Display { id: display_id },
@@ -122,10 +128,10 @@ pub fn begin_display_share(
         });
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (state, display_id);
-        Err("Display sharing requires macOS".into())
+        Err("Display sharing is unavailable on this platform".into())
     }
 }
 
@@ -190,7 +196,7 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
             .ok_or("Session ended")?
             .source
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let close = |message: &str| -> String {
         if let Ok(mut guard) = state.0.lock() {
             if guard
@@ -204,6 +210,10 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
     };
     #[cfg(target_os = "macos")]
     macos::screen_permission(false).map_err(|message| close(message))?;
+    #[cfg(windows)]
+    if matches!(source, Source::Display { .. }) {
+        windows_display::require_user_desktop().map_err(|why| close(why))?;
+    }
     let pixels = match source {
         Source::Window { id, pid } => {
             let windows = available()?;
@@ -229,7 +239,7 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
                 }
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Source::Display { id } => {
             let display = selected_display(id).map_err(|err| {
                 if err == "Selected display disconnected" {
@@ -238,7 +248,7 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
                     err
                 }
             })?;
-            // xcap uses a global rectangle on macOS. Drop frames if displays moved during capture.
+            // xcap captures a rectangle in global coordinates. Drop frames if displays moved during capture.
             let bounds = || -> Result<_, &str> {
                 Ok((
                     display.x().map_err(|_| "Display bounds unavailable")?,
@@ -278,6 +288,10 @@ pub fn share_frame(state: &Assistance, session: String) -> Result<Vec<u8>, Strin
     };
     #[cfg(target_os = "macos")]
     macos::screen_permission(false).map_err(|message| close(message))?;
+    #[cfg(windows)]
+    if matches!(source, Source::Display { .. }) {
+        windows_display::require_user_desktop().map_err(|why| close(why))?;
+    }
     let guard = state.0.lock().map_err(|_| "Session unavailable")?;
     if !guard
         .as_ref()
@@ -308,6 +322,11 @@ pub fn grant_control(
         if let Source::Display { id } = share.source {
             selected_display(id)?;
         }
+    }
+    #[cfg(windows)]
+    if let Source::Display { id } = share.source {
+        windows_display::require_user_desktop()?;
+        selected_display(id)?;
     }
     if input::check_permission() != InputPermission::Granted {
         return Err("Local approval and accessibility permission required".into());
@@ -348,6 +367,27 @@ fn position(origin: i32, size: u32, fraction: f64) -> Result<i32, String> {
         .ok_or_else(|| "Invalid position".into())
 }
 
+fn manual_key(key: &str) -> Result<(), String> {
+    if key.chars().count() == 1 && !key.chars().any(char::is_control) {
+        return input::type_text(key).map_err(|_| "Keyboard unavailable".into());
+    }
+    if matches!(
+        key,
+        "Backspace"
+            | "Enter"
+            | "Delete"
+            | "ArrowLeft"
+            | "ArrowRight"
+            | "ArrowUp"
+            | "ArrowDown"
+            | "Home"
+            | "End"
+    ) {
+        return input::key(key, KeyAction::Click).map_err(|_| "Keyboard unavailable".into());
+    }
+    Err("Unsupported key".into())
+}
+
 pub fn manual_input(
     focused: bool,
     state: &Assistance,
@@ -369,6 +409,18 @@ pub fn manual_input(
     }
     let (window_id, pid) = match share.source {
         Source::Window { id, pid } => (id, pid),
+        #[cfg(windows)]
+        Source::Display { id } => {
+            if windows_display::require_user_desktop().is_err() {
+                share.control = None;
+                return Err("Permission ended".into());
+            }
+            let display = selected_display(id).map_err(|why| {
+                share.control = None;
+                why
+            })?;
+            return windows_display::apply(&display, event);
+        }
         #[cfg(target_os = "macos")]
         Source::Display { id: display_id } => {
             if selected_display(display_id).is_err() {
@@ -397,24 +449,7 @@ pub fn manual_input(
     }
 
     if let ManualEvent::Key { key } = event {
-        if key.chars().count() == 1 && !key.chars().any(char::is_control) {
-            return input::type_text(&key).map_err(|_| "Keyboard unavailable".into());
-        }
-        if matches!(
-            key.as_str(),
-            "Backspace"
-                | "Enter"
-                | "Delete"
-                | "ArrowLeft"
-                | "ArrowRight"
-                | "ArrowUp"
-                | "ArrowDown"
-                | "Home"
-                | "End"
-        ) {
-            return input::key(&key, KeyAction::Click).map_err(|_| "Keyboard unavailable".into());
-        }
-        return Err("Unsupported key".into());
+        return manual_key(&key);
     }
     let (x, y, button) = match event {
         ManualEvent::Click { x, y, button } => (x, y, Some(button)),
@@ -648,7 +683,7 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn display_needs_local_control_approval_and_stop_revokes_the_source() {
         let session = "12345678-1234-1234-1234-123456789012".to_owned();
@@ -691,9 +726,9 @@ mod tests {
         assert!(!same_display_grant(&share, "session", 12, &first));
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[test]
-    fn display_capture_is_unavailable_outside_macos() {
+    fn display_capture_is_unavailable_on_linux() {
         let session = "12345678-1234-1234-1234-123456789012".to_owned();
         let state = Assistance::default();
         assert!(share_displays().unwrap().is_empty());
@@ -709,5 +744,30 @@ mod tests {
             assert!(position(0, 100, value).is_err());
         }
         assert!(position(0, 0, 0.5).is_err());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_session_tests {
+    use super::*;
+    #[test]
+    fn customer_can_share_a_monitor_then_stop_it() {
+        let session = "12345678-1234-1234-1234-123456789012".to_owned();
+        let state = Assistance::default();
+        let choices = share_displays().expect("Windows display picker");
+        let monitor = choices.first().expect("Expected a selectable Windows monitor").id;
+        assert!(begin_display_share(false, &state, session.clone(), monitor).is_err());
+        begin_display_share(true, &state, session.clone(), monitor).expect("Local display consent");
+        let bytes = share_frame(&state, session.clone()).expect("First monitor frame");
+        assert_eq!(&bytes[..2], &[0xff, 0xd8]);
+        let grant = "87654321-4321-4321-4321-210987654321".to_owned();
+        assert!(manual_input(false, &state, session.clone(), grant.clone(),
+            ManualEvent::Move {x: 0.5, y: 0.5}).is_err());
+        grant_control(true, &state, session.clone(), grant.clone()).expect("Local control consent");
+        revoke_control(&state, session.clone());
+        assert!(manual_input(false, &state, session.clone(), grant,
+            ManualEvent::Move {x: 0.5, y: 0.5}).is_err());
+        end_share(&state, session.clone());
+        assert!(share_frame(&state, session).is_err());
     }
 }
