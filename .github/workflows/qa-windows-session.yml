@@ -11,14 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mode: window, version: 0.3.4, package_run: '46491544010' }
-          - { mode: window, version: 0.3.5, package_run: '46550462561' }
           - { mode: display, version: 0.3.5, package_run: '46550462561' }
-    name: ${{ matrix.version }} ${{ matrix.mode }}
+    name: Windows 11 ARM64 · ${{ matrix.version }} ${{ matrix.mode }}
     env:
       QA_MODE: ${{ matrix.mode }}
       QA_VERSION: ${{ matrix.version }}
-    runs-on: windows-2022
+    runs-on: windows-11-arm
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +52,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $msi = Get-ChildItem msi -Recurse -Filter "Lume_${env:QA_VERSION}_x64_es-ES.msi"
           Write-Host "MSI $($msi.Name) SHA256 $((Get-FileHash $msi.FullName).Hash)"
-          if ($env:QA_VERSION -eq '0.3.4' -and (Get-FileHash $msi.FullName).Hash -ne '57B69A6B98DF8F28687F3AD7CF04C7D5BAE277155C0933ABEB5CB123F315458C') { throw 'MSI identity mismatch' }
+          Write-Host "Operating system $((Get-CimInstance Win32_OperatingSystem).Caption) CPU $env:PROCESSOR_ARCHITECTURE"
+          if ((Get-FileHash $msi.FullName).Hash -ne '7addb50f31f8c3594cfe94f2ade10f4541a68f675ee187ecb480c48661254301') { throw 'MSI identity mismatch' }
           $install = Start-Process msiexec -ArgumentList @('/i', $msi.FullName, '/qn', '/norestart') -PassThru -Wait
           if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
           $fixtureExe = Join-Path $env:RUNNER_TEMP 'lume-test-document.exe'

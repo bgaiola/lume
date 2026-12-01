@@ -41,9 +41,19 @@ async function api(route) {
     'access-control-allow-headers':'content-type,authorization','content-type':'application/json'
   },body:req.method()==='OPTIONS'?'':JSON.stringify(json||{})});
 }
+const reportSecret=randomBytes(24).toString('hex');
+let endedReported=false;
 const dist = path.resolve('apps/web/dist');
 const site = createServer(async(req,res)=>{
   try {
+    if(req.url==='/v1/sessions/internal/ended' && req.method==='POST') {
+      let body='';
+      for await (const chunk of req) body+=chunk;
+      const valid=req.headers['x-lume-signaling-secret']===reportSecret && JSON.parse(body).sessionId===id;
+      endedReported=endedReported||valid;
+      res.writeHead(valid?204:403);
+      res.end(); return;
+    }
     let file=path.resolve(dist,'.'+new URL(req.url,'http://127.0.0.1').pathname);
     if(!file.startsWith(dist+path.sep) || !path.extname(file)) file=path.join(dist,'index.html');
     const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.svg':'image/svg+xml','.json':'application/json'};
@@ -51,7 +61,7 @@ const site = createServer(async(req,res)=>{
   }catch{res.end('');}
 });
 await new Promise(r=>site.listen(5173,'127.0.0.1',r));
-const signal = spawn(process.execPath,['services/signaling/dist/main.js'],{env:{...process.env,NODE_ENV:'test',JWT_SECRET:secret,SIGNALING_CORS_ORIGINS:'http://127.0.0.1:5173',LOG_LEVEL:'info'},stdio:'inherit'});
+const signal = spawn(process.execPath,['services/signaling/dist/main.js'],{env:{...process.env,NODE_ENV:'test',JWT_SECRET:secret,LUME_API_PUBLIC_URL:'http://127.0.0.1:5173',SIGNALING_WEBHOOK_SECRET:reportSecret,SIGNALING_CORS_ORIGINS:'http://127.0.0.1:5173',LOG_LEVEL:'info'},stdio:'inherit'});
 const focus = (pid) => {
   const role=pid===process.env.QA_APP_PID?'Lume':pid===process.env.QA_WINDOW_PID?'Document':'Other';
   assert.ok(pid && [process.env.QA_APP_PID,process.env.QA_WINDOW_PID,process.env.QA_SECOND_PID].includes(pid));
@@ -197,6 +207,8 @@ try {
   await pass('Revocation prevented further technician keystrokes in the Windows window');
   await btn(panel,'Finalizar sesión').first().click();await customer.getByRole('link',{name:'Volver al inicio'}).click();
   await btn(customer,'Entrar').waitFor();await pass('Technician ended the session; customer returned to enter another code without restarting');
+  await until(()=>endedReported,'The local API should receive the correct signed session termination');
+  await pass('The local API acknowledged the session-ended report for the same test session');
 } catch(error) {
   for (const [k,p] of [['native',customer],['technician',panel]]) if(p) console.log('Media at failure',k,JSON.stringify(await mediaDiagnostics(p).catch(()=>({unavailable:true}))));
   try {focus(process.env.QA_APP_PID)} catch{}
