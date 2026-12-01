@@ -1,0 +1,79 @@
+name: Windows attended support qualification
+on:
+  push:
+    branches: [qa/windows-monitor-035]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: windows-x64
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lume/desktop run bundle --bundles msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lume-Windows-x64-es
+          path: apps/desktop/src-tauri/target/release/bundle/msi/Lume_0.3.5_x64_es-ES.msi
+          retention-days: 7
+          if-no-files-found: error
+  install:
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, upgrade: true}
+          - {os: windows-2025, upgrade: false}
+          - {os: windows-11-arm, upgrade: false}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lume-Windows-x64-es
+          path: package
+      - shell: powershell
+        run: |
+          $msi = (Resolve-Path package/*_es-ES.msi).Path
+          ./scripts/windows-qualification/installer.ps1 -Candidate $msi -Upgrade:([bool]::Parse('${{ matrix.upgrade }}'))
+  monitor:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: windows-monitor-tests
+      - name: First capture and local permission lifecycle
+        shell: pwsh
+        working-directory: apps/desktop/src-tauri
+        run: |
+          New-Item '../../web/dist' -ItemType Directory -Force | Out-Null
+          Set-Content '../../web/dist/index.html' '<title>Native unit tests</title>'
+          cargo test --locked --lib assistance::
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $source = 'src/assistance.rs'
+          $new = Get-Content $source -Raw
+          $marker = "#[cfg(all(test, windows))]"
+          $old = (git show f6ce556:apps/desktop/src-tauri/src/assistance.rs | Out-String)
+          Set-Content $source ($old + $new.Substring($new.IndexOf($marker)))
+          $result = & cargo test --locked --lib customer_can_share_a_monitor_then_stop_it 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or $result -notmatch 'Expected a selectable Windows monitor') { Write-Output $result; throw 'Missing regression control on original version' }
+          Write-Host 'Confirmed original build failed at the monitor picker.'
+          exit 0
