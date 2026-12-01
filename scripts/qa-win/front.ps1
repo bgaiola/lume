@@ -6,6 +6,9 @@ using System;
 using System.Runtime.InteropServices;
 public class PilotWindow {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(System.Drawing.Point pt);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flag);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int height,bool repaint);
@@ -36,7 +39,13 @@ if ($Role -eq 'Lume') {
     $target = $fixture
     $point = New-Object System.Drawing.Point(130,60)
 }
-if ([PilotWindow]::GetAncestor([PilotWindow]::WindowFromPoint($point),2) -ne $target.MainWindowHandle) {throw "$Role title bar is not visible"}
+if ([PilotWindow]::GetAncestor([PilotWindow]::WindowFromPoint($point),2) -ne $target.MainWindowHandle) {
+    if ([PilotWindow]::IsIconic($target.MainWindowHandle)) { [void][PilotWindow]::ShowWindow($target.MainWindowHandle,9) }
+    [void][PilotWindow]::SetForegroundWindow($target.MainWindowHandle)
+    [void](New-Object -ComObject WScript.Shell).AppActivate($target.Id)
+    Start-Sleep -Milliseconds 250
+    if ([PilotWindow]::GetAncestor([PilotWindow]::WindowFromPoint($point),2) -ne $target.MainWindowHandle) {throw "$Role title bar is not visible"}
+}
 [void][PilotWindow]::SetCursorPos($point.X,$point.Y)
 [PilotWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
 [PilotWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero)

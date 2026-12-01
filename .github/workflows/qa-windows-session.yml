@@ -71,7 +71,26 @@ jobs:
           Write-Host "Primary display $([Windows.Forms.Screen]::PrimaryScreen.Bounds)"
           Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object Name,SessionId | Out-String | Write-Host
           $env:RUST_BACKTRACE = '1'
-          $app = Start-Process (Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1).FullName -PassThru
+          $exe = Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1
+          foreach ($hive in @('HKCU:', 'HKLM:')) {
+            foreach ($branch in @('SOFTWARE\Policies\Microsoft\Edge', 'SOFTWARE\Policies\Microsoft\Edge\WebView2')) {
+              $policy = Get-ItemProperty "$hive\$branch" -ErrorAction SilentlyContinue
+              foreach ($property in @('RemoteDebuggingAllowed', 'DeveloperToolsAvailability')) {
+                if ($null -ne $policy.$property) {
+                  Write-Host "Runner policy $hive $branch $property = $($policy.$property)"
+                  if (($property -eq 'RemoteDebuggingAllowed' -and $policy.$property -eq 0) -or ($property -eq 'DeveloperToolsAvailability' -and $policy.$property -eq 2)) {
+                    throw 'Runner has a configured debugging restriction. Keep it intact.'
+                  }
+                }
+              }
+            }
+          }
+          $argumentsKey = 'HKCU:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          $prior = Get-ItemProperty $argumentsKey -ErrorAction SilentlyContinue
+          if ($prior -and $prior.PSObject.Properties.Name -contains $exe.Name) { throw 'Existing app-specific WebView2 configuration; leave it intact' }
+          [void](New-Item $argumentsKey -Force)
+          [void](New-ItemProperty $argumentsKey -Name $exe.Name -Value $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -PropertyType String)
+          $app = Start-Process $exe.FullName -PassThru
           $env:QA_APP_PID = $app.Id
           $env:QA_WINDOW_PID = $fixture.Id
           try {
@@ -79,6 +98,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Session did not pass' }
           } finally {
             Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Group-Object @{Expression={if ($_.CommandLine -match [regex]::Escape('lume-webview-qa')) {'Lume QA (dedicated)'} else {'Other'}}},@{Expression={$_.CommandLine -match 'remote-debugging-port=9471'}} | Select-Object Count,Name | Out-String | Write-Host
+            Remove-ItemProperty $argumentsKey -Name $exe.Name
             $app.Refresh()
             Write-Host "Lume session $($app.SessionId), title $($app.MainWindowTitle), handle $($app.MainWindowHandle)."
             if (-not $app.HasExited -and $app.MainWindowHandle -ne 0) {
