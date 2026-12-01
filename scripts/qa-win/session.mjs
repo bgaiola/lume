@@ -84,7 +84,7 @@ function observeMedia() {
 async function mediaDiagnostics(page) {
   return Promise.race([
     page.evaluate(async()=>{
-      const states=await Promise.all(window.pilotPeers.map(async pc=>{
+      const states=await Promise.all((window.pilotPeers||[]).map(async pc=>{
         const reports=Array.from((await pc.getStats()).values());
         const tracks=reports.filter(t=>t.type==='inbound-rtp'||t.type==='outbound-rtp').map(t=>({type:t.type,frame:t.framesEncoded??t.framesDecoded,bytes:t.bytesSent??t.bytesReceived}));
         return {connection:pc.connectionState,ice:pc.iceConnectionState,tracks};
@@ -100,6 +100,7 @@ try {
   await until(async()=> (await reportText('qa-fixture.txt'))==='ready','Synthetic Windows window startup');
   webview=await chromium.connectOverCDP('http://127.0.0.1:9222');
   const context=webview.contexts()[0]; customer=await until(()=>context.pages().find(p=>p.url().includes('tauri.localhost')),'Customer WebView2 document');
+  await context.addInitScript(observeMedia);
   await customer.evaluate(observeMedia);
   customer.on('close',()=>console.log('Native webview closed'));
   customer.on('crash',()=>console.log('Native webview crashed'));
@@ -146,10 +147,10 @@ try {
     await recipient.getByRole('log').getByText(content,{exact:true}).waitFor();
   }
   await pass('Chat delivered a text message in both directions');
-  console.log('Media before foreground switch',await mediaDiagnostics(customer),await mediaDiagnostics(panel));
-  focus(process.env.QA_WINDOW_PID);
-  console.log('Media after foreground switch',await mediaDiagnostics(customer),await mediaDiagnostics(panel));
   const position=mode==='display'?await customer.evaluate(()=>[275/screen.width,185/screen.height]):[0.5,0.5];
+  console.log('Media before foreground switch',JSON.stringify(await mediaDiagnostics(customer).catch(()=>null)),JSON.stringify(await mediaDiagnostics(panel).catch(()=>null)));
+  focus(process.env.QA_WINDOW_PID);
+  console.log('Media after foreground switch',JSON.stringify(await mediaDiagnostics(customer).catch(()=>null)),JSON.stringify(await mediaDiagnostics(panel).catch(()=>null)));
   const colors = new Set();
   const sampleVideo=()=>panel.evaluate(([fx,fy])=>{
       const video=document.querySelector('video');
