@@ -53,10 +53,9 @@ const site = createServer(async(req,res)=>{
 await new Promise(r=>site.listen(5173,'127.0.0.1',r));
 const signal = spawn(process.execPath,['services/signaling/dist/main.js'],{env:{...process.env,NODE_ENV:'test',JWT_SECRET:secret,SIGNALING_CORS_ORIGINS:'http://127.0.0.1:5173',LOG_LEVEL:'info'},stdio:'inherit'});
 const focus = (pid) => {
-  const n=Number(pid);assert.ok(Number.isInteger(n) && n>0);
-  execFileSync('powershell',['-NoProfile','-Command',
-    "$w=New-Object -ComObject WScript.Shell; $w.SendKeys('%'); Start-Sleep -Milliseconds 100; if(!($w.AppActivate("+n+"))){throw 'Unable to focus local QA participant'}; Start-Sleep -Milliseconds 350"
-  ]);
+  const role=pid===process.env.QA_APP_PID?'Lume':pid===process.env.QA_WINDOW_PID?'Document':'Other';
+  assert.ok(pid && [process.env.QA_APP_PID,process.env.QA_WINDOW_PID,process.env.QA_SECOND_PID].includes(pid));
+  execFileSync('powershell.exe',['-NoProfile','-File','scripts/qa-win/front.ps1',role],{stdio:'inherit',windowsHide:true});
 };
 const localPath = (name)=>path.join(process.env.RUNNER_TEMP,name);
 const reportText=async(name)=>readFile(localPath(name),'utf8').catch(()=> '');
@@ -71,6 +70,7 @@ try {
   customer.on('close',()=>console.log('Native webview closed'));
   customer.on('crash',()=>console.log('Native webview crashed'));
   customer.on('pageerror',e=>console.log('Native script error:',e.message.slice(0,200)));
+  await context.route('https://**',r=>r.abort());
   await context.route('https://api.lumeapp.es/**',api);
   await context.route('https://signaling.lumeapp.es/**',r=>r.abort());
   await context.routeWebSocket('wss://signaling.lumeapp.es/**',socket=>{
@@ -99,7 +99,8 @@ try {
   assert.ok(selected.startsWith(mode+':'));await picker.selectOption(selected);
   await pass('Installed Windows client accepted the code and offered the locally selected '+mode);
   focus(process.env.QA_APP_PID);
-  await btn(customer,'Compartir pantalla').click();
+  await btn(customer,'Compartir pantalla').focus();
+  execFileSync('powershell.exe',['-NoProfile','-File','scripts/qa-win/click-share.ps1',process.env.QA_APP_PID],{stdio:'inherit',windowsHide:true});
   await btn(customer,'Finalizar compartición').waitFor();
 
   await btn(panel,'Solicitar control').waitFor();
@@ -111,15 +112,16 @@ try {
   }
   await pass('Chat delivered a text message in both directions');
   focus(process.env.QA_WINDOW_PID);
+  const position=mode==='display'?await customer.evaluate(()=>[275/screen.width,185/screen.height]):[0.5,0.5];
   const colors = new Set();
-  const sampleVideo=()=>panel.evaluate(()=>{
+  const sampleVideo=()=>panel.evaluate(([fx,fy])=>{
       const video=document.querySelector('video');
       if(!video || video.readyState<2 || !video.videoWidth) return null;
       const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;
-      const ctx=canvas.getContext('2d');ctx.drawImage(video,video.videoWidth/2,video.videoHeight/2,1,1,0,0,1,1);
+      const ctx=canvas.getContext('2d');ctx.drawImage(video,video.videoWidth*fx,video.videoHeight*fy,1,1,0,0,1,1);
       const [r,g,b]=ctx.getImageData(0,0,1,1).data;
       return {r,g,b,w:video.videoWidth,h:video.videoHeight};
-    });
+    },position);
   await until(async()=>{
     const sample=await sampleVideo();
     if(sample) {if(sample.r-sample.g>60)colors.add('red'); if(sample.g-sample.r>60)colors.add('green');}
@@ -143,21 +145,24 @@ try {
   await btn(customer,'Retirar control').waitFor();
   focus(process.env.QA_WINDOW_PID);
   await panel.getByText(/Toca la imagen para hacer clic/).waitFor();
-  const video=panel.locator('video');await video.click();await video.press('q');
+  const video=panel.locator('video');
+  const targetPoint=await video.evaluate((v,[x,y])=>{const box=v.getBoundingClientRect();const scale=Math.min(box.width/v.videoWidth,box.height/v.videoHeight);return{x:box.width/2+(x-0.5)*v.videoWidth*scale,y:box.height/2+(y-0.5)*v.videoHeight*scale};},position);
+  await video.click({position:targetPoint});await video.press('q');
   await until(async()=> (await reportText('qa-field.txt'))==='q','The selected native Windows application received keyboard input');
   assert.equal(await reportText('qa-click.txt'),'clicked');await pass('With customer consent, mouse click and key reached the selected Windows window');
   focus(process.env.QA_APP_PID);
   await btn(customer,'Retirar control').click();
   await btn(panel,'Solicitar control').waitFor();
   focus(process.env.QA_WINDOW_PID);
-  await video.click();await video.press('z');await wait(1200);
+  await video.click({position:targetPoint});await video.press('z');await wait(1200);
   assert.equal(await reportText('qa-field.txt'),'q');
   await pass('Revocation prevented further technician keystrokes in the Windows window');
   await btn(panel,'Finalizar sesión').first().click();await customer.getByRole('link',{name:'Volver al inicio'}).click();
   await btn(customer,'Entrar').waitFor();await pass('Technician ended the session; customer returned to enter another code without restarting');
 } catch(error) {
   try {focus(process.env.QA_APP_PID)} catch{}
-  console.log(execFileSync('powershell',['-NoProfile','-Command',"$since=(Get-Date).AddMinutes(-4); Get-Process -Id "+Number(process.env.QA_APP_PID)+" -ErrorAction SilentlyContinue|Select Name,Responding,HasExited; Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$since;Id=1000,1001,1002} -ErrorAction SilentlyContinue|ForEach-Object {$_.Message -split '\n'|Select-Object -First 8}; exit 0"],{encoding:'utf8'}));
+  console.log('App alive before evidence collection:',(()=>{try{process.kill(Number(process.env.QA_APP_PID),0);return true;}catch{return false;}})());
+  console.log(execFileSync('powershell',['-NoProfile','-Command',"$since=(Get-Date).AddMinutes(-4); Get-Process -Id "+Number(process.env.QA_APP_PID)+" -ErrorAction SilentlyContinue|Select Name,Responding,HasExited; Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$since;Id=1000,1001,1002} -ErrorAction SilentlyContinue|ForEach-Object {$_.Message -split '\n'|Select-Object -First 8}; exit 0"],{encoding:'utf8',windowsHide:true}));
   for(const [label,p] of [['customer',customer],['tech',panel]]) if(p) {
     console.error(label,(await p.locator('body').innerText({timeout:3000}).catch(()=> '')).slice(0,2000));
     await p.screenshot({path:'qa-evidence/'+label+'.png',timeout:4000}).catch(()=>{});

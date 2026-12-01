@@ -7,6 +7,15 @@ permissions:
   actions: read
 jobs:
   native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: window, version: 0.3.4, package_run: '46491544010' }
+    name: ${{ matrix.version }} ${{ matrix.mode }}
+    env:
+      QA_MODE: ${{ matrix.mode }}
+      QA_VERSION: ${{ matrix.version }}
     runs-on: windows-2022
     timeout-minutes: 18
     steps:
@@ -14,7 +23,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 46491544010
+          run-id: ${{ matrix.package_run }}
           name: Lume-Windows-x64-es
           path: msi
       - uses: pnpm/action-setup@v4
@@ -28,11 +37,18 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $msi = Get-ChildItem msi -Recurse -Filter 'Lume_0.3.4_x64_es-ES.msi'
-          if ((Get-FileHash $msi.FullName).Hash -ne '57B69A6B98DF8F28687F3AD7CF04C7D5BAE277155C0933ABEB5CB123F315458C') { throw 'MSI identity mismatch' }
+          $msi = Get-ChildItem msi -Recurse -Filter "Lume_${env:QA_VERSION}_x64_es-ES.msi"
+          Write-Host "MSI $($msi.Name) SHA256 $((Get-FileHash $msi.FullName).Hash)"
+          if ($env:QA_VERSION -eq '0.3.4' -and (Get-FileHash $msi.FullName).Hash -ne '57B69A6B98DF8F28687F3AD7CF04C7D5BAE277155C0933ABEB5CB123F315458C') { throw 'MSI identity mismatch' }
           $install = Start-Process msiexec -ArgumentList @('/i', $msi.FullName, '/qn', '/norestart') -PassThru -Wait
           if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
-          $fixture = Start-Process powershell -ArgumentList @('-NoProfile','-WindowStyle','Hidden','-File','scripts/qa-win/fixture.ps1') -PassThru
+          $fixtureExe = Join-Path $env:RUNNER_TEMP 'lume-test-document.exe'
+          Add-Type -Path (Resolve-Path scripts/qa-win/fixture.cs).Path -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly $fixtureExe -OutputType WindowsApplication
+          $fixture = Start-Process $fixtureExe -PassThru
+          if ($env:QA_MODE -eq 'display') {
+            $other = Start-Process $fixtureExe -ArgumentList 'second' -PassThru
+            $env:QA_SECOND_PID = $other.Id
+          }
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222'
           $env:RUST_BACKTRACE = '1'
           $app = Start-Process (Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1).FullName -PassThru -RedirectStandardError "$env:RUNNER_TEMP/lume-stderr.log"
@@ -52,6 +68,6 @@ jobs:
         if: always()
         with:
           path: qa-evidence
-          name: windows-session-results
+          name: windows-session-${{ matrix.version }}-${{ matrix.mode }}
           if-no-files-found: ignore
           retention-days: 7
