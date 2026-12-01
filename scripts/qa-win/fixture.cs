@@ -6,14 +6,14 @@ using System.Windows.Forms;
 class LumeTestDocument
 {
     [STAThread]
-    static void Main(string[] args)
+    static void Main(string[] arguments)
     {
         string directory = Environment.GetEnvironmentVariable("RUNNER_TEMP");
         using (var form = new Form())
         using (var field = new TextBox())
         using (var clock = new System.Windows.Forms.Timer())
         {
-            bool second = args.Length > 0;
+            bool second = arguments.Length > 0;
             form.Text = second ? "Second QA application" : "Attended QA fixture";
             form.Size = new Size(650, 420);
             form.StartPosition = FormStartPosition.CenterScreen;

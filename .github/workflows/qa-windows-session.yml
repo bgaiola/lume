@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { mode: window, version: 0.3.4, package_run: '46491544010' }
           - { mode: window, version: 0.3.5, package_run: '46550462561' }
           - { mode: display, version: 0.3.5, package_run: '46550462561' }
     name: ${{ matrix.version }} ${{ matrix.mode }}
