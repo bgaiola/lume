@@ -177,12 +177,13 @@ export function CustomerPermissions({
     if (allow && request.kind === 'control') {
       try {
         await native!.allowControl(request.id);
-      } catch {
+      } catch (error) {
         allow = false;
+        const needsAccessibility = String(error).includes('accessibility permission');
         setNotice(
-          native?.kind === 'display'
+          needsAccessibility && /Macintosh/.test(navigator.userAgent)
             ? 'Para permitir el control, activa Lume en Ajustes del Sistema > Privacidad y seguridad > Accesibilidad. Después, vuelve a solicitar el control desde el iPhone u ordenador del técnico.'
-            : 'Revisa el permiso de accesibilidad del sistema y vuelve a intentarlo.',
+            : 'Comprueba que la pantalla sigue disponible. Vuelve a Lume y acepta la nueva solicitud de control.',
         );
       }
     }
