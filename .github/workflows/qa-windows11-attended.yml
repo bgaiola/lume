@@ -1,0 +1,83 @@
+name: Windows 11 assisted session using the native accessibility UI
+on:
+  push:
+    branches: [qa/win-session-native-dec1]
+    paths: ['.github/workflows/qa-windows11-attended.yml','scripts/qa-win/customer-uia.ps1','scripts/qa-win/session-windows11.mjs']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  session:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch product sources at the exact release
+        uses: actions/checkout@v4
+        with:
+          ref: 530c9839170f2f43e0d0864f93efb9b02f0538bd
+          path: release
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build the release technician and signaling service
+        working-directory: release
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec turbo run build --filter=@lume/web --filter=@lume/signaling
+      - name: Await the disposable local build of the exact source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ready=$false
+          for ($i=0; $i -lt 100; $i++) {
+            $found=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/46553327541/artifacts" --jq '.artifacts[].name'
+            if ($found -contains 'disposable-win11-loopback-only') {$ready=$true;break}
+            $state=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/46553327541" --jq '.conclusion'
+            if ($state -and $state -ne 'success') {throw "Local QA build stopped with $state"}
+            Start-Sleep 8
+          }
+          if (!$ready) { throw 'Local QA build missing' }
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46553327541
+          name: disposable-win11-loopback-only
+          path: qa-local
+      - name: Exercise local graphics and authorization between two Windows applications
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item 'release/scripts/qa-win' -ItemType Directory -Force | Out-Null
+          Copy-Item 'scripts/qa-win/*' 'release/scripts/qa-win/'
+          $fixtureExe=Join-Path $env:RUNNER_TEMP 'lume-test-document.exe'
+          Add-Type -Path (Resolve-Path scripts/qa-win/fixture.cs).Path -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly $fixtureExe -OutputType WindowsApplication
+          $fixture=Start-Process $fixtureExe -PassThru
+          $other=Start-Process $fixtureExe -ArgumentList 'second' -PassThru
+          $env:QA_WINDOW_PID=$fixture.Id
+          $env:QA_SECOND_PID=$other.Id
+          $env:QA_MODE='display'
+          Add-Type -AssemblyName System.Windows.Forms
+          $env:QA_DISPLAY_WIDTH=[Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
+          $env:QA_DISPLAY_HEIGHT=[Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
+          $exe=(Get-ChildItem 'qa-local' -Recurse -Filter 'lume-desktop.exe'|Select-Object -First 1).FullName
+          Write-Host "QA executable SHA256 $((Get-FileHash $exe).Hash); $((Get-CimInstance Win32_OperatingSystem).Caption), $env:PROCESSOR_ARCHITECTURE, session $((Get-Process -Id $PID).SessionId), monitor ${env:QA_DISPLAY_WIDTH}x${env:QA_DISPLAY_HEIGHT}"
+          $app=Start-Process $exe -PassThru
+          $env:QA_APP_PID=$app.Id
+          try {
+            Set-Location release
+            node scripts/qa-win/session-windows11.mjs
+            if ($LASTEXITCODE -ne 0) {throw 'Assisted session unsuccessful'}
+          } finally {
+            foreach ($process in @($app,$fixture,$other)) {if (!$process.HasExited) {$process.Kill()}}
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          path: release/qa-evidence
+          name: win11-arm-native-accessibility-results
+          retention-days: 7
+          if-no-files-found: ignore
