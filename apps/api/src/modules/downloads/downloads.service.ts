@@ -2,7 +2,7 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { mkdir, appendFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { macosArm64ReleaseVersion } from '@lume/protocol';
+import { macosArm64ReleaseVersion, windowsX64ReleaseVersion } from '@lume/protocol';
 import { Injectable, Logger } from '@nestjs/common';
 
 export type DesktopPlatform = 'macos-arm64' | 'macos-intel' | 'windows-x64' | 'linux-x64';
@@ -28,27 +28,19 @@ const WAITLIST_FILE = resolve(__dirname, '..', '..', '..', 'data', 'waitlist.jso
 const macInstaller = `Lume_${macosArm64ReleaseVersion}_aarch64.dmg`;
 const macReleaseUrl = `https://github.com/bgaiola/lume/releases/download/macos-arm64-v${macosArm64ReleaseVersion}/${macInstaller}`;
 
+const windowsInstaller = `Lume_${windowsX64ReleaseVersion}_x64_es-ES.msi`;
+const windowsReleaseUrl = `https://github.com/bgaiola/lume/releases/download/windows-x64-v${windowsX64ReleaseVersion}/${windowsInstaller}`;
+
 const LOCAL_FILENAMES: Record<DesktopPlatform, string> = {
   'macos-arm64': macInstaller,
   'macos-intel': 'lume-macos-intel.dmg',
-  'windows-x64': 'lume-windows-x64.msi',
+  'windows-x64': windowsInstaller,
   'linux-x64': 'lume-linux-x64.AppImage',
 };
 
-/**
- * How to recognise each platform's asset inside a GitHub Release.
- *
- * Matched at runtime instead of hardcoding a filename, because Tauri stamps
- * the version into the name (`Lume_0.1.0_aarch64.dmg`). The pinned names went
- * stale the moment a new version shipped and all three download buttons
- * started 404ing at once, silently, until a customer complained.
- *
- * `macos-intel` has no build yet (the macos-13 runners are unreliable), so it
- * matches nothing and the controller returns a clean 404.
- */
-const ASSET_MATCHERS: Record<Exclude<DesktopPlatform, 'macos-arm64'>, RegExp | null> = {
+// Linux still follows the cross-platform release. Intel macOS has no installer yet.
+const ASSET_MATCHERS = {
   'macos-intel': null,
-  'windows-x64': /x64.*\.msi$/i,
   'linux-x64': /(?:amd64|x86_64).*\.(?:deb|AppImage)$/i,
 };
 
@@ -89,6 +81,8 @@ export class DownloadsService {
     // Apple notarizes this specific image. Other platforms have their own release cycle.
     if (platform === 'macos-arm64') return { kind: 'redirect', url: macReleaseUrl };
 
+    if (platform === 'windows-x64') return { kind: 'redirect', url: windowsReleaseUrl };
+
     const url = await this.resolveReleaseAsset(platform);
     return url ? { kind: 'redirect', url } : { kind: 'unavailable' };
   }
@@ -99,7 +93,7 @@ export class DownloadsService {
    * Cached so a burst of downloads does not spend the unauthenticated GitHub
    * rate limit, and so a slow GitHub does not slow the download button.
    */
-  private async resolveReleaseAsset(platform: Exclude<DesktopPlatform, 'macos-arm64'>): Promise<string | null> {
+  private async resolveReleaseAsset(platform: keyof typeof ASSET_MATCHERS): Promise<string | null> {
     const matcher = ASSET_MATCHERS[platform];
     if (!matcher) {
       return null;
@@ -117,12 +111,6 @@ export class DownloadsService {
     // Serve the stale list rather than nothing when GitHub is unreachable:
     // a slightly old installer beats a dead button.
     const assets = this.releaseCache?.assets ?? [];
-    if (platform === 'windows-x64') {
-      const spanish = assets.find(
-        (asset) => matcher.test(asset.name) && /_es-ES\.msi$/i.test(asset.name),
-      );
-      if (spanish) return spanish.url;
-    }
     return assets.find((a) => matcher.test(a.name))?.url ?? null;
   }
 

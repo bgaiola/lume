@@ -11,14 +11,14 @@ const mac = 'Lume_0.3.0_aarch64.dmg';
 const linux = 'Lume_0.3.0_amd64.deb';
 const release = 'https://example.invalid/download/';
 const publishedMac = 'https://github.com/bgaiola/lume/releases/download/macos-arm64-v0.3.4-r2/Lume_0.3.4-r2_aarch64.dmg';
+const publishedWindows = 'https://github.com/bgaiola/lume/releases/download/windows-x64-v0.3.5/Lume_0.3.5_x64_es-ES.msi';
 const gitHub = 'https://api.github.com/repos/bgaiola/lume/releases/latest';
 
 for (const available of [
   [english, mac, linux, spanish],
   [english, linux],
 ]) {
-  const preferred = available.includes(spanish) ? spanish : english;
-  test('Windows download offers ' + preferred, async (t) => {
+  test('Windows download stays on the qualified Spanish MSI when latest has ' + available.length + ' assets', async (t) => {
     const localDownloads = path.resolve(__dirname, '../public/downloads');
     const exists = fs.existsSync;
     t.mock.method(fs, 'existsSync', (file) =>
@@ -36,7 +36,7 @@ for (const available of [
       await app.listen(0, '127.0.0.1');
       const origin = await app.getUrl();
       for (const [platform, expected] of Object.entries({
-        'windows-x64': release + preferred,
+        'windows-x64': publishedWindows,
         'macos-arm64': publishedMac,
         'linux-x64': release + linux,
       })) {
