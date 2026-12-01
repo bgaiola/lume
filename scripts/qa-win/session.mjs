@@ -50,7 +50,7 @@ const site = createServer(async(req,res)=>{
   }catch{res.end('');}
 });
 await new Promise(r=>site.listen(5173,'127.0.0.1',r));
-const signal = spawn(process.execPath,['services/signaling/dist/main.js'],{env:{...process.env,NODE_ENV:'test',JWT_SECRET:secret,SIGNALING_CORS_ORIGINS:'http://127.0.0.1:5173',LOG_LEVEL:'warn'},stdio:'inherit'});
+const signal = spawn(process.execPath,['services/signaling/dist/main.js'],{env:{...process.env,NODE_ENV:'test',JWT_SECRET:secret,SIGNALING_CORS_ORIGINS:'http://127.0.0.1:5173',LOG_LEVEL:'info'},stdio:'inherit'});
 const focus = (pid) => {
   const n=Number(pid);assert.ok(Number.isInteger(n) && n>0);
   execFileSync('powershell',['-NoProfile','-Command',
@@ -67,6 +67,9 @@ try {
   await until(async()=> (await reportText('qa-fixture.txt'))==='ready','Synthetic Windows window startup');
   webview=await chromium.connectOverCDP('http://127.0.0.1:9222');
   const context=webview.contexts()[0]; customer=await until(()=>context.pages().find(p=>p.url().includes('tauri.localhost')),'Customer WebView2 document');
+  customer.on('close',()=>console.log('Native webview closed'));
+  customer.on('crash',()=>console.log('Native webview crashed'));
+  customer.on('pageerror',e=>console.log('Native script error:',e.message.slice(0,200)));
   await context.route('https://api.lumeapp.es/**',api);
   await context.route('https://signaling.lumeapp.es/**',r=>r.abort());
   await context.routeWebSocket('wss://signaling.lumeapp.es/**',socket=>{
@@ -97,9 +100,16 @@ try {
   focus(process.env.QA_APP_PID);
   await btn(customer,'Compartir pantalla').click();
   await btn(customer,'Finalizar compartición').waitFor();
-  focus(process.env.QA_WINDOW_PID);
+
   await btn(panel,'Solicitar control').waitFor();
   await pass('Two participants joined the same authenticated signaling room on the test machine');
+  for(const p of [customer,panel]) await p.getByRole('button',{name:/Chat de la sesión/}).click();
+  for(const [sender,recipient,content] of [[panel,customer,'Prueba técnica'],[customer,panel,'Recibido en Windows']]){
+    await sender.getByRole('textbox',{name:'Mensaje'}).fill(content);await btn(sender,'Enviar').click();
+    await recipient.getByRole('log').getByText(content,{exact:true}).waitFor();
+  }
+  await pass('Chat delivered a text message in both directions');
+  focus(process.env.QA_WINDOW_PID);
   const colors = new Set();
   await until(async()=>{
     const sample=await panel.evaluate(()=>{
@@ -115,12 +125,6 @@ try {
   }, 'Both painted colors must reach the technician as decoded WebRTC frames',25000);
   await panel.locator('video').screenshot({path:'qa-evidence/technician-video.png'});
   await pass('Remote video reproduced two changes of colour painted by the native Windows window');
-  for(const p of [customer,panel]) await p.getByRole('button',{name:/Chat de la sesión/}).click();
-  for(const [sender,recipient,content] of [[panel,customer,'Prueba técnica'],[customer,panel,'Recibido en Windows']]){
-    await sender.getByRole('textbox',{name:'Mensaje'}).fill(content);await btn(sender,'Enviar').click();
-    await recipient.getByRole('log').getByText(content,{exact:true}).waitFor();
-  }
-  await pass('Chat delivered a text message in both directions');
   await btn(panel,'Solicitar control').click();
   focus(process.env.QA_APP_PID);
   await btn(customer,'Rechazar').click();
@@ -143,6 +147,8 @@ try {
   await btn(panel,'Finalizar sesión').first().click();await customer.getByRole('link',{name:'Volver al inicio'}).click();
   await btn(customer,'Entrar').waitFor();await pass('Technician ended the session; customer returned to enter another code without restarting');
 } catch(error) {
+  try {focus(process.env.QA_APP_PID)} catch{}
+  console.log(execFileSync('powershell',['-NoProfile','-Command',"$since=(Get-Date).AddMinutes(-4); Get-Process -Id "+Number(process.env.QA_APP_PID)+" -ErrorAction SilentlyContinue|Select Name,Responding,HasExited; Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$since;Id=1000,1001,1002} -ErrorAction SilentlyContinue|ForEach-Object {$_.Message -split '\n'|Select-Object -First 8}; exit 0"],{encoding:'utf8'}));
   for(const [label,p] of [['customer',customer],['tech',panel]]) if(p) {
     console.error(label,(await p.locator('body').innerText({timeout:3000}).catch(()=> '')).slice(0,2000));
     await p.screenshot({path:'qa-evidence/'+label+'.png',timeout:4000}).catch(()=>{});
