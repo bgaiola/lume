@@ -1,0 +1,55 @@
+name: Windows native attended session
+on:
+  push:
+    branches: [qa/win-session-native-dec1]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46491544010
+          name: Lume-Windows-x64-es
+          path: msi
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec turbo run build --filter=@lume/web --filter=@lume/signaling
+      - name: Test the released binary, Windows capture and control
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = Get-ChildItem msi -Recurse -Filter 'Lume_0.3.4_x64_es-ES.msi'
+          if ((Get-FileHash $msi.FullName).Hash -ne '57B69A6B98DF8F28687F3AD7CF04C7D5BAE277155C0933ABEB5CB123F315458C') { throw 'MSI identity mismatch' }
+          $install = Start-Process msiexec -ArgumentList @('/i', $msi.FullName, '/qn', '/norestart') -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
+          $fixture = Start-Process powershell -ArgumentList @('-NoProfile','-WindowStyle','Hidden','-File','scripts/qa-win/fixture.ps1') -PassThru
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222'
+          $app = Start-Process (Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1).FullName -PassThru
+          $env:QA_APP_PID = $app.Id
+          $env:QA_WINDOW_PID = $fixture.Id
+          try {
+            node scripts/qa-win/session.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Session did not pass' }
+          } finally {
+            $app.Refresh()
+            if (!$app.HasExited) { $app.Kill() }
+            $fixture.Refresh()
+            if (!$fixture.HasExited) { $fixture.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          path: qa-evidence
+          name: windows-session-results
+          if-no-files-found: ignore
+          retention-days: 7
