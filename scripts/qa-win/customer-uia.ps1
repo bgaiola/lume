@@ -41,7 +41,7 @@ function Press($item) {
     if (!$item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {throw "Cannot invoke $($item.Current.Name)"}
     $pattern.Invoke()
 }
-function Type($item,$value) {
+function Enter-CustomerText($item,$value) {
     $item.SetFocus()
     Foreground
     [System.Windows.Forms.SendKeys]::SendWait($value)
@@ -50,7 +50,7 @@ switch ($Action) {
     'Foreground' {Foreground}
     'Join' {
         $field=Lookup 'session-code' 'Id'
-        Type $field 'QA234'
+        Enter-CustomerText $field 'QA234'
         Press (Lookup 'Entrar')
     }
     'Choose' {
@@ -71,7 +71,7 @@ switch ($Action) {
     'Share' {Foreground; Press (Lookup 'Compartir pantalla')}
     'Wait' {[void](Lookup $Name)}
     'Press' {Foreground; Press (Lookup $Name)}
-    'Type' {Type (Lookup 'Mensaje') $Name}
+    'Type' {Enter-CustomerText (Lookup 'Mensaje') $Name}
     'Snapshot' {
         $root=Root
         foreach ($el in $root.FindAll($scope,[Windows.Automation.Condition]::TrueCondition)) {
