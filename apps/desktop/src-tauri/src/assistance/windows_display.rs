@@ -23,12 +23,19 @@ pub(super) fn require_user_desktop() -> Result<(), &'static str> {
             let mut name = [0u16; 64];
             let mut used = 0;
             let ok = GetUserObjectInformationW(
-                desktop, UOI_NAME, name.as_mut_ptr().cast(), size_of_val(&name) as u32, &mut used,
+                desktop,
+                UOI_NAME,
+                name.as_mut_ptr().cast(),
+                size_of_val(&name) as u32,
+                &mut used,
             );
             CloseDesktop(desktop);
-            if ok != 0 && name.split(|&v| v == 0).next().is_some_and(|s| {
-                s.iter().copied().eq("Default".encode_utf16())
-            }) {
+            if ok != 0
+                && name
+                    .split(|&v| v == 0)
+                    .next()
+                    .is_some_and(|s| s.iter().copied().eq("Default".encode_utf16()))
+            {
                 return Ok(());
             }
         }
@@ -43,7 +50,11 @@ fn application_window(hwnd: HWND) -> Option<HWND> {
     unsafe {
         let root = GetAncestor(hwnd, GA_ROOT);
         let owner = GetAncestor(hwnd, GA_ROOTOWNER);
-        if root.is_null() || owner.is_null() || root == GetDesktopWindow() || root == GetShellWindow() {
+        if root.is_null()
+            || owner.is_null()
+            || root == GetDesktopWindow()
+            || root == GetShellWindow()
+        {
             return None;
         }
         for window in [root, owner] {
@@ -59,7 +70,10 @@ fn application_window(hwnd: HWND) -> Option<HWND> {
             return None;
         }
         let class = String::from_utf16_lossy(&class[..count as usize]);
-        if matches!(class.as_str(), "#32770" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW") {
+        if matches!(
+            class.as_str(),
+            "#32770" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW"
+        ) {
             return None;
         }
         Some(root)
@@ -68,7 +82,10 @@ fn application_window(hwnd: HWND) -> Option<HWND> {
 
 fn inside(bounds: (i32, i32, u32, u32), rect: RECT) -> bool {
     let (left, top, width, height) = bounds;
-    rect.left >= left && rect.top >= top && rect.right > rect.left && rect.bottom > rect.top
+    rect.left >= left
+        && rect.top >= top
+        && rect.right > rect.left
+        && rect.bottom > rect.top
         && i64::from(rect.right) <= i64::from(left) + i64::from(width)
         && i64::from(rect.bottom) <= i64::from(top) + i64::from(height)
 }
@@ -83,37 +100,57 @@ pub(super) fn apply(display: &Monitor, event: ManualEvent) -> Result<(), String>
     let mut focus = GUITHREADINFO::default();
     focus.cbSize = size_of::<GUITHREADINFO>() as u32;
     // Windows may direct input to a menu, a dragged window or another mouse capture.
-    if unsafe { GetGUIThreadInfo(0, &mut focus) } == 0 || !focus.hwndCapture.is_null()
-        || !focus.hwndMenuOwner.is_null() || !focus.hwndMoveSize.is_null() {
+    if unsafe { GetGUIThreadInfo(0, &mut focus) } == 0
+        || !focus.hwndCapture.is_null()
+        || !focus.hwndMenuOwner.is_null()
+        || !focus.hwndMoveSize.is_null()
+    {
         return Ok(());
     }
     match event {
         ManualEvent::Key { key } => {
             let front = unsafe { GetForegroundWindow() };
-            if application_window(front) != Some(front) || application_window(focus.hwndFocus) != Some(front) {
+            if application_window(front) != Some(front)
+                || application_window(focus.hwndFocus) != Some(front)
+            {
                 return Ok(());
             }
             let mut rect = RECT::default();
-            let result = unsafe { DwmGetWindowAttribute(front, DWMWA_EXTENDED_FRAME_BOUNDS as u32,
-                (&mut rect as *mut RECT).cast(), size_of::<RECT>() as u32) };
+            let result = unsafe {
+                DwmGetWindowAttribute(
+                    front,
+                    DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                    (&mut rect as *mut RECT).cast(),
+                    size_of::<RECT>() as u32,
+                )
+            };
             if result >= 0 && inside(bounds, rect) && unsafe { GetForegroundWindow() } == front {
                 manual_key(&key)?;
             }
         }
-        ManualEvent::Move {x, y} | ManualEvent::Click {x, y, ..} => {
-            let point = POINT { x: position(bounds.0, bounds.2, x)?, y: position(bounds.1, bounds.3, y)? };
+        ManualEvent::Move { x, y } | ManualEvent::Click { x, y, .. } => {
+            let point = POINT {
+                x: position(bounds.0, bounds.2, x)?,
+                y: position(bounds.1, bounds.3, y)?,
+            };
             let target = || application_window(unsafe { WindowFromPhysicalPoint(point) });
-            let Some(window) = target() else { return Ok(()) };
+            let Some(window) = target() else {
+                return Ok(());
+            };
             // enigo's absolute mode maps to the primary screen. Use physical desktop pixels here.
             if unsafe { SetPhysicalCursorPos(point.x, point.y) } == 0 {
                 return Err("Pointer unavailable".into());
             }
             if let ManualEvent::Click { button, .. } = event {
                 let mut actual = POINT::default();
-                if unsafe { GetPhysicalCursorPos(&mut actual) } != 0 && actual.x == point.x
-                    && actual.y == point.y && target() == Some(window) {
+                if unsafe { GetPhysicalCursorPos(&mut actual) } != 0
+                    && actual.x == point.x
+                    && actual.y == point.y
+                    && target() == Some(window)
+                {
                     require_user_desktop()?;
-                    input::mouse_button(button, ButtonAction::Click).map_err(|_| "Pointer unavailable")?;
+                    input::mouse_button(button, ButtonAction::Click)
+                        .map_err(|_| "Pointer unavailable")?;
                 }
             }
         }
@@ -127,7 +164,12 @@ mod tests {
     #[test]
     fn keyboard_stays_on_the_selected_monitor() {
         let monitor = (-1920, 0, 1920, 1080);
-        let mut rect = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let mut rect = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
         assert!(inside(monitor, rect));
         rect.right = 1;
         assert!(!inside(monitor, rect));

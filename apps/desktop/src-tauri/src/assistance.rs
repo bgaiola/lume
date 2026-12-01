@@ -755,18 +755,33 @@ mod windows_session_tests {
         let session = "12345678-1234-1234-1234-123456789012".to_owned();
         let state = Assistance::default();
         let choices = share_displays().expect("Windows display picker");
-        let monitor = choices.first().expect("Expected a selectable Windows monitor").id;
+        let monitor = choices
+            .first()
+            .expect("Expected a selectable Windows monitor")
+            .id;
         assert!(begin_display_share(false, &state, session.clone(), monitor).is_err());
         begin_display_share(true, &state, session.clone(), monitor).expect("Local display consent");
         let bytes = share_frame(&state, session.clone()).expect("First monitor frame");
         assert_eq!(&bytes[..2], &[0xff, 0xd8]);
         let grant = "87654321-4321-4321-4321-210987654321".to_owned();
-        assert!(manual_input(false, &state, session.clone(), grant.clone(),
-            ManualEvent::Move {x: 0.5, y: 0.5}).is_err());
+        assert!(manual_input(
+            false,
+            &state,
+            session.clone(),
+            grant.clone(),
+            ManualEvent::Move { x: 0.5, y: 0.5 }
+        )
+        .is_err());
         grant_control(true, &state, session.clone(), grant.clone()).expect("Local control consent");
         revoke_control(&state, session.clone());
-        assert!(manual_input(false, &state, session.clone(), grant,
-            ManualEvent::Move {x: 0.5, y: 0.5}).is_err());
+        assert!(manual_input(
+            false,
+            &state,
+            session.clone(),
+            grant,
+            ManualEvent::Move { x: 0.5, y: 0.5 }
+        )
+        .is_err());
         end_share(&state, session.clone());
         assert!(share_frame(&state, session).is_err());
     }
