@@ -1,0 +1,37 @@
+name: Windows 11 monitor follows changing documents
+on:
+  push:
+    branches: [qa/win-session-native-dec1]
+    paths: ['.github/workflows/qa-win11-monitor-colors.yml','scripts/qa-win/monitor-colors.cs','scripts/qa-win/monitor-colors.rs']
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Windows 11 Enterprise ARM64, x64 monitor capture
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          path: release
+          ref: 530c9839170f2f43e0d0864f93efb9b02f0538bd
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: release/apps/desktop/src-tauri -> target
+          key: windows11-x64-monitor
+      - name: Monitor selector, first real frame and local permission lifecycle
+        shell: pwsh
+        working-directory: release/apps/desktop/src-tauri
+        run: |
+          Write-Host "Release $(git rev-parse HEAD); $((Get-CimInstance Win32_OperatingSystem).Caption), CPU $env:PROCESSOR_ARCHITECTURE"
+          New-Item '../../web/dist' -ItemType Directory -Force | Out-Null
+          Set-Content '../../web/dist/index.html' '<title>Native unit tests</title>'
+          $env:QA_COLOR_FIXTURE=Join-Path $env:RUNNER_TEMP 'qa-desktop-colour.exe'
+          powershell -NoProfile -Command "Add-Type -Path '$env:GITHUB_WORKSPACE/scripts/qa-win/monitor-colors.cs' -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly '$env:QA_COLOR_FIXTURE' -OutputType WindowsApplication"
+          if (!(Test-Path $env:QA_COLOR_FIXTURE)) {throw 'Could not compile normal Windows test window'}
+          Add-Content src/assistance.rs (Get-Content -Raw "$env:GITHUB_WORKSPACE/scripts/qa-win/monitor-colors.rs")
+          cargo test --locked --target x86_64-pc-windows-msvc --lib assistance::qa_monitor_changes::captured_monitor_tracks_two_changing_application_windows -- --nocapture
