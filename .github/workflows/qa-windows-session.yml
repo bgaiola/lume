@@ -63,18 +63,35 @@ jobs:
             $other = Start-Process $fixtureExe -ArgumentList 'second' -PassThru
             $env:QA_SECOND_PID = $other.Id
           }
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222'
+          $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $env:RUNNER_TEMP 'lume-webview-qa'
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=9471'
+          $env:QA_CDP_PORT='9471'
+          Write-Host "Runner SessionId $((Get-Process -Id $PID).SessionId), interactive $([Environment]::UserInteractive)"
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Primary display $([Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+          Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object Name,SessionId | Out-String | Write-Host
           $env:RUST_BACKTRACE = '1'
-          $app = Start-Process (Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1).FullName -PassThru -RedirectStandardError "$env:RUNNER_TEMP/lume-stderr.log"
+          $app = Start-Process (Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1).FullName -PassThru
           $env:QA_APP_PID = $app.Id
           $env:QA_WINDOW_PID = $fixture.Id
           try {
             node scripts/qa-win/session.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Session did not pass' }
           } finally {
+            Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Group-Object @{Expression={if ($_.CommandLine -match [regex]::Escape('lume-webview-qa')) {'Lume QA (dedicated)'} else {'Other'}}},@{Expression={$_.CommandLine -match 'remote-debugging-port=9471'}} | Select-Object Count,Name | Out-String | Write-Host
             $app.Refresh()
+            Write-Host "Lume session $($app.SessionId), title $($app.MainWindowTitle), handle $($app.MainWindowHandle)."
+            if (-not $app.HasExited -and $app.MainWindowHandle -ne 0) {
+              Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+              $automation=[Windows.Automation.AutomationElement]
+              $nativeWindow=$automation::FromHandle($app.MainWindowHandle)
+              $condition=New-Object Windows.Automation.PropertyCondition($automation::NameProperty,'Entrar')
+              Write-Host "Does native UI offer Entrar? $([bool]$nativeWindow.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition))"
+            }
+            $port=Get-NetTCPConnection -LocalPort 9471 -State Listen -ErrorAction SilentlyContinue
+            if ($port) { Write-Host "Private QA listener $($port.LocalAddress) PID $($port.OwningProcess)" }
+            if (Test-Path $env:WEBVIEW2_USER_DATA_FOLDER) {Write-Host 'Lume dedicated WebView2 profile created.'}
             if ($app.HasExited) { Write-Host "Application exit code $($app.ExitCode)" } else { Write-Host "Application remained running; responding: $($app.Responding)"; $app.Kill() }
-            Get-Content "$env:RUNNER_TEMP/lume-stderr.log" -Tail 36 -ErrorAction SilentlyContinue
             $fixture.Refresh()
             if (!$fixture.HasExited) { $fixture.Kill() }
           }

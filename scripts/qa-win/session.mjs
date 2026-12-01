@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 
 const code = 'QA234', id = 'c' + randomBytes(12).toString('hex'), sub = 'c' + randomBytes(12).toString('hex');
 const secret = randomBytes(36).toString('hex'), expiresAt = new Date(Date.now()+900000).toISOString();
+const driverOrigin='http://127.0.0.1:'+(process.env.QA_CDP_PORT||'9222');
 const mode=process.env.QA_MODE || 'window';
 const results = [];
 await mkdir('qa-evidence',{recursive:true});
@@ -106,9 +107,9 @@ async function mediaDiagnostics(page) {
 }
 try {
   await until(async()=> (await fetch('http://127.0.0.1:3001/health')).ok,'Signaling service startup');
-  await until(async()=> (await fetch('http://127.0.0.1:9222/json/version')).ok,'Installed WebView2 automation interface',55000);
+  await until(async()=> (await fetch(driverOrigin+'/json/version')).ok,'Installed WebView2 automation interface',95000);
   await until(async()=> (await reportText('qa-fixture.txt'))==='ready','Synthetic Windows window startup');
-  webview=await chromium.connectOverCDP('http://127.0.0.1:9222');
+  webview=await chromium.connectOverCDP(driverOrigin);
   const context=webview.contexts()[0]; customer=await until(()=>context.pages().find(p=>p.url().includes('tauri.localhost')),'Customer WebView2 document');
   await context.addInitScript(observeMedia);
   await customer.evaluate(observeMedia);
