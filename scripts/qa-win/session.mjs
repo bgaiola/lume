@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 
 const code = 'QA234', id = 'c' + randomBytes(12).toString('hex'), sub = 'c' + randomBytes(12).toString('hex');
 const secret = randomBytes(36).toString('hex'), expiresAt = new Date(Date.now()+900000).toISOString();
+const mode=process.env.QA_MODE || 'window';
 const results = [];
 await mkdir('qa-evidence',{recursive:true});
 async function pass(name, detail) {
@@ -92,11 +93,11 @@ try {
   await customer.getByLabel('Código de sesión').fill(code);
   await btn(customer,'Entrar').click();
   const picker=customer.locator('#share-window');
-  const option=picker.locator('option').filter({hasText:'Attended QA fixture'});
+  const option=picker.locator('option').filter({hasText:mode==='display'?'Pantalla completa':'Attended QA fixture'}).first();
   await option.waitFor({state:'attached'});
   const selected=await option.getAttribute('value');
-  assert.match(selected,/^window:/);await picker.selectOption(selected);
-  await pass('Installed Windows client accepted the code and listed the native WinForms window');
+  assert.ok(selected.startsWith(mode+':'));await picker.selectOption(selected);
+  await pass('Installed Windows client accepted the code and offered the locally selected '+mode);
   focus(process.env.QA_APP_PID);
   await btn(customer,'Compartir pantalla').click();
   await btn(customer,'Finalizar compartición').waitFor();
@@ -111,8 +112,7 @@ try {
   await pass('Chat delivered a text message in both directions');
   focus(process.env.QA_WINDOW_PID);
   const colors = new Set();
-  await until(async()=>{
-    const sample=await panel.evaluate(()=>{
+  const sampleVideo=()=>panel.evaluate(()=>{
       const video=document.querySelector('video');
       if(!video || video.readyState<2 || !video.videoWidth) return null;
       const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;
@@ -120,11 +120,20 @@ try {
       const [r,g,b]=ctx.getImageData(0,0,1,1).data;
       return {r,g,b,w:video.videoWidth,h:video.videoHeight};
     });
+  await until(async()=>{
+    const sample=await sampleVideo();
     if(sample) {if(sample.r-sample.g>60)colors.add('red'); if(sample.g-sample.r>60)colors.add('green');}
     return colors.size===2 && sample;
   }, 'Both painted colors must reach the technician as decoded WebRTC frames',25000);
   await panel.locator('video').screenshot({path:'qa-evidence/technician-video.png'});
   await pass('Remote video reproduced two changes of colour painted by the native Windows window');
+  if (mode==='display') {
+    focus(process.env.QA_SECOND_PID);
+    await until(async()=>{const p=await sampleVideo();return p && p.b-p.r>90 && p.b-p.g>90;},'Second application must appear on the same display share');
+    await pass('Sharing followed the switch to a different Windows application window');
+    focus(process.env.QA_WINDOW_PID);
+    await until(async()=>{const p=await sampleVideo();return p && Math.max(p.r,p.g)-p.b>60;},'Returned to first window');
+  }
   await btn(panel,'Solicitar control').click();
   focus(process.env.QA_APP_PID);
   await btn(customer,'Rechazar').click();

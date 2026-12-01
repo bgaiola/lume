@@ -34,7 +34,8 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
           $fixture = Start-Process powershell -ArgumentList @('-NoProfile','-WindowStyle','Hidden','-File','scripts/qa-win/fixture.ps1') -PassThru
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222'
-          $app = Start-Process (Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1).FullName -PassThru
+          $env:RUST_BACKTRACE = '1'
+          $app = Start-Process (Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1).FullName -PassThru -RedirectStandardError "$env:RUNNER_TEMP/lume-stderr.log"
           $env:QA_APP_PID = $app.Id
           $env:QA_WINDOW_PID = $fixture.Id
           try {
@@ -42,7 +43,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Session did not pass' }
           } finally {
             $app.Refresh()
-            if (!$app.HasExited) { $app.Kill() }
+            if ($app.HasExited) { Write-Host "Application exit code $($app.ExitCode)" } else { Write-Host "Application remained running; responding: $($app.Responding)"; $app.Kill() }
+            Get-Content "$env:RUNNER_TEMP/lume-stderr.log" -Tail 36 -ErrorAction SilentlyContinue
             $fixture.Refresh()
             if (!$fixture.HasExited) { $fixture.Kill() }
           }
