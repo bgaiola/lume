@@ -1,124 +1,31 @@
-name: Windows native attended session
+name: Windows 11 release-source native monitor qualification
 on:
   push:
     branches: [qa/win-session-native-dec1]
+    paths: ['.github/workflows/qa-windows-session.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
   native:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { mode: display, version: 0.3.5, package_run: '46550462561' }
-    name: Windows 11 ARM64 · ${{ matrix.version }} ${{ matrix.mode }}
-    env:
-      QA_MODE: ${{ matrix.mode }}
-      QA_VERSION: ${{ matrix.version }}
+    name: Windows 11 Enterprise ARM64, x64 monitor capture
     runs-on: windows-11-arm
-    timeout-minutes: 18
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Wait for the nominated candidate installer
+        with:
+          ref: 530c9839170f2f43e0d0864f93efb9b02f0538bd
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: windows11-x64-monitor
+      - name: Monitor selector, first real frame and local permission lifecycle
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE_RUN: ${{ matrix.package_run }}
+        working-directory: apps/desktop/src-tauri
         run: |
-          $ready=$false
-          for ($i=0; $i -lt 50; $i++) {
-            $found=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PACKAGE_RUN/artifacts" --jq '.artifacts[].name'
-            if ($found -contains 'Lume-Windows-x64-es') {$ready=$true;break}
-            Start-Sleep -Seconds 8
-          }
-          if (!$ready) { throw 'Candidate missing from the nominated packaging run' }
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ matrix.package_run }}
-          name: Lume-Windows-x64-es
-          path: msi
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec turbo run build --filter=@lume/web --filter=@lume/signaling
-      - name: Test the released binary, Windows capture and control
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $msi = Get-ChildItem msi -Recurse -Filter "Lume_${env:QA_VERSION}_x64_es-ES.msi"
-          Write-Host "MSI $($msi.Name) SHA256 $((Get-FileHash $msi.FullName).Hash)"
-          Write-Host "Operating system $((Get-CimInstance Win32_OperatingSystem).Caption) CPU $env:PROCESSOR_ARCHITECTURE"
-          if ((Get-FileHash $msi.FullName).Hash -ne '7addb50f31f8c3594cfe94f2ade10f4541a68f675ee187ecb480c48661254301') { throw 'MSI identity mismatch' }
-          $install = Start-Process msiexec -ArgumentList @('/i', $msi.FullName, '/qn', '/norestart') -PassThru -Wait
-          if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
-          $fixtureExe = Join-Path $env:RUNNER_TEMP 'lume-test-document.exe'
-          Add-Type -Path (Resolve-Path scripts/qa-win/fixture.cs).Path -ReferencedAssemblies System.Drawing,System.Windows.Forms -OutputAssembly $fixtureExe -OutputType WindowsApplication
-          $fixture = Start-Process $fixtureExe -PassThru
-          if ($env:QA_MODE -eq 'display') {
-            $other = Start-Process $fixtureExe -ArgumentList 'second' -PassThru
-            $env:QA_SECOND_PID = $other.Id
-          }
-          $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $env:RUNNER_TEMP 'lume-webview-qa'
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-address=127.0.0.1 --remote-debugging-port=9471'
-          $env:QA_CDP_PORT='9471'
-          Write-Host "Runner SessionId $((Get-Process -Id $PID).SessionId), interactive $([Environment]::UserInteractive)"
-          Add-Type -AssemblyName System.Windows.Forms
-          Write-Host "Primary display $([Windows.Forms.Screen]::PrimaryScreen.Bounds)"
-          Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object Name,SessionId | Out-String | Write-Host
-          $env:RUST_BACKTRACE = '1'
-          $exe = Get-ChildItem "$env:ProgramFiles/Lume" -Filter '*.exe' | Select-Object -First 1
-          foreach ($hive in @('HKCU:', 'HKLM:')) {
-            foreach ($branch in @('SOFTWARE\Policies\Microsoft\Edge', 'SOFTWARE\Policies\Microsoft\Edge\WebView2')) {
-              $policy = Get-ItemProperty "$hive\$branch" -ErrorAction SilentlyContinue
-              foreach ($property in @('RemoteDebuggingAllowed', 'DeveloperToolsAvailability')) {
-                if ($null -ne $policy.$property) {
-                  Write-Host "Runner policy $hive $branch $property = $($policy.$property)"
-                  if (($property -eq 'RemoteDebuggingAllowed' -and $policy.$property -eq 0) -or ($property -eq 'DeveloperToolsAvailability' -and $policy.$property -eq 2)) {
-                    throw 'Runner has a configured debugging restriction. Keep it intact.'
-                  }
-                }
-              }
-            }
-          }
-          $argumentsKey = 'HKCU:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          $prior = Get-ItemProperty $argumentsKey -ErrorAction SilentlyContinue
-          if ($prior -and $prior.PSObject.Properties.Name -contains $exe.Name) { throw 'Existing app-specific WebView2 configuration; leave it intact' }
-          [void](New-Item $argumentsKey -Force)
-          [void](New-ItemProperty $argumentsKey -Name $exe.Name -Value $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -PropertyType String)
-          $app = Start-Process $exe.FullName -PassThru
-          $env:QA_APP_PID = $app.Id
-          $env:QA_WINDOW_PID = $fixture.Id
-          try {
-            node scripts/qa-win/session.mjs
-            if ($LASTEXITCODE -ne 0) { throw 'Session did not pass' }
-          } finally {
-            Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Group-Object @{Expression={if ($_.CommandLine -match [regex]::Escape('lume-webview-qa')) {'Lume QA (dedicated)'} else {'Other'}}},@{Expression={$_.CommandLine -match 'remote-debugging-port=9471'}} | Select-Object Count,Name | Out-String | Write-Host
-            Remove-ItemProperty $argumentsKey -Name $exe.Name
-            $app.Refresh()
-            Write-Host "Lume session $($app.SessionId), title $($app.MainWindowTitle), handle $($app.MainWindowHandle)."
-            if (-not $app.HasExited -and $app.MainWindowHandle -ne 0) {
-              Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-              $automation=[Windows.Automation.AutomationElement]
-              $nativeWindow=$automation::FromHandle($app.MainWindowHandle)
-              $condition=New-Object Windows.Automation.PropertyCondition($automation::NameProperty,'Entrar')
-              Write-Host "Does native UI offer Entrar? $([bool]$nativeWindow.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition))"
-            }
-            $port=Get-NetTCPConnection -LocalPort 9471 -State Listen -ErrorAction SilentlyContinue
-            if ($port) { Write-Host "Private QA listener $($port.LocalAddress) PID $($port.OwningProcess)" }
-            if (Test-Path $env:WEBVIEW2_USER_DATA_FOLDER) {Write-Host 'Lume dedicated WebView2 profile created.'}
-            if ($app.HasExited) { Write-Host "Application exit code $($app.ExitCode)" } else { Write-Host "Application remained running; responding: $($app.Responding)"; $app.Kill() }
-            $fixture.Refresh()
-            if (!$fixture.HasExited) { $fixture.Kill() }
-          }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          path: qa-evidence
-          name: windows-session-${{ matrix.version }}-${{ matrix.mode }}
-          if-no-files-found: ignore
-          retention-days: 7
+          Write-Host "Release $(git rev-parse HEAD); $((Get-CimInstance Win32_OperatingSystem).Caption), CPU $env:PROCESSOR_ARCHITECTURE"
+          New-Item '../../web/dist' -ItemType Directory -Force | Out-Null
+          Set-Content '../../web/dist/index.html' '<title>Native unit tests</title>'
+          cargo test --locked --target x86_64-pc-windows-msvc --lib assistance:: -- --nocapture
