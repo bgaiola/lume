@@ -1,0 +1,46 @@
+name: Disposable Lume Windows 11 loopback build
+on:
+  push:
+    branches: [qa/win-session-native-dec1]
+    paths: ['.github/workflows/qa-windows11-local-build.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 530c9839170f2f43e0d0864f93efb9b02f0538bd
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: windows-x64
+      - run: pnpm install --frozen-lockfile
+      - name: Build the release source against the local QA origin only
+        shell: pwsh
+        run: |
+          Write-Host "Release $(git rev-parse HEAD)"
+          $manifest = Get-Content -Raw apps/desktop/src-tauri/tauri.conf.json | ConvertFrom-Json
+          $csp = $manifest.app.security.csp.Replace('https://api.lumeapp.es https://signaling.lumeapp.es wss://signaling.lumeapp.es','http://localhost:3000 http://localhost:3001 ws://localhost:3001')
+          if ($csp -eq $manifest.app.security.csp) {throw 'Expected release origins missing'}
+          $overlay = @{ build=@{beforeBuildCommand='pnpm -w desktop:web --local'}; app=@{security=@{csp=$csp}} }
+          $overlay | ConvertTo-Json -Depth 6 | Set-Content apps/desktop/qa.json
+          pnpm --filter @lume/desktop exec tauri build --no-bundle --config qa.json
+          if ($LASTEXITCODE -ne 0) {exit 1}
+          New-Item 'qa-local' -ItemType Directory -Force | Out-Null
+          Copy-Item apps/desktop/src-tauri/target/release/lume-desktop.exe qa-local/
+          (Get-FileHash qa-local/lume-desktop.exe -Algorithm SHA256).Hash
+      - uses: actions/upload-artifact@v4
+        with:
+          path: qa-local/lume-desktop.exe
+          name: disposable-win11-loopback-only
+          retention-days: 1
+          if-no-files-found: error
