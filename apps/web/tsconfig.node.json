@@ -11,7 +11,8 @@
     "incremental": true,
     "verbatimModuleSyntax": false,
     "tsBuildInfoFile": "./.tsconfig.node.tsbuildinfo",
-    "types": ["node"]
+    "types": ["node"],
+    "allowJs": true
   },
   "include": ["vite.config.ts", "tailwind.config.ts", "postcss.config.js"]
 }

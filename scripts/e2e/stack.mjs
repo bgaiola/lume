@@ -20,6 +20,8 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { siteHeaders } from '../site/headers.mjs';
+
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 const buildDir = path.join(root, 'node_modules/.cache/lume-e2e');
 const run = promisify(execFile);
@@ -41,6 +43,9 @@ if (!['127.0.0.1', 'localhost', 'postgres'].includes(new URL(adminUrl).hostname)
 export async function buildApps() {
   const env = {
     ...process.env,
+    // As the host builds them, so their pages carry the policy of production too.
+    RENDER: 'true',
+    RENDER_GIT_COMMIT: 'e2e',
     VITE_API_URL: placeholder.api,
     VITE_SIGNALING_URL: placeholder.signaling,
     VITE_CLIENT_PUBLIC_URL: placeholder.client,
@@ -86,22 +91,8 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
-/** Headers the static host sends in production, read from the same file it reads. */
-function productionHeaders(service) {
-  const yaml = readFileSync(path.join(root, 'render.yaml'), 'utf8');
-  const block = yaml.split(/^ {2}- type: web$/m).find((part) => part.includes(`name: ${service}\n`));
-  const headers = {};
-  const pattern = /- path: \/\*\n\s+name: (\S+)\n\s+value: (?:>-\n((?:\s{10,}.+\n?)+)|(.+))/g;
-  for (const [, name, folded, plain] of block?.matchAll(pattern) ?? []) {
-    headers[name] = (folded ? folded.split('\n').map((s) => s.trim()).filter(Boolean).join(' ') : plain)
-      .trim()
-      .replace(/^(["'])(.*)\1$/, '$2');
-  }
-  return headers;
-}
-
 async function serveStatic(dir, service, port, replacements) {
-  const headers = productionHeaders(service);
+  const headers = siteHeaders(service);
   const swap = (text) =>
     replacements.reduce((all, [from, to]) => all.split(from).join(to), text);
   // Production hosts in the policy stand for the local services of this run.

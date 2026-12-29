@@ -1,0 +1,78 @@
+# What has to be true before anything is published. Render waits for it.
+#
+# CI_RUNNER, a variable of the repository, sends these jobs to a machine of our
+# own. Leave it empty while the repository is public: anybody could then run
+# their code on that machine with a pull request. GitHub's are free for it.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Main is a queue: one commit at a time, never stopped halfway, with the newest
+# one waiting. In a pull request only the last commit matters.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    services:
+      postgres: &postgres
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: lume
+          POSTGRES_PASSWORD: lume
+        ports: ['127.0.0.1:55433:5432']
+        options: >-
+          --health-cmd "pg_isready -U lume"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          # Several runners may share one home. Each keeps its own.
+          dest: ${{ runner.temp }}/setup-pnpm
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+      - &install
+        run: pnpm install --frozen-lockfile && pnpm --filter @lume/api exec prisma generate
+      - run: pnpm format:check
+      - run: pnpm exec turbo run build typecheck lint test
+      - run: node --test scripts/ci/*.test.mjs infrastructure/docker/*.test.mjs
+
+  browser:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [session, panel, resilience]
+    services:
+      postgres: *postgres
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm exec playwright-core install --with-deps chromium
+      - run: node --test scripts/e2e/${{ matrix.suite }}.test.mjs
+
+  server:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - run: node --test scripts/ci/server-image.mjs

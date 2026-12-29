@@ -3,6 +3,8 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
+import { siteHtml } from '../../scripts/site/html.mjs';
+
 import { LEGAL_LINKS } from './src/legal/links';
 
 const site = 'https://lumeapp.es';
@@ -40,7 +42,7 @@ function forPrograms(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), forPrograms()],
+  plugins: [react(), siteHtml('lume-app'), forPrograms()],
   envDir: path.resolve(__dirname, '../../'),
   resolve: {
     alias: {

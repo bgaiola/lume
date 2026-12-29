@@ -14,6 +14,12 @@ if (!rootElement) {
   throw new Error('Missing #root element in index.html');
 }
 
+// Inside somebody else's page it could be made to look like something it is not.
+// The host of the panel says so too, with a header.
+if (window.top !== window.self) {
+  throw new Error('The panel is never shown inside another page.');
+}
+
 keepSignedIn();
 
 ReactDOM.createRoot(rootElement).render(

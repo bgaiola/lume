@@ -6,6 +6,8 @@ COPY packages ./packages
 COPY apps/api ./apps/api
 COPY services/signaling ./services/signaling
 RUN pnpm install --frozen-lockfile && pnpm --filter @lume/api run db:generate && pnpm exec turbo run build --filter=@lume/api --filter=@lume/signaling
-RUN install -d -o node -g node /app/apps/api/data
+# The commit it was made from. Both services repeat it when asked for their health.
+ARG LUME_RELEASE=dev
+ENV LUME_RELEASE=$LUME_RELEASE
 USER node
 CMD ["node", "apps/api/dist/main.js"]
