@@ -101,7 +101,13 @@ function PermissionTool({
 export interface ToolbarProps {
   /** Somebody is there and their screen can be seen. */
   ready: boolean;
-  permissions: { control: Permission; capture: Permission; record: Permission; clipboard: Permission; display: Permission };
+  permissions: {
+    control: Permission;
+    capture: Permission;
+    record: Permission;
+    clipboard: Permission;
+    display: Permission;
+  };
   recording: RecordingState;
   recordable: boolean;
   monitors: readonly MenuItem[];
@@ -142,12 +148,7 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
         onStop={() => props.onControl(false)}
       />
       {controlling && props.onScreenKeyboard && (
-        <Tool
-          icon={Keyboard}
-          label={t('Teclado')}
-          kept="middle"
-          onClick={props.onScreenKeyboard}
-        />
+        <Tool icon={Keyboard} label={t('Teclado')} kept="middle" onClick={props.onScreenKeyboard} />
       )}
       {controlling && keys.length > 0 && (
         <Menu

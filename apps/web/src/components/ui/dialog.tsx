@@ -30,7 +30,5 @@ export function DialogTitle({ children }: { children: ReactNode }): JSX.Element 
 }
 
 export function DialogFooter({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{children}</div>
-  );
+  return <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{children}</div>;
 }

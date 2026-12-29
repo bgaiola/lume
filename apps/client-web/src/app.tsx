@@ -58,9 +58,12 @@ export function App(): JSX.Element {
         {link && inside && link !== code && (
           <div role="alert" className="other-link">
             <p>
-              {t('Se ha abierto un enlace a otra sesión, la {code}. Para entrar hay que salir de esta.', {
-                code: link,
-              })}
+              {t(
+                'Se ha abierto un enlace a otra sesión, la {code}. Para entrar hay que salir de esta.',
+                {
+                  code: link,
+                },
+              )}
             </p>
             <button type="button" className="action-secondary" onClick={() => setLink(null)}>
               {t('Seguir aquí')}

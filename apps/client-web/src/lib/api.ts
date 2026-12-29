@@ -93,8 +93,7 @@ export const rateSession = (
   code: string,
   feedbackToken: string,
   rating: RateSessionRequest,
-): Promise<unknown> =>
-  apiRequest(`${path(code)}/rating`, { json: rating, token: feedbackToken });
+): Promise<unknown> => apiRequest(`${path(code)}/rating`, { json: rating, token: feedbackToken });
 
 export const fetchVersions = (): Promise<DesktopVersionsResponse> =>
   apiRequest('/downloads/desktop/versions');

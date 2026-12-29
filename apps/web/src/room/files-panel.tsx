@@ -12,11 +12,7 @@ export function TakesList({ takes }: { takes: readonly Take[] }): JSX.Element {
           <div className="min-w-0">
             <p className="break-words font-medium">{name}</p>
             <p className="text-sm text-ink-secondary">{formatBytes(file.size)}</p>
-            <button
-              type="button"
-              className="action-secondary"
-              onClick={() => saveFile(file, name)}
-            >
+            <button type="button" className="action-secondary" onClick={() => saveFile(file, name)}>
               {t('Guardar otra vez')}
             </button>
           </div>
@@ -26,13 +22,7 @@ export function TakesList({ takes }: { takes: readonly Take[] }): JSX.Element {
   );
 }
 
-export function FilesPanel({
-  room,
-  peer,
-}: {
-  room: TechnicianRoom;
-  peer: string;
-}): JSX.Element {
+export function FilesPanel({ room, peer }: { room: TechnicianRoom; peer: string }): JSX.Element {
   const { takes } = useObservable(room);
   const { transfers } = useObservable(room.files);
   const { customer } = useObservable(room.desk);
