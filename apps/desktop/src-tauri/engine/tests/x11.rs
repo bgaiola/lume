@@ -200,6 +200,17 @@ impl Computer {
         self.x.sync().unwrap();
     }
 
+    /// A program that has copied something, which it gives to whoever asks for it.
+    fn another_copies(&self, text: &str) -> Program {
+        let copy = self.folder.join("copy");
+        fs::write(&copy, text).unwrap();
+        let mut command = Command::new("xclip");
+        command.args(["-quiet", "-i", "-selection", "clipboard"]);
+        let program = run(command.arg(&copy)).expect("xclip is not installed");
+        until("a copied text", || selection("clipboard") == text);
+        Program(program)
+    }
+
     /// A window of this process, which is Lume for the engine.
     fn window(&self, title: &str, place: Rect, prepare: impl FnOnce(Window)) -> Window {
         let window = self.x.generate_id().unwrap();
@@ -378,6 +389,8 @@ impl Deref for Computer {
 impl Drop for Computer {
     fn drop(&mut self) {
         self.engine.stop();
+        // The clipboard is left in order only while there is a server.
+        self.viewer = Viewer::new(0);
         for child in self.running.iter_mut().rev() {
             let _ = child.kill();
             let _ = child.wait();
@@ -403,6 +416,21 @@ impl Terminal {
 }
 
 /// What is selected in a program, or copied from it.
+/// Another program, until it is no longer needed.
+struct Program(Child);
+impl Program {
+    fn signal(&self, signal: i32) {
+        // SAFETY: a signal to a program of this test.
+        assert_eq!(unsafe { libc::kill(self.0.id() as i32, signal) }, 0);
+    }
+}
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn selection(which: &str) -> String {
     let output = Command::new("xclip")
         .args(["-o", "-selection", which])
@@ -1176,18 +1204,74 @@ fn copied_text_goes_both_ways_and_stays() {
 
     computer.share_monitor("Pantalla 1");
     engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
-    let copy = computer.folder.join("copy");
-    fs::write(&copy, "de otro programa").unwrap();
-    let copied = Command::new("xclip")
-        .args(["-i", "-selection", "clipboard"])
-        .arg(&copy)
-        .status();
-    assert!(copied.unwrap().success());
-    until("a copied text", || {
-        selection("clipboard") == "de otro programa"
-    });
+    let _program = computer.another_copies("de otro programa");
     let read = engine.clipboard_read(SESSION, CONTROL);
     assert_eq!(read.as_deref(), Ok("de otro programa"));
+}
+
+#[test]
+fn a_long_text_is_copied_whole_or_not_at_all() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let engine = &computer.engine;
+    computer.share_monitor("Pantalla 1");
+    engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
+    let long = "Línea de un registro: 5 €, «ñandú»\n".repeat(2_000);
+    let longest: String = long.chars().take(64_000).collect();
+    let longer: String = long.chars().take(64_001).collect();
+    let refused = Err("Text too long".to_owned());
+
+    let write = |text: &str| engine.clipboard_write(SESSION, CONTROL, text.into());
+    write(&longest).unwrap();
+    assert!(selection("clipboard") == longest);
+    assert_eq!(write(&longer), refused.clone().map(|_: String| ()));
+    assert!(selection("clipboard") == longest);
+
+    let program = computer.another_copies(&longer);
+    assert_eq!(engine.clipboard_read(SESSION, CONTROL), refused);
+    drop(program);
+    // So long that it arrives in pieces.
+    let program = computer.another_copies(&long.repeat(40));
+    assert_eq!(engine.clipboard_read(SESSION, CONTROL), refused);
+    drop(program);
+    let _program = computer.another_copies(&longest);
+    // As often as the page asks after a copy.
+    for _ in 0..15 {
+        assert!(engine.clipboard_read(SESSION, CONTROL).unwrap() == longest);
+    }
+}
+
+#[test]
+fn a_program_that_keeps_its_text_to_itself_stops_nobody() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let engine = computer.engine.clone();
+    computer.share_monitor("Pantalla 1");
+    engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
+    let technician = computer.control();
+    let program = computer.another_copies("cuando pueda");
+    program.signal(libc::SIGSTOP);
+    let reading = thread::spawn(move || {
+        let began = Instant::now();
+        (engine.clipboard_read(SESSION, CONTROL), began.elapsed())
+    });
+    thread::sleep(Duration::from_millis(100));
+    let began = Instant::now();
+    for step in 0..20 {
+        technician.does(go(LEFT, (100 + step, 100)));
+    }
+    computer.picture(0);
+    assert!(began.elapsed() < Duration::from_millis(700));
+    assert!(!reading.is_finished());
+    let (read, waited) = reading.join().unwrap();
+    assert_eq!(read, Err("Clipboard unavailable".into()));
+    assert!(waited < Duration::from_millis(1500), "{waited:?}");
+    program.signal(libc::SIGCONT);
+    until("the text", || {
+        computer.engine.clipboard_read(SESSION, CONTROL).as_deref() == Ok("cuando pueda")
+    });
 }
 
 /// Seconds of processor this program has used.

@@ -19,7 +19,7 @@ const messageLimit = 16_384;
 /** Longest text sent to the customer's keyboard in one message. */
 export const typedTextLimit = 2_000;
 /** Longest clipboard text sent in one message. */
-export const clipboardTextLimit = 8_000;
+export const clipboardTextLimit = 64_000;
 
 /** Things the technician asks for and the customer allows, one by one. */
 export const assistanceKind = z.enum(['control', 'capture', 'record', 'display', 'clipboard']);

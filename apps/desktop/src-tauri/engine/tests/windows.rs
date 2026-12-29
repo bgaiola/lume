@@ -561,19 +561,54 @@ fn text_arrives_as_it_is() {
         .engine
         .grant_clipboard(true, SESSION, CONTROL)
         .unwrap();
-    assert_eq!(copied(), Ok(expected));
-    let other = "del técnico 😀";
+    // The page separates the lines as browsers do, and the programs of Windows in their own way.
+    assert_eq!(copied().as_deref(), Ok(text));
+    let other = "del técnico 😀\ndos líneas";
     computer
         .engine
         .clipboard_write(SESSION, CONTROL, other.into())
         .unwrap();
     technician.presses("v", &[Modifier::Control]);
-    computer.board.writes(other);
+    computer.board.writes(&other.replace('\n', "\r\n"));
     // More than what is sent at once.
     select_all();
     let long = "Una línea bastante larga. ".repeat(40);
     technician.types(&long);
     computer.board.writes(&long);
+}
+
+#[test]
+fn a_long_text_is_copied_whole_or_not_at_all() {
+    let computer = Computer::start(NOBODY);
+    computer.share_monitor("Pantalla 1");
+    let engine = &computer.engine;
+    engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
+    let read = || engine.clipboard_read(SESSION, CONTROL);
+    let write = |text: &str| engine.clipboard_write(SESSION, CONTROL, text.into());
+    let line = "Línea de un registro: 5 €, «ñandú»\n";
+    let longest: String = line.repeat(2_000).chars().take(64_000).collect();
+    let refused = Err("Text too long".to_owned());
+    write(&longest).unwrap();
+    assert!(read().as_ref() == Ok(&longest));
+    assert_eq!(write(&(longest.clone() + "a")), refused);
+    // As often as the page asks after a copy.
+    for _ in 0..15 {
+        assert!(read().as_ref() == Ok(&longest));
+    }
+    if is_wine() {
+        return;
+    }
+    let file = std::env::temp_dir().join("lume-copy.txt");
+    for (length, expected) in [
+        (64_000, Ok("a".repeat(64_000))),
+        (64_001, refused.map(|()| String::new())),
+    ] {
+        std::fs::write(&file, "a".repeat(length)).unwrap();
+        let text = std::fs::File::open(&file).unwrap();
+        assert!(Command::new("clip").stdin(text).status().unwrap().success());
+        assert!(read() == expected, "{length}");
+    }
+    std::fs::remove_file(file).unwrap();
 }
 
 #[test]

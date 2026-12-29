@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -91,4 +92,32 @@ test('only a file has content, and it is made of bytes', async () => {
   await assert.rejects(async () => helper.page(list, true, Uint8Array.of(1)), /Unknown action/);
   await helper.page(list, true);
   assert.equal(received().length, 1);
+});
+
+/** The one that src-tauri/linux-helper makes, when there is one and a display for it. */
+const real = process.env.LUME_HELPER;
+
+test('the longest text goes to the clipboard and comes back whole', {
+  skip: !real && 'LUME_HELPER does not say where the helper is',
+}, async () => {
+  const start = `#!/bin/sh\necho $$ > '${folder}/pid'\nexec '${real}' "$@"\n`;
+  writeFileSync(join(folder, 'helper'), start);
+  const [session, id] = [randomUUID(), randomUUID()];
+  const ask = (command, more) => helper.page({ command, session, ...more }, true);
+  const [{ id: displayId }] = await helper.page({ command: 'share_displays' }, true);
+  await ask('begin_display_share', { displayId });
+  await ask('grant_clipboard', { id });
+
+  const line = 'Línea de un registro: 5 €, «ñandú»\n';
+  const texts = [
+    line.repeat(2_000).slice(0, 64_000),
+    // Nothing takes more on its way: six bytes for each of these.
+    '\u0001'.repeat(64_000),
+  ];
+  for (const text of texts) {
+    assert.equal(text.length, 64_000);
+    await ask('clipboard_write', { id, text });
+    assert.ok((await ask('clipboard_read', { id })) === text);
+    await assert.rejects(ask('clipboard_write', { id, text: `${text}a` }), /^Error: Text too long$/);
+  }
 });
