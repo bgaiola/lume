@@ -10,7 +10,7 @@ export interface ChatEntry {
   at: number;
   /** For own messages. `lost`: the person it was written for left without receiving it. */
   status: 'sending' | 'delivered' | 'lost';
-  /** Who it was written for. Absent when nobody had arrived yet. */
+  /** Who it was written for. Absent only while nobody has ever arrived. */
   to?: string;
 }
 
@@ -40,26 +40,33 @@ const typingEveryMs = 2_500;
  */
 export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
   private channel: RTCDataChannel | null = null;
-  private visit: string | null = null;
+  /** The last person here. Null when there has not been one. */
+  private visit: string | null;
   private unlisten = (): void => undefined;
   private silence: ReturnType<typeof setTimeout> | undefined;
   private typingEnds: ReturnType<typeof setTimeout> | undefined;
   private saidTypingAt = 0;
 
   constructor(private readonly memory?: ChatMemory) {
-    super({ status: 'waiting', entries: recall(memory), typing: false });
+    const { visit, entries } = recall(memory);
+    super({ status: 'waiting', entries, typing: false });
+    this.visit = visit;
   }
 
   attach({ channel, visit }: PeerChannel): void {
     this.detach();
     // What was meant for one person never goes to another. Without a name to
     // compare, whoever arrives counts as somebody else.
-    this.change((entry) =>
-      entry.status === 'sending' && entry.to !== undefined && entry.to !== visit
-        ? { ...entry, status: 'lost' }
-        : entry,
-    );
     this.visit = visit ?? unknownVisit;
+    this.change((entry) => {
+      if (entry.status !== 'sending') {
+        return entry;
+      }
+      if (entry.to === undefined) {
+        return { ...entry, to: this.visit ?? unknownVisit };
+      }
+      return entry.to === visit ? entry : { ...entry, status: 'lost' };
+    });
     this.channel = channel;
 
     const greet = () => {
@@ -186,7 +193,7 @@ export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
   private keep(entries: readonly ChatEntry[]): void {
     this.update({ entries });
     try {
-      this.memory?.save(JSON.stringify(entries));
+      this.memory?.save(JSON.stringify({ visit: this.visit, entries }));
     } catch {
       // Storage may be full or forbidden. The conversation goes on in memory.
     }
@@ -199,13 +206,25 @@ export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
   }
 }
 
-function recall(memory: ChatMemory | undefined): readonly ChatEntry[] {
+function recall(memory: ChatMemory | undefined): {
+  visit: string | null;
+  entries: readonly ChatEntry[];
+} {
   try {
-    const saved: unknown = JSON.parse(memory?.load() ?? '[]');
-    return Array.isArray(saved) ? saved.filter(isEntry).slice(-historyLimit) : [];
+    const saved = JSON.parse(memory?.load() ?? 'null') as {
+      visit?: unknown;
+      entries?: unknown;
+    } | null;
+    if (Array.isArray(saved?.entries)) {
+      return {
+        visit: typeof saved.visit === 'string' ? saved.visit : null,
+        entries: saved.entries.filter(isEntry).slice(-historyLimit),
+      };
+    }
   } catch {
-    return [];
+    // Damaged, or not there. Start with nothing.
   }
+  return { visit: null, entries: [] };
 }
 
 function isEntry(value: unknown): value is ChatEntry {

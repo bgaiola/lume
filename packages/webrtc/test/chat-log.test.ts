@@ -101,12 +101,41 @@ it('remembers who each message was for, also after reloading and with an older s
   expect(texts(unnamed)).toEqual([]);
 });
 
-it('gives whoever arrives first what was written before anybody came', async () => {
+it('remembers it as well for what is written after reloading, before anybody is back', async () => {
+  let saved: string | null = null;
+  const memory: ChatMemory = {
+    load: () => saved,
+    save: (text) => {
+      saved = text;
+    },
+  };
+  const [channel] = await connect(new ChatLog(memory), new ChatLog());
+  channel.close();
+  const reloaded = new ChatLog(memory);
+  reloaded.send('Ana, sigo contigo');
+  const stranger = new ChatLog();
+  await connect(reloaded, stranger, ['tech', 'another-person']);
+  expect(texts(stranger)).toEqual([]);
+});
+
+it('gives whoever arrives first what was written before anybody came, and nobody else', async () => {
   const customer = new ChatLog();
   customer.send('Hola, ya estoy aquí');
+  // They arrive, and are gone before receiving it.
+  const [a, b] = channelPair();
+  b.held = true;
+  a.held = true;
+  customer.attach({ channel: a, visit: 'first' });
+  a.close();
+  const second = new ChatLog();
+  await connect(second, customer, ['second', 'ana']);
+  expect(texts(second)).toEqual([]);
+
+  const early = new ChatLog();
+  early.send('Buenos días');
   const technician = new ChatLog();
-  await connect(technician, customer);
-  expect(texts(technician)).toEqual(['Hola, ya estoy aquí']);
+  await connect(technician, early);
+  expect(texts(technician)).toEqual(['Buenos días']);
 });
 
 it('survives reloading the page, and ignores a damaged copy', async () => {
@@ -129,7 +158,7 @@ it('survives reloading the page, and ignores a damaged copy', async () => {
   await settle();
   expect(texts(reloaded)).toEqual(['Primero', 'Segundo']);
 
-  saved = '[{"id":1},"x",null]';
+  saved = '{"visit":7,"entries":[{"id":1},"x",null]}';
   expect(new ChatLog(memory).getState().entries).toEqual([]);
   saved = '{broken';
   expect(new ChatLog(memory).getState().entries).toEqual([]);
