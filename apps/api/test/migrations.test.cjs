@@ -3,8 +3,10 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { listSessionsResponseSchema } = require('@lume/protocol');
 const { PrismaClient } = require('@prisma/client');
 
+const { contents, passOf, startApi } = require('./support/api.cjs');
 const { apiDir, createDatabase, prisma } = require('./support/database.cjs');
 
 const inProduction = [
@@ -54,15 +56,15 @@ test('existing data survives the new migrations, and the old version keeps writi
 
   await prisma(database.url, 'migrate', 'deploy');
 
-  const people = await db.user.findMany({ orderBy: { id: 'asc' } });
+  const people = await db.user.findMany({ orderBy: { email: 'asc' } });
   assert.deepEqual(
-    people.map(({ id, role, joinedAt }) => [id, role, joinedAt]),
+    people.map(({ email, role, joinedAt }) => [email.split('@')[0], role, joinedAt]),
     [
-      ['a-late', 'TECHNICIAN', null],
       ['alone', null, null],
-      ['b-twin-1', 'OWNER', null],
-      ['b-twin-2', 'TECHNICIAN', null],
-      ['z-first', 'OWNER', null],
+      ['first', 'OWNER', null],
+      ['late', 'TECHNICIAN', null],
+      ['twin1', 'OWNER', null],
+      ['twin2', 'TECHNICIAN', null],
     ],
     'nobody knows since when they are there',
   );
@@ -70,7 +72,12 @@ test('existing data survives the new migrations, and the old version keeps writi
     people.every(({ guest }) => guest === false),
     'everybody who was here has an account',
   );
+  const [alone, first, late] = people.map(({ id }) => id);
   const sessions = await db.session.findMany({ orderBy: { id: 'asc' } });
+  assert.deepEqual(
+    sessions.map(({ hostUserId }) => hostUserId),
+    [alone, first],
+  );
   assert.deepEqual(
     sessions.map(({ id, code, clientName, status, source, outcome, rating, hostName }) => [
       id,
@@ -90,29 +97,76 @@ test('existing data survives the new migrations, and the old version keeps writi
 
   // While both versions run, the old one opens sessions and companies in the way it knows.
   await db.$executeRaw`INSERT INTO "Session" ("id", "code", "hostUserId", "expiresAt", "updatedAt")
-    VALUES ('s-3', 'CCCCC', 'alone', now(), now())`;
+    VALUES ('s-3', 'CCCCC', ${alone}, now(), now())`;
   await db.$executeRaw`INSERT INTO "Organization" ("id", "name", "slug", "updatedAt")
     VALUES ('org-c', 'Empresa C', 'empresa-c', now())`;
-  await db.$executeRaw`UPDATE "User" SET "organizationId" = 'org-c' WHERE "id" = 'alone'`;
+  await db.$executeRaw`UPDATE "User" SET "organizationId" = 'org-c' WHERE "id" = ${alone}`;
   await db.$executeRaw`INSERT INTO "User" ("id", "email", "updatedAt", "organizationId")
     VALUES ('late-c', 'late-c@example.invalid', now(), 'org-c')`;
   const place = async (id) => {
     const { role, joinedAt } = await db.user.findUnique({ where: { id } });
     return { role, joined: joinedAt && Math.abs(Date.now() - joinedAt) < 60_000 };
   };
-  assert.deepEqual(await place('alone'), { role: 'OWNER', joined: true });
+  assert.deepEqual(await place(alone), { role: 'OWNER', joined: true });
   assert.deepEqual(await place('late-c'), { role: 'TECHNICIAN', joined: true });
   // Changing something else, as the old profile page does, leaves both alone.
-  await db.$executeRaw`UPDATE "User" SET "name" = 'Ana' WHERE "id" IN ('alone', 'a-late')`;
-  await db.user.update({ where: { id: 'a-late' }, data: { role: 'ADMIN' } });
-  assert.deepEqual(await place('alone'), { role: 'OWNER', joined: true });
-  assert.deepEqual(await place('a-late'), { role: 'ADMIN', joined: null });
-  await db.$executeRaw`UPDATE "User" SET "organizationId" = NULL WHERE "id" = 'alone'`;
-  assert.deepEqual(await place('alone'), { role: null, joined: null });
+  await db.$executeRaw`UPDATE "User" SET "name" = 'Ana' WHERE "id" IN (${alone}, ${late})`;
+  await db.user.update({ where: { id: late }, data: { role: 'ADMIN' } });
+  assert.deepEqual(await place(alone), { role: 'OWNER', joined: true });
+  assert.deepEqual(await place(late), { role: 'ADMIN', joined: null });
+  await db.$executeRaw`UPDATE "User" SET "organizationId" = NULL WHERE "id" = ${alone}`;
+  assert.deepEqual(await place(alone), { role: null, joined: null });
 
   const invalid =
     await db.$queryRaw`SELECT indexrelid::regclass::text FROM pg_index WHERE NOT indisvalid`;
   assert.deepEqual(invalid, [], 'every index was finished');
+});
+
+test('whoever was already here keeps their history, under an id that says nothing', async (t) => {
+  const database = await createDatabase({ migrated: false });
+  let api;
+  t.after(async () => {
+    await api?.stop();
+    await database.drop();
+  });
+  await prisma(database.url, 'migrate', 'deploy', '--schema', await schemaOfProduction(t));
+  // As the version from before wrote them.
+  await database.run(`INSERT INTO "Organization" ("id", "name", "slug", "updatedAt")
+    VALUES ('cmjz0v3k80000qz7h3xw2e5r9', 'La de siempre', 'la-de-siempre', now())`);
+  await database.run(`INSERT INTO "User" ("id", "email", "name", "updatedAt", "organizationId") VALUES
+    ('cmjz0v3k80001qz7h3xw2e5r9', 'ana@example.invalid', 'Ana', now(), 'cmjz0v3k80000qz7h3xw2e5r9'),
+    ('cmjz0v3k80002qz7h3xw2e5r9', 'luis@example.invalid', 'Luis', now(), NULL)`);
+  await database.run(`INSERT INTO "Session"
+    ("id", "code", "status", "hostUserId", "organizationId", "createdAt", "expiresAt", "updatedAt") VALUES
+    ('cmjz0v3k80003qz7h3xw2e5r9', 'AAAAA', 'ENDED', 'cmjz0v3k80001qz7h3xw2e5r9',
+      'cmjz0v3k80000qz7h3xw2e5r9', '2026-11-02', now(), now()),
+    ('cmjz0v3k80004qz7h3xw2e5r9', 'BBBBB', 'ENDED', 'cmjz0v3k80002qz7h3xw2e5r9',
+      NULL, '2026-11-01', now(), now())`);
+  await prisma(database.url, 'migrate', 'deploy');
+
+  api = await startApi({ database });
+  const [ana, luis] = [
+    await api.signIn('ana@example.invalid'),
+    await api.signIn('luis@example.invalid'),
+  ];
+  const historyOf = async ({ token }) => {
+    const { sessions } = await api.get('/sessions?mine=true', {
+      token,
+      schema: listSessionsResponseSchema,
+    });
+    return sessions.map(({ code, hostUserId, hostName }) => [code, hostUserId, hostName]);
+  };
+  assert.deepEqual(await historyOf(ana), [['AAAAA', ana.user.id, 'Ana']]);
+  assert.deepEqual(await historyOf(luis), [['BBBBB', luis.user.id, 'Luis']]);
+  assert.deepEqual([ana.user.role, luis.user.role], ['OWNER', null]);
+
+  // A program that names them cannot tell them from somebody it has just brought.
+  const program = await api.connected();
+  const named = await api.openFrom(program);
+  const shape = /^c[0-9a-f]{24}$/;
+  for (const id of [contents(passOf(named)).sub, ana.user.id, luis.user.id]) {
+    assert.match(id, shape);
+  }
 });
 
 test('the migrations and the Prisma schema describe the same database', async (t) => {
