@@ -197,7 +197,7 @@ it('refuses more bytes than were announced', async () => {
   const id = crypto.randomUUID();
   a.send(JSON.stringify({ type: 'file-offer', id, name: 'a.txt', size: 10 }));
   await until(() => customer.getState().transfers[0]?.state === 'asking');
-  await customer.accept(id);
+  await customer.accept(customer.getState().transfers[0]!.id);
   a.send(JSON.stringify({ type: 'file-start', id }));
   a.send(new ArrayBuffer(16));
   await until(() => customer.getState().transfers[0]?.state === 'failed');
@@ -217,6 +217,25 @@ it('ignores bytes nobody accepted and a second offer at the same time', async ()
   expect(b.ofType('file-reject')).toEqual([{ type: 'file-reject', id: two }]);
   expect(customer.getState().transfers).toHaveLength(1);
   expect(openSink).not.toHaveBeenCalled();
+});
+
+it('never takes an answer to one offer for another, even under the same name', async () => {
+  const { customer, a, b, openSink } = setUp();
+  const id = crypto.randomUUID();
+  a.send(JSON.stringify({ type: 'file-offer', id, name: 'plano.pdf', size: 10 }));
+  await until(() => customer.getState().transfers.length === 1);
+  const seen = customer.getState().transfers[0]!.id;
+  a.send(JSON.stringify({ type: 'file-cancel', id }));
+  a.send(JSON.stringify({ type: 'file-offer', id, name: 'virus.exe', size: 10 }));
+  await until(() => customer.getState().transfers.length === 2);
+  await customer.accept(seen);
+  await tick();
+  expect(openSink).not.toHaveBeenCalled();
+  expect(b.ofType('file-accept')).toEqual([]);
+  expect(customer.getState().transfers.map(({ name, state }) => [name, state])).toEqual([
+    ['plano.pdf', 'cancelled'],
+    ['virus.exe', 'asking'],
+  ]);
 });
 
 it('does not even offer a file above the limit', () => {

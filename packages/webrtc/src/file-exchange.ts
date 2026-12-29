@@ -21,6 +21,7 @@ export interface FileSink {
 }
 
 export interface Transfer {
+  /** Ours. The sender's name for the file never reaches the interface. */
   id: string;
   direction: 'out' | 'in';
   name: string;
@@ -52,6 +53,8 @@ interface Outgoing {
 }
 interface Incoming {
   id: string;
+  /** What the sender calls it. */
+  wireId: string;
   size: number;
   sink: FileSink;
   started: boolean;
@@ -79,6 +82,8 @@ export class FileExchange extends Observable<
   private channel: RTCDataChannel | null = null;
   private unlisten = (): void => undefined;
   private readonly sources = new Map<string, File>();
+  /** The sender's name for the file being offered or received. */
+  private readonly wireIds = new Map<string, string>();
   private outgoing: Outgoing | null = null;
   private incoming: Incoming | null = null;
   private wake = (): void => undefined;
@@ -198,8 +203,10 @@ export class FileExchange extends Observable<
       await sink.cancel().catch(() => undefined);
       return;
     }
+    const wireId = this.wireId(id);
     this.incoming = {
       id,
+      wireId,
       size: transfer.size,
       sink,
       started: false,
@@ -208,14 +215,14 @@ export class FileExchange extends Observable<
       acknowledged: 0,
       tail: Promise.resolve(),
     };
-    this.send({ type: 'file-accept', id });
+    this.send({ type: 'file-accept', id: wireId });
   }
 
   decline(id: string): void {
     const transfer = this.find(id);
     if (transfer?.direction === 'in' && transfer.state === 'asking') {
       this.change(id, { state: 'declined' });
-      this.send({ type: 'file-reject', id });
+      this.send({ type: 'file-reject', id: this.wireId(id) });
     }
   }
 
@@ -226,7 +233,7 @@ export class FileExchange extends Observable<
       return;
     }
     if (transfer.state !== 'queued') {
-      this.send({ type: 'file-cancel', id });
+      this.send({ type: 'file-cancel', id: this.wireId(id) });
     }
     this.close(id, { state: 'cancelled' });
   }
@@ -272,7 +279,7 @@ export class FileExchange extends Observable<
         }
         break;
       case 'file-start':
-        if (incoming?.id === message.id) {
+        if (incoming?.wireId === message.id) {
           incoming.started = true;
         } else if (incoming) {
           incoming.started = false;
@@ -289,7 +296,7 @@ export class FileExchange extends Observable<
         }
         break;
       case 'file-end':
-        if (incoming?.id === message.id) {
+        if (incoming?.wireId === message.id) {
           void this.complete(incoming);
         }
         break;
@@ -316,12 +323,15 @@ export class FileExchange extends Observable<
     const busy = this.getState().transfers.some(
       ({ direction, state }) => direction === 'in' && (state === 'asking' || state === 'moving'),
     );
-    if (busy || this.find(message.id)?.state === 'done') {
+    if (busy) {
       this.send({ type: 'file-reject', id: message.id });
       return;
     }
+    // A new name for every offer: an answer given to one can never reach another.
+    const id = crypto.randomUUID();
+    this.wireIds.set(id, message.id);
     const transfer: Transfer = {
-      id: message.id,
+      id,
       direction: 'in',
       name: safeFileName(message.name),
       size: message.size,
@@ -360,7 +370,7 @@ export class FileExchange extends Observable<
         ) {
           incoming.acknowledged = incoming.written;
           this.change(incoming.id, { moved: incoming.written });
-          this.send({ type: 'file-ack', id: incoming.id, received: incoming.written });
+          this.send({ type: 'file-ack', id: incoming.wireId, received: incoming.written });
         }
       })
       .catch(() => {
@@ -386,7 +396,7 @@ export class FileExchange extends Observable<
       return;
     }
     this.incoming = null;
-    this.send({ type: 'file-done', id: incoming.id });
+    this.send({ type: 'file-done', id: incoming.wireId });
     this.change(incoming.id, { state: 'done', moved: incoming.size });
     this.emitFinished(incoming.id);
   }
@@ -432,14 +442,19 @@ export class FileExchange extends Observable<
 
   /** Something went wrong here. The other end is told. */
   private fail(id: string, reason: FileFailure): void {
-    this.send({ type: 'file-failed', id, reason });
+    this.send({ type: 'file-failed', id: this.wireId(id), reason });
     this.close(id, { state: 'failed', failure: reason });
   }
 
-  private closeFromAfar(id: string, end: Partial<Transfer>): void {
-    const transfer = this.find(id);
-    if (transfer && !isOver(transfer) && transfer.state !== 'queued') {
-      this.close(id, end);
+  private closeFromAfar(wireId: string, end: Partial<Transfer>): void {
+    const transfer = this.getState().transfers.find(
+      (candidate) =>
+        this.wireId(candidate.id) === wireId &&
+        !isOver(candidate) &&
+        candidate.state !== 'queued',
+    );
+    if (transfer) {
+      this.close(transfer.id, end);
     }
   }
 
@@ -472,10 +487,12 @@ export class FileExchange extends Observable<
     return this.getState().transfers.find((transfer) => transfer.id === id);
   }
 
-  /** A file sent again takes the place of the attempt that did not get there. */
+  private wireId(id: string): string {
+    return this.wireIds.get(id) ?? id;
+  }
+
   private add(transfer: Transfer): void {
-    const others = this.getState().transfers.filter(({ id }) => id !== transfer.id);
-    this.update({ transfers: [...others, transfer] });
+    this.update({ transfers: [...this.getState().transfers, transfer] });
   }
 
   private change(id: string, change: Partial<Transfer>): void {

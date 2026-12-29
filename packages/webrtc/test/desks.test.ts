@@ -53,10 +53,14 @@ async function grant(
   desks.technician.ask(kind);
   await settle();
   expect(desks.customer.getState().question?.kind).toBe(kind);
-  await desks.customer.allow();
+  await desks.customer.allow(desks.customer.getState().question!.id);
   await settle();
   expect(desks.technician.getState().permissions[kind]).toBe('granted');
 }
+
+/** As the interface does it: the answer names the question on screen. */
+const allow = (desk: CustomerDesk) => desk.allow(desk.getState().question?.id ?? 'none');
+const deny = (desk: CustomerDesk) => desk.deny(desk.getState().question?.id ?? 'none');
 
 let now = 1_000;
 beforeEach(() => {
@@ -89,7 +93,7 @@ describe('asking and answering', () => {
     expect(technician.getState().permissions.control).toBe('asked');
     expect(technician.act(click)).toBe(false);
     expect(tools.allowControl).not.toHaveBeenCalled();
-    await customer.allow();
+    await allow(customer);
     await settle();
     expect(technician.act(click)).toBe(true);
     await settle();
@@ -112,7 +116,7 @@ describe('asking and answering', () => {
     await settle();
     technician.ask('record');
     await settle();
-    customer.deny();
+    deny(customer);
     await settle();
     expect(denied).toHaveBeenCalledWith({ kind: 'record' });
     expect(technician.getState().permissions.record).toBe('none');
@@ -150,10 +154,42 @@ describe('asking and answering', () => {
     technician.ask('record');
     await settle();
     expect(customer.getState().question?.kind).toBe('control');
-    customer.deny();
+    deny(customer);
     expect(customer.getState().question?.kind).toBe('record');
-    await customer.allow();
+    await allow(customer);
     expect(customer.getState().active).toEqual(['record']);
+  });
+
+  it('never takes an answer to one question for another', async () => {
+    const { tools } = fakeTools();
+    const { technician, customer } = setUp(twoMonitors(tools));
+    await settle();
+    technician.ask('capture');
+    await settle();
+    const seen = customer.getState().question!.id;
+    // The question changes while the customer's finger is on its way to the button.
+    technician.stop('capture');
+    technician.ask('control');
+    await settle();
+    expect(customer.getState().question?.kind).toBe('control');
+    await customer.allow(seen);
+    await settle();
+    expect(tools.allowControl).not.toHaveBeenCalled();
+    expect(technician.getState().permissions.control).toBe('asked');
+  });
+
+  it('answers a repeated question name with a refusal', async () => {
+    const { tools } = fakeTools();
+    const { technician, customer, a, b } = setUp(twoMonitors(tools));
+    await settle();
+    technician.ask('capture');
+    await settle();
+    const { id } = customer.getState().question!;
+    technician.stop('capture');
+    a.send(JSON.stringify({ type: 'request', kind: 'control', id }));
+    await settle();
+    expect(customer.getState().question).toBeNull();
+    expect(b.ofType('decision').at(-1)).toMatchObject({ kind: 'control', id, allow: false });
   });
 
   it('withdraws the question when the technician changes their mind', async () => {
@@ -180,7 +216,7 @@ describe('asking and answering', () => {
     await settle();
     technician.ask('control');
     await settle();
-    const allowing = customer.allow();
+    const allowing = allow(customer);
     technician.stop('control');
     await settle();
     finish();
@@ -198,7 +234,7 @@ describe('asking and answering', () => {
     await settle();
     technician.ask('control');
     await settle();
-    await customer.allow();
+    await allow(customer);
     await settle();
     expect(trouble).toHaveBeenCalledWith({ kind: 'control', error: expect.any(Error) as Error });
     expect(technician.getState().permissions.control).toBe('none');
@@ -348,7 +384,7 @@ describe('monitors', () => {
     await settle();
     expect(customer.getState().question).toMatchObject({ display: { title: 'Monitor 2' } });
     expect(tools.switchDisplay).not.toHaveBeenCalled();
-    await customer.allow();
+    await allow(customer);
     await settle();
     expect(tools.switchDisplay).toHaveBeenLastCalledWith(2);
     expect(technician.getState().share?.display).toBe(2);
@@ -373,7 +409,7 @@ describe('monitors', () => {
     await settle();
     technician.askForDisplay(2);
     await settle();
-    await customer.allow();
+    await allow(customer);
     customer.setShare(twoMonitors(tools));
     await settle();
     technician.askForDisplay(2);
@@ -451,7 +487,7 @@ describe('with an application from before', () => {
     const id = crypto.randomUUID();
     a.send(JSON.stringify({ type: 'request', kind: 'control', id }));
     await settle();
-    await customer.allow();
+    await allow(customer);
     a.send(JSON.stringify({ type: 'input', id, input: click }));
     await settle();
     expect(done).toHaveLength(1);

@@ -71,6 +71,44 @@ it('never hands somebody else what was written for the person before', async () 
   expect(technician.getState().entries.at(-1)?.status).toBe('lost');
 });
 
+it('remembers who each message was for, also after reloading and with an older service', async () => {
+  let saved: string | null = null;
+  const memory: ChatMemory = {
+    load: () => saved,
+    save: (text) => {
+      saved = text;
+    },
+  };
+  const technician = new ChatLog(memory);
+  const [channel] = await connect(technician, new ChatLog());
+  channel.close();
+  technician.send('Solo para Ana');
+
+  const reloaded = new ChatLog(memory);
+  const stranger = new ChatLog();
+  await connect(reloaded, stranger, ['tech', 'another-person']);
+  expect(texts(stranger)).toEqual([]);
+  expect(reloaded.getState().entries.at(-1)?.status).toBe('lost');
+
+  const [again] = await connect(reloaded, stranger, ['tech', 'another-person']);
+  again.close();
+  reloaded.send('Tampoco para un desconocido');
+  const [a, b] = channelPair();
+  const unnamed = new ChatLog();
+  reloaded.attach({ channel: a, visit: null });
+  unnamed.attach({ channel: b, visit: null });
+  await settle();
+  expect(texts(unnamed)).toEqual([]);
+});
+
+it('gives whoever arrives first what was written before anybody came', async () => {
+  const customer = new ChatLog();
+  customer.send('Hola, ya estoy aquí');
+  const technician = new ChatLog();
+  await connect(technician, customer);
+  expect(texts(technician)).toEqual(['Hola, ya estoy aquí']);
+});
+
 it('survives reloading the page, and ignores a damaged copy', async () => {
   let saved: string | null = null;
   const memory: ChatMemory = {

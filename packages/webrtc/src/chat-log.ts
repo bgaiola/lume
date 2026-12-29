@@ -10,6 +10,8 @@ export interface ChatEntry {
   at: number;
   /** For own messages. `lost`: the person it was written for left without receiving it. */
   status: 'sending' | 'delivered' | 'lost';
+  /** Who it was written for. Absent when nobody had arrived yet. */
+  to?: string;
 }
 
 export interface ChatState {
@@ -26,6 +28,8 @@ export interface ChatMemory {
 }
 
 const historyLimit = 300;
+/** An older service does not say who arrived. It equals nobody, not even itself. */
+const unknownVisit = '?';
 const answerLimitMs = 6_000;
 const typingShownMs = 4_000;
 const typingEveryMs = 2_500;
@@ -48,11 +52,14 @@ export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
 
   attach({ channel, visit }: PeerChannel): void {
     this.detach();
-    if (this.visit && visit && visit !== this.visit) {
-      // Somebody else is there now. What was meant for the previous person stays here.
-      this.change((entry) => (entry.status === 'sending' ? { ...entry, status: 'lost' } : entry));
-    }
-    this.visit = visit ?? this.visit;
+    // What was meant for one person never goes to another. Without a name to
+    // compare, whoever arrives counts as somebody else.
+    this.change((entry) =>
+      entry.status === 'sending' && entry.to !== undefined && entry.to !== visit
+        ? { ...entry, status: 'lost' }
+        : entry,
+    );
+    this.visit = visit ?? unknownVisit;
     this.channel = channel;
 
     const greet = () => {
@@ -103,6 +110,7 @@ export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
       text: trimmed,
       at: Date.now(),
       status: 'sending',
+      ...(this.visit ? { to: this.visit } : {}),
     };
     this.append(entry);
     if (this.getState().status === 'ready') {

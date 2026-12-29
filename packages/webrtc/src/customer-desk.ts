@@ -71,6 +71,8 @@ export interface CustomerDeskOptions {
 }
 
 const actionLimit = 64;
+/** Far more than anybody asks in a session. */
+const questionLimit = 2_000;
 /** An action that took longer than this to arrive was meant for another moment. */
 const lateMs = 2_500;
 
@@ -96,6 +98,8 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   private frame: CaptureFrameState | null = null;
   private readonly grants = new Map<AssistanceKind, string>();
   private questions: Question[] = [];
+  /** Names already used by a question. Each one gets a single answer. */
+  private readonly asked = new Set<string>();
   /** Monitors the customer has agreed to show since they started sharing. */
   private readonly shownDisplays = new Set<number>();
   private actions: { id: string; input: ManualInput }[] = [];
@@ -160,10 +164,14 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     this.send({ type: 'frame', state });
   }
 
-  async allow(): Promise<void> {
+  /**
+   * Say yes to the question with this `id`, the one that was on screen. A
+   * different one may have taken its place while the finger was on its way.
+   */
+  async allow(id: string): Promise<void> {
     const [question] = this.questions;
     const { channel, share } = this;
-    if (!question || !channel || this.getState().deciding) {
+    if (question?.id !== id || !channel || this.getState().deciding) {
       return;
     }
     this.update({ deciding: true });
@@ -188,9 +196,9 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     this.answer(question, allow);
   }
 
-  deny(): void {
+  deny(id: string): void {
     const [question] = this.questions;
-    if (question && !this.getState().deciding) {
+    if (question?.id === id && !this.getState().deciding) {
       this.answer(question, false);
     }
   }
@@ -299,10 +307,16 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   }: Extract<AssistanceMessage, { type: 'request' }>): void {
     const refuse = () => this.send({ type: 'decision', kind, id, allow: false });
     // Something this version cannot do is refused before anybody is asked.
-    if (!this.offers(kind) || this.questions.some((question) => question.kind === kind)) {
+    if (
+      !this.offers(kind) ||
+      this.asked.has(id) ||
+      this.asked.size >= questionLimit ||
+      this.questions.some((question) => question.kind === kind)
+    ) {
       refuse();
       return;
     }
+    this.asked.add(id);
     if (kind !== 'display') {
       if (this.grants.has(kind)) {
         refuse();
