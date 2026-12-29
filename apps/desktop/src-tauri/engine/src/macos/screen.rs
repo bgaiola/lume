@@ -12,13 +12,15 @@ use objc2_core_graphics::{
     kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID, CGDisplayBounds,
     CGDisplayCopyDisplayMode, CGDisplayIsAsleep, CGDisplayMode, CGError, CGEvent,
     CGGetActiveDisplayList, CGMainDisplayID, CGRectMakeWithDictionaryRepresentation,
-    CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGSessionCopyCurrentDictionary, CGWindowListCopyWindowInfo,
+    CGWindowListCreateDescriptionFromArray, CGWindowListOption,
 };
 use objc2_foundation::{ns_string, NSNumber};
 use std::{
     collections::{HashMap, HashSet},
     ffi::{c_void, CStr},
     mem::transmute,
+    ptr::null,
     sync::OnceLock,
 };
 
@@ -168,10 +170,7 @@ impl Row {
 }
 
 /// From front to back.
-fn rows(which: CGWindowListOption, window: u32) -> Vec<Row> {
-    let Some(list) = CGWindowListCopyWindowInfo(which, window) else {
-        return Vec::new();
-    };
+fn read(list: CFRetained<CFArray>) -> Vec<Row> {
     // SAFETY: it is a list of dictionaries, and every key is a text.
     let list = unsafe { CFRetained::cast_unchecked::<CFArray<Entry>>(list) };
     list.iter().filter_map(|entry| row(&entry)).collect()
@@ -209,13 +208,22 @@ fn row(entry: &Entry) -> Option<Row> {
         })
     }
 }
-/// Nothing when the window does not exist any more.
+/// Also when it is minimised or in another space. Nothing when it does not exist any more.
 pub(super) fn window(number: u32) -> Option<Row> {
-    let rows = rows(CGWindowListOption::OptionIncludingWindow, number);
-    rows.into_iter().find(|row| row.number == number)
+    let same = |list| read(list).into_iter().find(|row| row.number == number);
+    // The list has the numbers themselves, where others have pointers.
+    let mut numbers = [number as usize as *const c_void];
+    // SAFETY: there is one, and nobody follows it.
+    let described = unsafe {
+        let numbers = CFArray::new(None, numbers.as_mut_ptr(), 1, null());
+        CGWindowListCreateDescriptionFromArray(numbers.as_deref())
+    };
+    let all = || CGWindowListCopyWindowInfo(CGWindowListOption::OptionAll, 0);
+    described.and_then(same).or_else(|| all().and_then(same))
 }
 fn shown() -> Vec<Row> {
-    let mut rows = rows(CGWindowListOption::OptionOnScreenOnly, 0);
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0);
+    let mut rows = list.map_or_else(Vec::new, read);
     let badges: Vec<u32> = rows
         .iter()
         .enumerate()

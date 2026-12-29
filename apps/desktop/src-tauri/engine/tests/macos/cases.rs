@@ -244,6 +244,20 @@ impl Board {
         lock(&self.heard).clear();
         assert_eq!(heard, expected);
     }
+    /// The system can join two turns of the wheel that come together.
+    #[track_caller]
+    fn rolls(&self, expected: (f64, f64)) {
+        let turned = || {
+            let heard = self.heard();
+            let turns = heard.iter().filter_map(|line| {
+                let (x, y) = line.strip_prefix("wheel ")?.split_once(' ')?;
+                Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
+            });
+            turns.fold((0.0, 0.0), |sum, turn| (sum.0 + turn.0, sum.1 + turn.1))
+        };
+        until("the turn of the wheel", || turned() == expected);
+        lock(&self.heard).clear();
+    }
     #[track_caller]
     fn hears_nothing(&self) {
         thread::sleep(Duration::from_millis(300));
@@ -431,9 +445,9 @@ fn a_real_window_is_seen_and_controlled() {
     ]);
 
     technician.does(wheel(screen, place, 0, 2));
-    board.hears(&["wheel 0 -3", "wheel 0 -3"]);
+    board.rolls((0.0, -6.0));
     technician.does(wheel(screen, place, -1, 0));
-    board.hears(&["wheel 3 0"]);
+    board.rolls((3.0, 0.0));
 }
 
 fn keys_go_to_the_program_in_front() {
@@ -612,6 +626,7 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
 
     board.tell("minimise");
     until("a pause", || mac.frame(0).kind == 0);
+    println!("Minimised: {}", system::knows(shared.id));
     thread::sleep(Duration::from_secs(4));
     assert_eq!(mac.frame(0).kind, 0);
     board.tell("restore");
@@ -625,6 +640,8 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
             .is_some_and(|area| area.width == mac.screen.width)
     });
     thread::sleep(Duration::from_secs(1));
+    println!("In the whole screen: {}", system::knows(shared.id));
+    system::describe();
     let technician = mac.technician();
     lock(&board.heard).clear();
     let area = mac.engine.shared_area().unwrap();
