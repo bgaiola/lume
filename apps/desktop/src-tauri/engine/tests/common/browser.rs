@@ -136,9 +136,14 @@ impl Drop for Browser {
     }
 }
 
-/// Writes in each browser, first with its window shared and then with the whole monitor. `then`: what
-/// this system does apart, with the places of the text and of the password.
-pub fn try_all(viewer: &Viewer, then: impl Fn(&Browser, &Technician, Rect, [(i32, i32); 2])) {
+/// Writes in each browser, first with its window shared and then with the whole monitor. `bring`: puts a
+/// program in front, where the system does not do it. `then`: what this system does apart, with the places
+/// of the text and of the password.
+pub fn try_all(
+    viewer: &Viewer,
+    bring: impl Fn(u32),
+    then: impl Fn(&Browser, &Technician, Rect, [(i32, i32); 2]),
+) {
     let installed = installed();
     if installed.is_empty() {
         println!("SKIPPED: there is no browser to try");
@@ -150,7 +155,10 @@ pub fn try_all(viewer: &Viewer, then: impl Fn(&Browser, &Technician, Rect, [(i32
             .engine
             .begin_share(true, SESSION, browser.window)
             .unwrap();
-        until("the browser in front", || viewer.frame(0).kind == 1);
+        until("the browser in front", || {
+            bring(browser.child.id());
+            viewer.frame(0).kind == 1
+        });
         let technician = viewer.control();
         let area = viewer.engine.shared_area().unwrap();
         let down = |part: u32| {

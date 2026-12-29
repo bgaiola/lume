@@ -207,6 +207,10 @@ impl Computer {
         let pointer = self.x.query_pointer(self.root).unwrap().reply().unwrap();
         ((pointer.root_x.into(), pointer.root_y.into()), pointer.mask)
     }
+    /// With a button down, the window manager can hold the mouse for a moment.
+    fn pointer_ends(&self, place: (i32, i32), held: KeyButMask) {
+        until("the pointer there", || self.pointer() == (place, held));
+    }
     fn move_pointer(&self, (x, y): (i32, i32)) {
         self.x
             .xtest_fake_input(6, 0, CURRENT_TIME, self.root, x as i16, y as i16, 0)
@@ -685,9 +689,9 @@ fn the_windows_of_lume_are_out_of_reach() {
     technician.does(down(LEFT, outside, &[]));
     technician.does(go(LEFT, (120, 460)));
     technician.does(go(LEFT, inside));
-    assert_eq!(computer.pointer().0, (120, 460));
+    computer.pointer_ends((120, 460), KeyButMask::BUTTON1);
     technician.does(up(LEFT, inside));
-    assert_eq!(computer.pointer(), ((120, 460), KeyButMask::from(0u16)));
+    computer.pointer_ends((120, 460), KeyButMask::default());
     assert_eq!(computer.received(), Vec::<&str>::new());
 
     // A dialog of another program that depends on Lume, like the one to choose a file.
@@ -970,7 +974,7 @@ fn browsers_are_controlled_too() {
     let Some(computer) = Computer::start("1280x1024x24") else {
         return;
     };
-    browser::try_all(&computer, |_, _, _, _| {});
+    browser::try_all(&computer, |_| {}, |_, _, _, _| {});
 }
 
 #[test]
@@ -1068,9 +1072,9 @@ fn a_drag_is_not_a_way_out_of_the_shared_window() {
     // What began inside can pass over it and end there.
     technician.does(down(area, inside, &[]));
     technician.does(go(area, over));
-    assert_eq!(computer.pointer().0, over);
+    computer.pointer_ends(over, KeyButMask::BUTTON1);
     technician.does(up(area, over));
-    assert_eq!(computer.pointer(), (over, KeyButMask::from(0u16)));
+    computer.pointer_ends(over, KeyButMask::default());
     computer.x.destroy_window(notice).unwrap();
 }
 

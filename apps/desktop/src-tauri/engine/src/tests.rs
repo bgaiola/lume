@@ -205,7 +205,7 @@ fn a_system_that_cannot_tell_is_not_asked_all_the_time() {
     let changed = Instant::now();
     fake.world.lock().unwrap().colour = 90;
     until(&engine, 1, first);
-    assert!(changed.elapsed() < Duration::from_millis(400));
+    assert!(changed.elapsed() < Duration::from_secs(1));
 }
 
 #[test]

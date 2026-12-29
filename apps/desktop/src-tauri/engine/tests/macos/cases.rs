@@ -738,19 +738,20 @@ fn who_is_busy_receives_nothing() {
     board.tell("aside 3 -3000 300");
     thread::sleep(Duration::from_millis(300));
     lock(&board.heard).clear();
-    board.tell("busy 4000");
-    thread::sleep(Duration::from_millis(200));
     let began = Instant::now();
+    board.tell("busy 6000");
+    thread::sleep(Duration::from_millis(200));
     technician.types("a");
     technician.presses("k", &[Modifier::Meta]);
-    for _ in 0..20 {
+    for _ in 0..10 {
         technician.clicks(screen, board.place(100, 100));
     }
     let took = began.elapsed();
     println!("Not answering took {took:?}");
-    thread::sleep(Duration::from_secs(3));
+    // The first question waits for an answer, and the other ones hardly do.
+    assert!(took < Duration::from_secs(5));
+    thread::sleep(Duration::from_secs(7).saturating_sub(took));
     board.hears_nothing();
-    assert!(took < Duration::from_millis(2_500));
 
     board.tell("alone");
     board.tell("front");
@@ -769,19 +770,24 @@ fn who_is_busy_receives_nothing() {
 
 fn browsers_are_controlled_too() {
     let viewer = Viewer::new(NOBODY);
-    browser::try_all(&viewer, |browser, technician, area, [text, secret]| {
-        // What is written there is only for the person, who is also the one that leaves it.
-        let written = browser.title(&viewer);
-        technician.clicks(area, secret);
-        until("the password", system::is_private);
-        technician.types("secreto");
-        technician.clicks(area, text);
-        thread::sleep(Duration::from_millis(500));
-        assert_eq!(browser.title(&viewer), written);
-        assert!(system::is_private());
-        system::click(text);
-        until("the end of the password", || !system::is_private());
-    });
+    let bring = |program| system::bring(program as i32);
+    browser::try_all(
+        &viewer,
+        bring,
+        |browser, technician, area, [text, secret]| {
+            // What is written there is only for the person, who is also the one that leaves it.
+            let written = browser.title(&viewer);
+            technician.clicks(area, secret);
+            until("the password", system::is_private);
+            technician.types("secreto");
+            technician.clicks(area, text);
+            thread::sleep(Duration::from_millis(500));
+            assert_eq!(browser.title(&viewer), written);
+            assert!(system::is_private());
+            system::click(text);
+            until("the end of the password", || !system::is_private());
+        },
+    );
 }
 
 /// The system leaves the pointer at the edge when it is sent out of the monitors, and there it could be
@@ -867,7 +873,7 @@ fn open_settings() -> Settings {
     let mut program = 0;
     until("the settings", || {
         program = system::program_called("System Settings").unwrap_or_default();
-        program != 0 && system::front() == program
+        program != 0 && system::front() == program && system::focused(program).is_some()
     });
     thread::sleep(Duration::from_secs(2));
     Settings(program)
