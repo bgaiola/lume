@@ -22,6 +22,7 @@ import { TokensService } from './tokens.service';
 
 /** Who is asking, once the guard has let them through. */
 export type Caller =
+  /** Without a sign-in when what they have is the link of one session. */
   | { kind: 'person'; user: AuthenticatedUser; signInId: string | null }
   | { kind: 'customer'; sessionId: string };
 

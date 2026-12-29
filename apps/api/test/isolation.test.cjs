@@ -158,6 +158,13 @@ async function company(name) {
       feedback: customer.feedbackToken,
       host: host.hostToken,
       link: (await api.askToEnter(owner.email)).token,
+      // Of the owner, but without the sign-in that could be closed.
+      loose: await api.sign({
+        sub: owner.user.id,
+        email: owner.email,
+        organizationId: owner.organization.id,
+        type: 'access',
+      }),
       apiKey: secret,
     },
     things: {

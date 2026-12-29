@@ -82,7 +82,7 @@ export const accessTokenPayloadSchema = z.object({
   organizationId: cuidSchema.nullable(),
   type: z.literal('access'),
   /** The sign-in this token belongs to. Revoking it stops the token at once. */
-  sid: cuidSchema.optional(),
+  sid: cuidSchema,
 });
 export type AccessTokenPayload = z.infer<typeof accessTokenPayloadSchema>;
 

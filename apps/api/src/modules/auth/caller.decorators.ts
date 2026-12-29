@@ -27,7 +27,7 @@ export const CurrentUser = createParamDecorator(
   },
 );
 
-/** The sign-in the request comes from, or null for a token that names none. */
+/** The sign-in the request comes from, or null for whoever only has the link of a session. */
 export const CurrentSignIn = createParamDecorator(
   (_: unknown, context: ExecutionContext): string | null => {
     const caller = callerOf(context);

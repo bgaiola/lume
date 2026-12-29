@@ -113,27 +113,22 @@ export class AuthController {
 
     const token = bearerToken(req);
     const person = token ? await this.signIns.personOf(token) : null;
-    if (person && !person.signInId) {
-      return this.enter(req, res, person.user.id);
-    }
-    if (person?.signInId) {
-      const renewed = await this.signIns.renew({ id: person.signInId });
-      if (renewed) {
-        if (secret && timingSafeEqualString(digestOf(secret), renewed.digest)) {
-          this.cookie.set(res, secret, renewed.expiresAt);
-        }
-        return renewed.session;
+    const renewed = person && (await this.signIns.renew({ id: person.signInId }));
+    if (renewed) {
+      if (secret && timingSafeEqualString(digestOf(secret), renewed.digest)) {
+        this.cookie.set(res, secret, renewed.expiresAt);
       }
+      return renewed.session;
     }
 
     if (secret) {
       if (!this.cookie.isOurs(req)) {
         throw new ForbiddenException('Origin not allowed');
       }
-      const renewed = await this.signIns.renew({ digest: digestOf(secret) });
-      if (renewed) {
-        this.cookie.set(res, secret, renewed.expiresAt);
-        return renewed.session;
+      const byCookie = await this.signIns.renew({ digest: digestOf(secret) });
+      if (byCookie) {
+        this.cookie.set(res, secret, byCookie.expiresAt);
+        return byCookie.session;
       }
     }
     this.cookie.clear(res);

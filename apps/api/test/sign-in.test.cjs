@@ -260,20 +260,21 @@ test('everybody sees where they are signed in and can close any of it', async ()
   assert.equal((await devices(stranger.token)).length, 1, 'nobody else was signed out');
 });
 
-test('tokens from before sign-ins were kept work until they expire, and can move on', async () => {
+test('a token that names no sign-in is no token, because nobody could close it', async () => {
   const ana = await api.signIn();
-  const old = await api.sign({
-    sub: ana.user.id,
-    email: ana.email,
-    organizationId: null,
-    type: 'access',
-  });
-  assert.deepEqual(await me(old), ana.user);
-  assert.ok((await devices(old)).every(({ current }) => !current));
-  const { body, headers } = await refresh({ token: old, headers: { origin: panel } });
-  assert.ok(contents(body.accessToken).sid, 'from now on it can be revoked');
-  const cookie = headers.get('set-cookie').split(';')[0];
-  await refresh({ cookie, headers: { origin: panel } });
+  const { sid: _sid, iat: _iat, exp: _exp, iss: _iss, ...rest } = contents(ana.token);
+  const loose = await api.sign(rest);
+  await me(loose, { status: 401 });
+  const { headers } = await api.send('POST', '/auth/refresh', { token: loose, status: 401 });
+  assert.match(
+    headers.get('set-cookie'),
+    /^lume_session=; /,
+    'nor is it exchanged for one that does',
+  );
+  assert.equal((await devices(ana.token)).length, 1);
+  // The browser may still have its cookie, and that one is enough.
+  const { body } = await refresh({ token: loose, cookie: ana.cookie, headers: { origin: panel } });
+  assert.equal(contents(body.accessToken).sid, contents(ana.token).sid);
 });
 
 test('another site cannot sign a visitor in with its own link', async () => {

@@ -24,8 +24,7 @@ const useNotedEveryMs = 5 * 60 * 1_000;
 
 export interface SignedInPerson {
   user: AuthenticatedUser;
-  /** Null for tokens from before sign-ins were kept. */
-  signInId: string | null;
+  signInId: string;
 }
 
 export interface OpenSignIn {
@@ -87,12 +86,6 @@ export class SignInsService {
     if (!payload) {
       return null;
     }
-    if (!payload.sid) {
-      const user = await this.prisma.user.findUnique({
-        where: { id: payload.sub, email: payload.email },
-      });
-      return user && { user: toAuthenticatedUser(user), signInId: null };
-    }
     type Row = User &
       Pick<LoginSession, 'lastUsedAt' | 'expiresAt' | 'revokedAt'> & { since: Date };
     const [row] = await this.prisma.$queryRaw<Row[]>`
@@ -143,7 +136,7 @@ export class SignInsService {
     const payload = await this.tokens.read(accessTokenPayloadSchema, token, {
       ignoreExpiration: true,
     });
-    if (payload?.sid) {
+    if (payload) {
       await this.close({ id: payload.sid, userId: payload.sub });
     }
   }

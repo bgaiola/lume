@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
 
-const { contents, newEmail, startApi } = require('./support/api.cjs');
+const { contents, startApi } = require('./support/api.cjs');
 
 /**
  * The applications already installed (0.3.x), asking exactly as they do. They
@@ -53,9 +53,11 @@ test('the customer application joins sending nothing', async () => {
 });
 
 test('the technician application signs in and works with its token alone', async () => {
-  const email = newEmail();
-  // It sends whatever token it still had, even when asking for a new one.
-  const stale = 'an-old-token';
+  const { email, user: known } = await api.signIn();
+  // After the update it still has a token that names no sign-in, and sends it
+  // even when asking for a new one. It is told to sign in, once.
+  const stale = await api.sign({ sub: known.id, email, organizationId: null, type: 'access' });
+  assert.equal((await ask('/auth/me', { token: stale })).status, 401);
   assert.equal((await ask('/auth/magic-link', { body: { email }, token: stale })).status, 200);
   const { token } = api.readAccessMail(api.mail.to(email).at(-1));
   const entered = await ask('/auth/magic-link/callback', { body: { token }, token: stale });
