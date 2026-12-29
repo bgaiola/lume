@@ -70,7 +70,7 @@ jobs:
       - *node
       - *install
       - run: pnpm exec playwright-core install --with-deps chromium
-      - run: node --test scripts/e2e/${{ matrix.suite }}.test.mjs
+      - run: node --test --test-timeout=180000 scripts/e2e/${{ matrix.suite }}.test.mjs
 
   server:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}

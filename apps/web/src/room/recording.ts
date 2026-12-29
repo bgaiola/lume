@@ -32,8 +32,15 @@ export const canRecord = (): boolean => typeof MediaRecorder !== 'undefined';
 const firstSupported = (types: readonly string[]) =>
   types.find((type) => MediaRecorder.isTypeSupported(type));
 
+/** A track of which only some pictures go through. */
+interface Sieve {
+  track: MediaStreamTrack;
+  close(): void;
+}
+
 interface Part {
   recorder: MediaRecorder;
+  sieve: Sieve | null;
   /** The browser has handed over the last piece. */
   over: Promise<unknown>;
   file: ScratchFile;
@@ -66,7 +73,7 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
     super({ status: 'idle', seconds: 0, bytes: 0 });
   }
 
-  /** `video` shows the same stream, and tells when its picture changes size. */
+  /** `video` shows the same stream. */
   start(stream: MediaStream, video: HTMLVideoElement, sizeVaries: boolean): void {
     if (this.getState().status !== 'idle') {
       return;
@@ -147,11 +154,21 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
 
   private readonly onResize = (): void => {
     const size = this.currentSize();
-    const { part } = this;
-    if (!part || size === this.size || !isOneSize(part.recorder.mimeType)) {
+    if (size === this.size) {
       return;
     }
-    // From here on this file could not be played. Close it at once.
+    this.size = size;
+    if (this.part && !this.part.sieve && isOneSize(this.part.recorder.mimeType)) {
+      this.onOtherSize();
+    }
+  };
+
+  /** From here on this file could not be played. It ends at once, and another one goes on. */
+  private readonly onOtherSize = (): void => {
+    const { part } = this;
+    if (!part) {
+      return;
+    }
     clearTimeout(this.settling);
     if (part.recorder.state !== 'inactive') {
       part.recorder.stop();
@@ -186,17 +203,19 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
     if (!stream || (status !== 'recording' && status !== 'paused')) {
       return;
     }
+    const file = await scratchFile();
+    this.files.push(file);
     const mimeType = firstSupported(this.types);
-    const recorder = new MediaRecorder(stream, {
+    const [track] = stream.getVideoTracks();
+    const sieve = track && mimeType && isOneSize(mimeType) ? sift(track, this.onOtherSize) : null;
+    const recorder = new MediaRecorder(sieve ? new MediaStream([sieve.track]) : stream, {
       ...(mimeType ? { mimeType } : {}),
       videoBitsPerSecond: bitsPerSecond,
     });
-    const file = await scratchFile();
-    this.files.push(file);
     const over = new Promise((resolve) =>
       recorder.addEventListener('stop', resolve, { once: true }),
     );
-    const part: Part = { recorder, over, file, written: Promise.resolve(), bytes: 0 };
+    const part: Part = { recorder, sieve, over, file, written: Promise.resolve(), bytes: 0 };
     recorder.ondataavailable = ({ data }) => {
       if (data.size === 0) {
         return;
@@ -222,11 +241,12 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
       return;
     }
     this.part = null;
-    const { recorder, over, file } = part;
+    const { recorder, sieve, over, file } = part;
     if (recorder.state !== 'inactive') {
       recorder.stop();
     }
     await Promise.race([over, new Promise((resolve) => setTimeout(resolve, endingMs))]);
+    sieve?.close();
     await part.written;
     if (part.bytes === 0) {
       await file.discard();
@@ -242,3 +262,52 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
 }
 
 const isOneSize = (type: string) => /mp4/.test(type) && !/avc3|vp9|vp09|av01/.test(type);
+
+/** Only in Chrome and Edge, so TypeScript does not know them. */
+interface PictureByPicture {
+  MediaStreamTrackProcessor?: new (init: { track: MediaStreamTrack }) => {
+    readable: ReadableStream<VideoFrame>;
+  };
+  MediaStreamTrackGenerator?: new (init: { kind: 'video' }) => MediaStreamTrack & {
+    writable: WritableStream<VideoFrame>;
+  };
+}
+
+/**
+ * Lets through the pictures that have the size of the first one, and tells
+ * each time that the size changes. An element on the page hears of it later,
+ * when the recorder may already have put the new ones in the file.
+ */
+function sift(track: MediaStreamTrack, onOtherSize: () => void): Sieve | null {
+  const { MediaStreamTrackProcessor, MediaStreamTrackGenerator } = globalThis as PictureByPicture;
+  if (!MediaStreamTrackProcessor || !MediaStreamTrackGenerator) {
+    return null;
+  }
+  let close = (): void => undefined;
+  let first = '';
+  let last = '';
+  const sieve = new TransformStream<VideoFrame, VideoFrame>({
+    start(controller) {
+      close = () => controller.terminate();
+    },
+    transform(picture, controller) {
+      const size = `${picture.displayWidth}x${picture.displayHeight}`;
+      first ||= size;
+      if (size === first) {
+        controller.enqueue(picture);
+      } else {
+        picture.close();
+      }
+      if (last && size !== last) {
+        onOtherSize();
+      }
+      last = size;
+    },
+  });
+  const sifted = new MediaStreamTrackGenerator({ kind: 'video' });
+  void new MediaStreamTrackProcessor({ track }).readable
+    .pipeThrough(sieve)
+    .pipeTo(sifted.writable)
+    .catch(() => undefined);
+  return { track: sifted, close: () => close() };
+}

@@ -297,7 +297,7 @@ test('with a full disk, a recording ends with all that there was', async () => {
     panel.waitForEvent('download'),
     panel.getByRole('button', { name: 'Parar la grabación' }).click(),
   ]);
-  assert.ok((await watchVideo(panel, await readFile(await again.path()))).at > 0.3);
+  assert.ok((await watchVideo(panel, await readFile(await again.path()))).length > 1);
   await s.close();
 });
 
@@ -438,6 +438,16 @@ test('a recording waits when paused, and goes on in another file on another moni
   panel.on('download', (download) => files.push(download));
   await panel.getByRole('button', { name: 'Monitor' }).click();
   await panel.getByRole('menuitemradio', { name: 'Monitor 2' }).click();
+  // With much to do, a browser takes a while to say that the picture on the page has another size.
+  await panel.evaluate(() => {
+    const later = (event) => {
+      if (event.isTrusted) {
+        event.stopImmediatePropagation();
+        setTimeout(() => event.target.dispatchEvent(new Event('resize')), 500);
+      }
+    };
+    window.addEventListener('resize', later, { capture: true });
+  });
   await allow(s.client, 'vea también Monitor 2');
   await until('the first file', () => files.length === 1);
   await wait(2_500);
@@ -481,8 +491,8 @@ test('leaving with a recording going on asks first, and does not lose it', async
     panel.getByRole('button', { name: 'Salir igualmente' }).click(),
   ]);
   await panel.waitForURL('**/dashboard');
-  const { width, at } = await watchVideo(panel, await readFile(await video.path()));
-  assert.ok(width === 960 && at > 0.3, 'it can be played');
+  const { width, length } = await watchVideo(panel, await readFile(await video.path()));
+  assert.ok(width === 960 && length > 1, 'it can be played');
   // The customer keeps the session, and is told that nobody is recording any more.
   await s.client.getByText('Está grabando en vídeo').waitFor({ state: 'detached' });
   await s.close();

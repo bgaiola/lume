@@ -77,7 +77,7 @@ The clipboard travels with the action that uses it. Pasting takes the technician
 
 ## Recording and captures
 
-They are made in the technician's browser and stay on their computer. The recording is written to disk in sections of 8 MB as it is made, so an hour of it does not fill the memory. When the disk is full, it ends there with all that there was. MP4 does not admit a change of size, so when the monitor changes it goes on in a second file.
+They are made in the technician's browser and stay on their computer. The recording is written to disk in sections of 8 MB as it is made, so an hour of it does not fill the memory. When the disk is full, it ends there with all that there was. MP4 does not admit a change of size, so when the monitor changes it goes on in a second file. In Chrome and Edge each picture goes through the page before it reaches the recorder, so none of another size gets into the first one.
 
 Until they are saved, recordings and received files are in the browser's own space, and the next page that opens deletes what a closed one left. So the room asks before somebody leaves with something unsaved, and offers to save it.
 

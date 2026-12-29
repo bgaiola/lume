@@ -27,6 +27,13 @@ vi.mock('@lume/ui', () => ({
   },
 }));
 
+class FakeStream {
+  constructor(private readonly tracks: unknown[] = []) {}
+  getVideoTracks(): unknown[] {
+    return this.tracks;
+  }
+}
+
 let broken = false;
 let recorders: FakeRecorder[] = [];
 class FakeRecorder extends EventTarget {
@@ -35,7 +42,10 @@ class FakeRecorder extends EventTarget {
   mimeType: string;
   ondataavailable: ((event: { data: Blob }) => void) | null = null;
   onerror: (() => void) | null = null;
-  constructor(_stream: unknown, { mimeType }: { mimeType: string }) {
+  constructor(
+    readonly stream: FakeStream,
+    { mimeType }: { mimeType: string },
+  ) {
     super();
     if (broken) {
       throw new DOMException('Nothing to record', 'NotSupportedError');
@@ -64,11 +74,11 @@ beforeEach(() => {
   disk.room = Infinity;
   disk.files = [];
   vi.stubGlobal('MediaRecorder', FakeRecorder);
-  vi.stubGlobal('MediaStream', class {});
+  vi.stubGlobal('MediaStream', FakeStream);
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function setUp() {
+function setUp(tracks: unknown[] = []) {
   const recording = new Recording();
   const saved: { file: Blob; part: number }[] = [];
   const over: { cut: boolean; kept: boolean }[] = [];
@@ -77,7 +87,7 @@ function setUp() {
   const video = Object.assign(new EventTarget(), { videoWidth: 800, videoHeight: 600 });
   const start = async () => {
     const before = recorders.length;
-    recording.start({ getVideoTracks: () => [] } as unknown as MediaStream, video as never, false);
+    recording.start(new FakeStream(tracks) as unknown as MediaStream, video as never, false);
     if (!broken) {
       await vi.waitFor(() => expect(recorders).toHaveLength(before + 1));
       await recording.settled();
@@ -143,4 +153,68 @@ it('leaves nothing on the disk once nobody can reach it', async () => {
   expect(disk.files.map(({ discarded }) => discarded)).toEqual([false]);
   recording.discard();
   await vi.waitFor(() => expect(disk.files[0]!.discarded).toBe(true));
+});
+
+it('never puts pictures of two sizes in one file, whoever hears of it first', async () => {
+  interface Picture {
+    displayWidth: number;
+    displayHeight: number;
+    close: () => void;
+  }
+  // As Chrome does it: each picture goes through the page before it gets to the recorder.
+  const open = new Set<ReadableStreamDefaultController<Picture>>();
+  vi.stubGlobal(
+    'MediaStreamTrackProcessor',
+    class {
+      private controller?: ReadableStreamDefaultController<Picture>;
+      readable = new ReadableStream<Picture>({
+        start: (controller) => {
+          this.controller = controller;
+          open.add(controller);
+        },
+        cancel: () => void open.delete(this.controller!),
+      });
+    },
+  );
+  vi.stubGlobal(
+    'MediaStreamTrackGenerator',
+    class {
+      got: string[] = [];
+      writable = new WritableStream<Picture>({
+        write: (picture) => void this.got.push(`${picture.displayWidth}`),
+      });
+    },
+  );
+  const closed: number[] = [];
+  const arrive = async (...widths: number[]) => {
+    for (const width of widths) {
+      for (const controller of open) {
+        const close = () => void closed.push(width);
+        controller.enqueue({ displayWidth: width, displayHeight: 50, close });
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  const got = (recorder: FakeRecorder) =>
+    (recorder.stream.getVideoTracks()[0] as { got: string[] }).got.join();
+
+  const { recording, saved, start } = setUp([{}]);
+  const first = await start();
+  await arrive(100, 100);
+  expect(first.state).toBe('recording');
+  await arrive(90, 80, 100);
+  expect(first.state).toBe('inactive');
+  expect(got(first)).toBe('100,100,100');
+  expect(closed).toEqual([90, 80]);
+
+  await vi.waitFor(() => expect(recorders).toHaveLength(2), { timeout: 2_000 });
+  await recording.settled();
+  await arrive(80, 80);
+  expect(got(recorders[1]!)).toBe('80,80');
+  expect(got(first)).toBe('100,100,100');
+  recording.stop();
+  await recording.settled();
+  expect(saved.map(({ part }) => part)).toEqual([1, 2]);
+  // Nothing is left going through the page.
+  expect(open.size).toBe(0);
 });

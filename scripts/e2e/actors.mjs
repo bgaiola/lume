@@ -335,27 +335,27 @@ export async function hand(page) {
   };
 }
 
-/** Plays a recording and tells what it is like. */
+/** Plays a recording, quickly and until its end, and tells what it is like. */
 export async function watchVideo(page, bytes) {
   return page.evaluate(async (encoded) => {
     const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
     const element = document.createElement('video');
     element.muted = true;
     element.src = URL.createObjectURL(new Blob([data]));
-    await element.play();
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    const at = element.currentTime;
-    // Recorded as it happens, a file does not know how long it is until its end is looked for.
-    element.pause();
-    element.currentTime = 1e6;
-    await new Promise((resolve) => element.addEventListener('seeked', resolve, { once: true }));
-    return {
-      width: element.videoWidth,
-      height: element.videoHeight,
-      at,
-      length: element.currentTime,
-      error: element.error?.message,
-    };
+    element.playbackRate = 2;
+    await new Promise((resolve, reject) => {
+      const broken = (what) => () => {
+        const { readyState, currentTime, duration, error } = element;
+        const seen = { bytes: data.length, readyState, currentTime, duration, why: error?.message };
+        reject(new Error(`the video ${what}: ${JSON.stringify(seen)}`));
+      };
+      element.onended = resolve;
+      element.onerror = broken('breaks');
+      // A player that waits for ever would leave the whole test waiting with it.
+      setTimeout(broken('does not end'), 30_000);
+      element.play().catch(broken('does not play'));
+    });
+    return { width: element.videoWidth, height: element.videoHeight, length: element.duration };
   }, bytes.toString('base64'));
 }
 

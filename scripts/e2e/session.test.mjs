@@ -109,9 +109,8 @@ test('a capture and a recording need permission, and end up in the downloads', a
   ]);
   assert.match(video.suggestedFilename(), /\.(mp4|webm)$/);
   const playable = await watchVideo(s.panel, await readFile(await video.path()));
-  assert.equal(playable.error, undefined);
   assert.equal(playable.width, 960);
-  assert.ok(playable.at > 0.3, `it plays: ${JSON.stringify(playable)}`);
+  assert.ok(playable.length > 1, `all of it: ${JSON.stringify(playable)}`);
 
   // Saying no leaves everything as it was.
   await s.panel.getByRole('button', { name: 'Grabar' }).click();
