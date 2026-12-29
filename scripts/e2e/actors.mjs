@@ -1,12 +1,25 @@
 /** The two people in a support session, each in a separate browser profile. */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { chromium } from 'playwright-core';
+import { chromium, firefox, webkit } from 'playwright-core';
 
-export function launch(options = {}) {
+/** The engine of Chrome and Edge, that of Firefox, or that of Safari. */
+export function launch(engine = process.env.LUME_E2E_ENGINE ?? 'chromium') {
+  if (engine === 'webkit') return webkit.launch();
+  if (engine === 'firefox') {
+    return firefox.launch({
+      firefoxUserPrefs: {
+        'media.autoplay.blocking_policy': 0,
+        'media.autoplay.default': 0,
+        'media.navigator.permission.disabled': true,
+        'media.navigator.streams.fake': true,
+        // The relay of these tests is on this machine.
+        'media.peerconnection.ice.loopback': true,
+      },
+    });
+  }
   return chromium.launch({
     executablePath: process.env.LUME_TEST_CHROME || undefined,
-    headless: true,
     args: [
       '--autoplay-policy=no-user-gesture-required',
       '--use-fake-device-for-media-stream',
@@ -14,7 +27,6 @@ export function launch(options = {}) {
       // A page that says to be on the internet and has ours, which is on this machine, inside.
       '--disable-features=LocalNetworkAccessChecks',
     ],
-    ...options,
   });
 }
 
@@ -67,7 +79,7 @@ export function fakeScreen() {
  * be copied. `testCalls` keeps everything it was told, and `testRefuse` makes
  * it answer the way each system can.
  */
-export function fakeDesktop() {
+export function fakeDesktop(platform) {
   const calls = (window.testCalls = []);
   const machine = (window.testMachine = {
     text: '',
@@ -107,7 +119,7 @@ export function fakeDesktop() {
   const allowed = new Set();
   const answers = {
     device_info: () => ({
-      platform: window.testPlatform ?? 'windows',
+      platform,
       version: '0.4.0',
       elevated: false,
     }),
@@ -201,7 +213,9 @@ export async function customer(browser, stack, { viewport, desktop = false, ...o
     ...options,
   });
   if (stack.relay) await forceRelay(context);
-  await context.addInitScript(desktop ? fakeDesktop : fakeScreen);
+  await (desktop
+    ? context.addInitScript(fakeDesktop, desktop === true ? 'windows' : desktop)
+    : context.addInitScript(fakeScreen));
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   watch(page, 'customer');
@@ -210,15 +224,15 @@ export async function customer(browser, stack, { viewport, desktop = false, ...o
 
 function watch(page, who) {
   page.problems = [];
-  page.on('pageerror', (error) => page.problems.push(`${who}: ${error.message}`));
+  const note = (text) => page.problems.push(`${who}: ${text}`);
+  page.on('pageerror', ({ message }) => {
+    // Safari's engine says it of whatever a reload leaves half way.
+    if (!/due to access control checks/.test(message)) note(message);
+  });
   page.on('console', (message) => {
     // A cut network logs failed requests. Those are the point of some tests.
-    if (
-      message.type() === 'error' &&
-      !/net::ERR_|WebSocket|Failed to load resource/.test(message.text())
-    ) {
-      page.problems.push(`${who}: ${message.text()}`);
-    }
+    const expected = /net::ERR_|WebSocket|Failed to load resource/;
+    if (message.type() === 'error' && !expected.test(message.text())) note(message.text());
   });
 }
 
@@ -257,21 +271,25 @@ export async function enterSharingDesktop(client, stack, code) {
   await client.getByText('Conectado con', { exact: false }).waitFor();
 }
 
+/** Lets a test look at the technician's clipboard. The other engines have no such permission. */
+export const ownClipboard = (browser) =>
+  browser.browserType().name() === 'chromium'
+    ? { permissions: ['clipboard-read', 'clipboard-write'] }
+    : {};
+
 /**
  * The technician and the customer in one session, with its picture already in
- * front of the technician.
+ * front of the technician. `desktop` is the system of a customer who has the
+ * application, and `elsewhere` their browser when it is another one.
  */
 export async function meet(
   browser,
   stack,
-  { desktop = false, name, tech: techOptions, client: clientOptions } = {},
+  { desktop = false, name, elsewhere = browser, tech: techOptions, client: clientOptions } = {},
 ) {
   const [tech, client] = await Promise.all([
-    technician(browser, stack, {
-      permissions: ['clipboard-read', 'clipboard-write'],
-      ...techOptions,
-    }),
-    customer(browser, stack, { desktop, ...clientOptions }),
+    technician(browser, stack, { ...ownClipboard(browser), ...techOptions }),
+    customer(elsewhere, stack, { desktop, ...clientOptions }),
   ]);
   const { joinUrl, session } = await openSession(tech.page, stack, name);
   await (desktop
@@ -403,27 +421,31 @@ export async function say(from, to, text) {
   await to.getByRole('log').getByText(text, { exact: true }).waitFor();
 }
 
-/** Seconds of new picture the technician has received since `mark`. */
+/** How many pictures of the customer's screen the technician has been shown. */
 export const pictureClock = (panel) =>
   panel.evaluate(() => {
     const video = document.querySelector('video');
-    return video?.srcObject ? video.getVideoPlaybackQuality().totalVideoFrames : 0;
+    if (!video?.srcObject) return 0;
+    // Firefox does not count those of a call, so they are counted here too, from the first time asked.
+    if (video.testShown === undefined) {
+      video.testShown = 0;
+      const next = () =>
+        video.requestVideoFrameCallback(() => {
+          video.testShown += 1;
+          next();
+        });
+      next();
+    }
+    return video.getVideoPlaybackQuality().totalVideoFrames || video.testShown;
   });
 
 export async function pictureMoves(panel, label, timeout = 20_000) {
   const start = await pictureClock(panel);
-  await panel
-    .waitForFunction(
-      (from) => {
-        const video = document.querySelector('video');
-        return video?.srcObject && video.getVideoPlaybackQuality().totalVideoFrames > from + 5;
-      },
-      start,
-      { timeout },
-    )
-    .catch(() => {
-      throw new Error(`${label}: the technician's picture did not move`);
-    });
+  await until(
+    `${label}: the technician's picture`,
+    async () => (await pictureClock(panel)) > start + 5,
+    timeout,
+  );
 }
 
 /** What the application on their phone shows, now or in some half minutes. */

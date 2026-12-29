@@ -30,7 +30,7 @@
     "clean": "turbo run clean && rm -rf node_modules",
     "local": "node scripts/start-local.mjs",
     "desktop:web": "node scripts/desktop-web.mjs",
-    "test:e2e": "node --test --test-concurrency=1 --test-timeout=180000 scripts/e2e/*.test.mjs",
+    "test:e2e": "node --test --test-concurrency=1 --test-timeout=300000 scripts/e2e/*.test.mjs",
     "test:server": "node --test scripts/ci/server-image.mjs",
     "check:live": "node scripts/ci/live-check.mjs"
   },

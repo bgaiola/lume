@@ -44,14 +44,21 @@ It installs what is locked, writes a private `.env` with its own secrets, starts
 
 ## Work on it
 
-| Command                                    | What it does                                                                                       |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `pnpm dev`                                 | Panel, customer's side, API and signaling, reloading                                               |
-| `pnpm typecheck`, `pnpm lint`, `pnpm test` | Every project. `turbo` skips what has not changed                                                  |
-| `pnpm test:e2e`                            | Whole sessions in Chrome, with cuts, files, recordings and a pretend application. Needs PostgreSQL |
-| `pnpm test:server`                         | Builds the image of the servers and starts it as in production, beside anything already there      |
-| `pnpm check:live [commit]`                 | Asks the public addresses what they are running and how they answer                                |
-| `pnpm format`                              | Prettier                                                                                           |
+| Command                                    | What it does                                                                                  |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `pnpm dev`                                 | Panel, customer's side, API and signaling, reloading                                          |
+| `pnpm typecheck`, `pnpm lint`, `pnpm test` | Every project. `turbo` skips what has not changed                                             |
+| `pnpm test:e2e`                            | Whole sessions in real browsers, with cuts, files, recordings and a pretend application       |
+| `pnpm test:server`                         | Builds the image of the servers and starts it as in production, beside anything already there |
+| `pnpm check:live [commit]`                 | Asks the public addresses what they are running and how they answer                           |
+| `pnpm format`                              | Prettier                                                                                      |
+
+The tests of the API and those in browsers have a PostgreSQL of their own, which can be thrown away afterwards. The browsers are installed once:
+
+```bash
+docker run -d --rm --name lume-test-db -p 127.0.0.1:55433:5432 -e POSTGRES_USER=lume -e POSTGRES_PASSWORD=lume postgres:16-alpine
+pnpm exec playwright-core install --with-deps chromium firefox webkit
+```
 
 A few rules:
 

@@ -9,9 +9,9 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { SignalingLink } from '../src/signaling-link';
 
-const waits = { answerMs: 200, reopenMs: 100 };
+const waits = { answerMs: 400, reopenMs: 100 };
 /** Long enough for another attempt to have happened. */
-const quietMs = 400;
+const quietMs = 700;
 
 let http: HttpServer;
 let io: Server;
@@ -66,12 +66,15 @@ async function until(condition: () => boolean, limitMs = 6_000): Promise<void> {
   throw new Error(`never happened. Log: ${log.join(', ')}`);
 }
 
+/** The service sees each connection a little before whoever makes it. */
+const up = (times = 1) => until(() => log.filter((line) => line === 'up').length === times);
+
 it('introduces itself with a name that survives a cut', async () => {
   link.open();
-  await until(() => arrivals.length === 1);
+  await up();
   await until(() => seated.length === 1);
   arrivals[0]!.conn.close();
-  await until(() => arrivals.length === 2);
+  await up(2);
   const [first, second] = arrivals.map(({ handshake }) => handshake.auth);
   expect(first).toMatchObject({ role: 'client', sessionCode: 'K7M2P' });
   expect(second!.instance).toBe(first!.instance);
@@ -82,17 +85,17 @@ it('comes back when the service closed the connection without a reason', async (
   link.open();
   await until(() => arrivals.length === 1);
   arrivals[0]!.disconnect(true);
-  await until(() => log.filter((line) => line === 'up').length === 2);
+  await up(2);
 });
 
 it('comes back after the service restarts', async () => {
   link.open();
-  await until(() => log.includes('up'));
+  await up();
   const same = port;
   await io.close();
   await until(() => log.includes('down'));
   await listen(same);
-  await until(() => log.filter((line) => line === 'up').length === 2);
+  await up(2);
 });
 
 it('gives up at once when the answer is final, and only then', async () => {
@@ -137,10 +140,10 @@ it('does not come back after being replaced by another window', async () => {
 
 it('replaces a connection that looks alive and is not', async () => {
   link.open();
-  await until(() => arrivals.length === 1);
+  await up();
   arrivals[0]!.removeAllListeners(SIGNALING_EVENTS.check);
   link.check();
-  await until(() => arrivals.length === 2);
+  await up(2);
   link.check();
   await wait(quietMs);
   expect(arrivals).toHaveLength(2);
@@ -152,11 +155,11 @@ it('forgets what was said while it was down', async () => {
     socket.onAny((event) => event !== SIGNALING_EVENTS.check && heard.push(event)),
   );
   link.open();
-  await until(() => log.includes('up'));
+  await up();
   arrivals[0]!.conn.close();
   await until(() => log.includes('down'));
   link.candidate(null);
-  await until(() => log.filter((line) => line === 'up').length === 2);
+  await up(2);
   link.candidate(null);
   await until(() => heard.length > 0);
   await wait(100);

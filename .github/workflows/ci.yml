@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [session, room, panel, resilience, access]
+        suite: [session, room, panel, resilience, access, browsers]
     services:
       postgres: *postgres
     steps:
@@ -69,8 +69,8 @@ jobs:
       - *pnpm
       - *node
       - *install
-      - run: pnpm exec playwright-core install --with-deps chromium
-      - run: node --test --test-timeout=180000 scripts/e2e/${{ matrix.suite }}.test.mjs
+      - run: pnpm exec playwright-core install --with-deps ${{ matrix.suite == 'browsers' && 'firefox webkit' || 'chromium' }}
+      - run: node --test --test-timeout=300000 scripts/e2e/${{ matrix.suite }}.test.mjs
 
   server:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}

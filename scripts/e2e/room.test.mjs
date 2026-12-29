@@ -15,6 +15,7 @@ import {
   launch,
   meet as meetIn,
   openSession,
+  ownClipboard,
   pictureMoves,
   placeOf,
   say,
@@ -534,7 +535,7 @@ test('whoever shares from a browser is told how to be helped with the mouse', as
 
 test('the invitation is copied, and the notes are kept until the summary', async () => {
   const [{ page, context, auth }, client] = await Promise.all([
-    technician(browser, stack, { permissions: ['clipboard-read', 'clipboard-write'] }),
+    technician(browser, stack, ownClipboard(browser)),
     customer(browser, stack),
   ]);
   const { joinUrl, session } = await openSession(page, stack, 'Nuria, compras');
