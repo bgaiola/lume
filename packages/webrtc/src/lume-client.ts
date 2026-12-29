@@ -1,415 +1,210 @@
-import {
-  assistanceChannel,
-  iceCandidateMessageSchema,
-  sdpMessageSchema,
-  SIGNALING_EVENTS,
-  type IceCandidateMessage,
-  type PeerJoinedEvent,
-  type PeerLeftEvent,
-  type SdpMessage,
-  type SignalingErrorEvent,
-} from '@lume/protocol';
-import { io, type Socket } from 'socket.io-client';
+import { assistanceChannel, filesChannel, type SdpMessage } from '@lume/protocol';
 
-import {
-  AdaptiveBitrateController,
-  type AdaptiveBitrateConfig,
-  type BitrateChangePayload,
-} from './adaptive-bitrate';
+import { AdaptiveBitrateController, type AdaptiveBitrateConfig } from './adaptive-bitrate';
 import {
   applyVideoCodecPreference,
   DEFAULT_VIDEO_CODEC_PREFERENCE,
   type LumePreferredCodec,
 } from './codec-preference';
-import { TypedEmitter } from './events';
-import {
-  type LumeDisconnectReason,
-  type LumeIceServer,
-  type LumePeerState,
-  type LumeSdkError,
-} from './types';
+import { PeerSession, type PeerSessionOptions } from './peer-session';
 
-export interface LumeClientOptions {
-  signalingUrl: string;
-  joinToken: string;
-  sessionCode: string;
-  iceServers: LumeIceServer[];
-  stream: MediaStream;
-  /** Hard cap on Socket.io reconnection attempts. Defaults to 5. */
-  reconnectionAttempts?: number;
-  /**
-   * Adaptive bitrate configuration. Pass `false` to disable the control
-   * loop and fall back to a fixed cap at `maxBps` (or 4 Mbps if not set).
-   * Pass a partial config to override individual knobs while keeping the
-   * rest of the sensible defaults.
-   */
-  adaptiveBitrate?: Partial<AdaptiveBitrateConfig> | false;
-  /**
-   * Codec preference order applied to the outgoing video transceiver.
-   * Defaults to VP9, VP8, H264 (best for screen-share content first).
-   * Pass `null` to skip codec reordering entirely.
-   */
-  preferredCodecs?: readonly LumePreferredCodec[] | null;
+export interface LumeClientOptions extends PeerSessionOptions {
+  /** Overrides for the bitrate control loop. */
+  adaptiveBitrate?: Partial<AdaptiveBitrateConfig>;
+  /** Codecs in order of preference. VP9 first keeps small text readable. */
+  preferredCodecs?: readonly LumePreferredCodec[];
+  /** How long to keep trying after a session that worked has stopped working. */
+  patienceMs?: number;
 }
 
-type LumeClientEventMap = {
-  assistance: RTCDataChannel;
-  stateChange: { state: LumePeerState };
-  error: LumeSdkError;
-  disconnect: { reason: LumeDisconnectReason; message?: string };
-  /** Fired once per connect, after the socket is up but before peer-up. */
-  signalingReady: void;
-  /**
-   * Fired when the adaptive bitrate controller changes the target. UIs
-   * can render a debug overlay or a "low bandwidth" indicator from this.
-   */
-  bitrateChange: BitrateChangePayload;
-};
+/** What is being shown decides what to give up when the network is slow. */
+export type PictureKind = 'screen' | 'camera';
+
+/** The network often comes back alone within this. */
+const settleMs = 1_500;
+/** Time a new attempt gets before the next one. */
+const attemptMs = 8_000;
 
 /**
- * Customer side of the WebRTC pipeline. Owns the screen-capture
- * MediaStream, drives the offer/answer with the host, and surfaces a
- * single state change stream the UI can render.
+ * The customer's end. It shows a picture, and it is the one who proposes how
+ * to connect, so the two ends never propose at the same time.
+ *
+ * It can be in the session without showing anything, start later, change what
+ * it shows and stop, all on the same connection.
  */
-export class LumeClient extends TypedEmitter<LumeClientEventMap> {
-  private readonly options: LumeClientOptions;
-  private socket: Socket | null = null;
-  private peer: RTCPeerConnection | null = null;
-  private hostSocketId: string | null = null;
-  private mySocketId: string | null = null;
-  private state: LumePeerState = 'idle';
-  assistance: RTCDataChannel | null = null;
-  private stopped = false;
-  private bitrateController: AdaptiveBitrateController | null = null;
+export class LumeClient extends PeerSession {
+  private readonly bitrate: AdaptiveBitrateController;
+  private readonly codecs: readonly LumePreferredCodec[];
+  private readonly patienceMs: number;
+  private picture: { track: MediaStreamTrack; kind: PictureKind } | null = null;
+  private pictureSender: RTCRtpSender | null = null;
+  private negotiation = '';
+  private attempt: ReturnType<typeof setTimeout> | undefined;
+  private patience: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the two ever got to work together, on any connection. */
+  private met = false;
 
   constructor(options: LumeClientOptions) {
-    super();
-    this.options = options;
-    if (options.adaptiveBitrate !== false) {
-      this.bitrateController = new AdaptiveBitrateController(
-        options.adaptiveBitrate ?? undefined,
-        (payload) => this.emit('bitrateChange', payload),
+    super('client', options);
+    this.codecs = options.preferredCodecs ?? DEFAULT_VIDEO_CODEC_PREFERENCE;
+    this.patienceMs = options.patienceMs ?? 10 * 60_000;
+    this.bitrate = new AdaptiveBitrateController(options.adaptiveBitrate, (change) =>
+      this.emit('bitrateChange', change),
+    );
+  }
+
+  /** Show something else, or nothing with `null`. The caller owns the stream. */
+  async setPicture(stream: MediaStream | null, kind: PictureKind = 'screen'): Promise<void> {
+    const track = stream?.getVideoTracks()[0] ?? null;
+    if (track && 'contentHint' in track) {
+      track.contentHint = kind === 'screen' ? 'detail' : 'motion';
+    }
+    this.picture = track ? { track, kind } : null;
+    await this.showPicture();
+  }
+
+  override disconnect(...reason: Parameters<PeerSession['disconnect']>): void {
+    clearTimeout(this.attempt);
+    clearTimeout(this.patience);
+    super.disconnect(...reason);
+  }
+
+  protected override onMet(sameCopy: boolean): void {
+    if (sameCopy) {
+      // Only the connection to the service was lost. If the direct one is
+      // working there is nothing to repair.
+      if (!this.flowing) {
+        this.propose(true);
+      }
+      return;
+    }
+    const pc = this.replacePeer();
+    this.emit('assistance', {
+      channel: pc.createDataChannel(assistanceChannel, { ordered: true }),
+      visit: this.other?.visit ?? null,
+    });
+    this.emit('files', {
+      channel: pc.createDataChannel(filesChannel, { ordered: true }),
+      visit: this.other?.visit ?? null,
+    });
+    const video = pc.addTransceiver('video', { direction: 'sendonly' });
+    applyVideoCodecPreference(video, this.codecs);
+    this.pictureSender = video.sender;
+    const voice = pc.addTransceiver('audio', { direction: 'sendrecv' });
+    this.voiceSender = voice.sender;
+    if (this.microphone) {
+      void voice.sender.replaceTrack(this.microphone);
+    }
+    void this.showPicture();
+    this.bitrate.start(pc, video.sender);
+    this.propose(false);
+  }
+
+  protected override onDescription({ description, negotiation }: SdpMessage): void {
+    const { pc } = this;
+    // An answer to an offer already replaced would undo the newer one. Older
+    // technicians' pages do not name the offer they answer.
+    if (
+      !pc ||
+      description.type !== 'answer' ||
+      (negotiation && negotiation !== this.negotiation)
+    ) {
+      return;
+    }
+    this.step(pc, async () => {
+      if (pc.signalingState === 'have-local-offer') {
+        await pc.setRemoteDescription(description);
+        await this.applyHeld(pc);
+      }
+    });
+  }
+
+  protected override onConnectionState(state: RTCPeerConnectionState): void {
+    if (state === 'connected') {
+      clearTimeout(this.attempt);
+      this.met = true;
+    } else if (state === 'disconnected') {
+      this.tryAgainIn(settleMs);
+    } else if (state === 'failed') {
+      this.tryAgainIn(0);
+    }
+  }
+
+  protected override discard(): void {
+    clearTimeout(this.attempt);
+    this.bitrate.stop();
+    this.pictureSender = null;
+    super.discard();
+  }
+
+  protected override onRefresh(): void {
+    if (this.stopped || this.flowing || !this.met) {
+      clearTimeout(this.patience);
+      this.patience = undefined;
+    } else {
+      this.patience ??= setTimeout(
+        () =>
+          this.disconnect(
+            this.link.connected && this.currentPresence !== 'here'
+              ? 'host-left'
+              : 'connection-lost',
+          ),
+        this.patienceMs,
       );
     }
   }
 
-  /** Current high-level state. Mirrors the last `stateChange` event. */
-  get currentState(): LumePeerState {
-    return this.state;
-  }
-
-  /**
-   * The live RTCPeerConnection, or null before `connect()` completes and
-   * after `disconnect()`. Exposed so consumers can call `getStats()` for
-   * telemetry. Do not mutate the connection from outside.
-   */
-  get peerConnection(): RTCPeerConnection | null {
-    return this.peer;
-  }
-
-  /**
-   * Open the signaling connection and arm the WebRTC pipeline. Resolves
-   * once the signaling socket is live; the WebRTC negotiation continues
-   * asynchronously and is reported via `stateChange` events.
-   */
-  async connect(): Promise<void> {
-    if (this.stopped) {
-      throw new Error('LumeClient has been disconnected and cannot reconnect');
-    }
-    if (this.socket) {
+  private propose(restart: boolean): void {
+    const { pc } = this;
+    if (!pc) {
       return;
     }
-
-    this.transition('signaling-connecting');
-
-    this.peer = new RTCPeerConnection({ iceServers: this.options.iceServers });
-    const channel = this.peer.createDataChannel(assistanceChannel, { ordered: true });
-    this.assistance = channel;
-    this.emit('assistance', channel);
-    let videoSender: RTCRtpSender | null = null;
-    for (const track of this.options.stream.getTracks()) {
-      const sender = this.peer.addTrack(track, this.options.stream);
-      if (track.kind === 'video') {
-        videoSender = sender;
-      }
-      // Detect external permission revocation (e.g. browser-level "Stop sharing").
-      track.addEventListener('ended', () => this.disconnect('media-revoked'));
-    }
-
-    if (this.options.preferredCodecs !== null) {
-      const preference = this.options.preferredCodecs ?? DEFAULT_VIDEO_CODEC_PREFERENCE;
-      const videoTransceiver = this.peer
-        .getTransceivers()
-        .find((t) => t.sender.track?.kind === 'video');
-      if (videoTransceiver) {
-        applyVideoCodecPreference(videoTransceiver, preference);
-      }
-    }
-
-    if (this.bitrateController && videoSender) {
-      this.bitrateController.start(this.peer, videoSender);
-    } else {
-      this.applyFallbackBitrate();
-    }
-
-    this.peer.oniceconnectionstatechange = () => this.onIceState();
-    this.peer.onicecandidate = (event) => this.forwardIceCandidate(event.candidate);
-
-    this.socket = io(this.options.signalingUrl, {
-      transports: ['websocket', 'polling'],
-      auth: {
-        role: 'client',
-        token: this.options.joinToken,
-        sessionCode: this.options.sessionCode,
-      },
-      reconnectionAttempts: this.options.reconnectionAttempts ?? 5,
-      reconnectionDelay: 800,
-    });
-
-    this.socket.on('connect', () => {
-      this.mySocketId = this.socket?.id ?? null;
-      this.transition('awaiting-peer');
-      this.emit('signalingReady', undefined);
-    });
-
-    this.socket.on('connect_error', (err) => {
-      this.emit('error', { code: 'NETWORK', message: err.message, cause: err });
-      // Only an auth failure is final. Everything else is a transport hiccup,
-      // and socket.io is already retrying: ending the session here meant a
-      // three-second Wi-Fi drop forced the customer to start over.
-      // The server sets `err.name` to the SignalingErrorEvent code.
-      if (isFatalSignalingCode(err.name)) {
-        this.disconnect('signaling-error', err.message);
+    const negotiation = crypto.randomUUID();
+    this.negotiation = negotiation;
+    this.step(pc, async () => {
+      if (negotiation !== this.negotiation || !this.reachable) {
         return;
       }
-      this.transition('reconnecting');
+      await pc.setLocalDescription(await pc.createOffer({ iceRestart: restart }));
+      if (pc.localDescription) {
+        this.link.describe(pc.localDescription, negotiation);
+      }
     });
+    this.tryAgainIn(attemptMs);
+  }
 
-    this.socket.on('disconnect', (reason) => {
-      // 'io server disconnect' and an explicit local close are final; the rest
-      // are transient and socket.io will reconnect on its own.
-      if (this.stopped || reason === 'io client disconnect') {
+  /** Repeats until the direct connection works or the session is over. */
+  private tryAgainIn(delay: number): void {
+    clearTimeout(this.attempt);
+    this.attempt = setTimeout(() => {
+      if (this.stopped || !this.pc || this.flowing) {
         return;
       }
-      if (reason === 'io server disconnect') {
-        this.disconnect('signaling-error', 'the server closed the connection');
-        return;
+      if (this.reachable) {
+        // The service may be as unreachable as the other person without knowing it yet.
+        this.link.check();
+        this.propose(true);
+      } else {
+        // Meeting again starts the next attempt. This one only covers for a lost message.
+        this.tryAgainIn(attemptMs);
       }
-      this.disconnect('signaling-error', 'Conexión interrumpida.');
-    });
-
-    this.socket.on(SIGNALING_EVENTS.error, (event: SignalingErrorEvent) => {
-      this.emit('error', { code: event.code, message: event.message });
-      if (isFatalSignalingCode(event.code)) {
-        this.disconnect('signaling-error', event.message);
-      }
-    });
-
-    this.socket.on(SIGNALING_EVENTS.peerJoined, (event: PeerJoinedEvent) => {
-      if (event.role !== 'host') {
-        return;
-      }
-      this.hostSocketId = event.socketId;
-      void this.negotiate();
-    });
-
-    this.socket.on(SIGNALING_EVENTS.peerLeft, (event: PeerLeftEvent) => {
-      if (event.role === 'host') {
-        this.disconnect('host-left');
-      }
-    });
-
-    this.socket.on(SIGNALING_EVENTS.sdp, (raw: unknown) => this.onSdpMessage(raw));
-    this.socket.on(SIGNALING_EVENTS.ice, (raw: unknown) => this.onIceMessage(raw));
+    }, delay);
   }
 
-  /** Tear down the peer connection and signaling socket. Idempotent. */
-  disconnect(reason: LumeDisconnectReason = 'user', message?: string): void {
-    if (this.stopped) {
+  private async showPicture(): Promise<void> {
+    const { pictureSender: sender, picture } = this;
+    if (!sender) {
       return;
     }
-    this.stopped = true;
-
-    this.assistance?.close();
-    this.assistance = null;
-    this.bitrateController?.stop();
-    for (const track of this.options.stream.getTracks()) {
-      track.stop();
-    }
-    try {
-      this.peer?.close();
-    } catch {
-      // Ignore: already closed.
-    }
-    this.peer = null;
-    this.socket?.disconnect();
-    this.socket = null;
-
-    this.transition('closed');
-    this.emit('disconnect', { reason, message });
-    this.clearAllListeners();
-  }
-
-  /* ------------------------------ Internals ----------------------------- */
-
-  private transition(next: LumePeerState): void {
-    if (this.state === next) {
-      return;
-    }
-    this.state = next;
-    this.emit('stateChange', { state: next });
-  }
-
-  /**
-   * Static cap used only when adaptive bitrate is disabled by the caller.
-   * The default ceiling matches the upper bound of the adaptive range so
-   * that opting out does not silently reduce headroom.
-   */
-  private applyFallbackBitrate(): void {
-    if (!this.peer) {
-      return;
-    }
-    const cfg = this.options.adaptiveBitrate;
-    const cap = cfg ? (cfg.maxBps ?? 4_000_000) : 4_000_000;
-    for (const sender of this.peer.getSenders()) {
-      const params = sender.getParameters();
-      params.encodings = params.encodings?.length
-        ? params.encodings.map((encoding) => ({ ...encoding, maxBitrate: cap }))
-        : [{ maxBitrate: cap }];
-      void sender.setParameters(params).catch(() => {
-        // Some browsers reject encoding changes pre-negotiation; ignored.
-      });
-    }
-  }
-
-  private async negotiate(): Promise<void> {
-    if (!this.peer || !this.socket || !this.hostSocketId || !this.mySocketId) {
-      return;
-    }
-    this.transition('negotiating');
-    try {
-      const offer = await this.peer.createOffer();
-      await this.peer.setLocalDescription(offer);
-      const message: SdpMessage = {
-        to: this.hostSocketId,
-        from: this.mySocketId,
-        description: { type: offer.type as 'offer', sdp: offer.sdp ?? '' },
+    await sender.replaceTrack(picture?.track ?? null);
+    if (picture) {
+      // Reading matters more than smoothness on a screen. The opposite with a camera.
+      const parameters = sender.getParameters() as RTCRtpSendParameters & {
+        degradationPreference?: string;
       };
-      this.socket.emit(SIGNALING_EVENTS.sdp, message);
-    } catch (err) {
-      this.emit('error', { code: 'UNEXPECTED', message: 'offer/setLocalDescription failed', cause: err });
-      this.disconnect('ice-failed');
+      parameters.degradationPreference =
+        picture.kind === 'screen' ? 'maintain-resolution' : 'balanced';
+      await sender.setParameters(parameters).catch(() => undefined);
     }
   }
-
-  private onIceState(): void {
-    const state = this.peer?.iceConnectionState;
-    switch (state) {
-      case 'checking':
-        this.transition('negotiating');
-        break;
-      case 'connected':
-      case 'completed':
-        this.transition('connected');
-        break;
-      case 'disconnected':
-        this.transition('reconnecting');
-        // Let WebRTC try to recover on its own. If it does not within the
-        // browser-internal grace period, `failed` will fire next.
-        break;
-      case 'failed':
-        try {
-          this.peer?.restartIce();
-          this.transition('reconnecting');
-        } catch {
-          this.disconnect('ice-failed');
-        }
-        break;
-      case 'closed':
-        if (!this.stopped) {
-          this.disconnect('ice-failed');
-        }
-        break;
-      default:
-        break;
-    }
-  }
-
-  private forwardIceCandidate(candidate: RTCIceCandidate | null): void {
-    if (!this.socket || !this.hostSocketId || !this.mySocketId) {
-      return;
-    }
-    const message: IceCandidateMessage = {
-      to: this.hostSocketId,
-      from: this.mySocketId,
-      candidate: candidate
-        ? (candidate.toJSON() as IceCandidateMessage['candidate'])
-        : null,
-    };
-    this.socket.emit(SIGNALING_EVENTS.ice, message);
-  }
-
-  private async onSdpMessage(raw: unknown): Promise<void> {
-    const parsed = sdpMessageSchema.safeParse(raw);
-    if (!parsed.success || !this.peer) {
-      return;
-    }
-    if (!this.isFromHost(parsed.data.from, 'SDP')) {
-      return;
-    }
-    if (parsed.data.description.type !== 'answer') {
-      return;
-    }
-    try {
-      await this.peer.setRemoteDescription(parsed.data.description);
-    } catch (err) {
-      this.emit('error', { code: 'UNEXPECTED', message: 'setRemoteDescription failed', cause: err });
-    }
-  }
-
-  private async onIceMessage(raw: unknown): Promise<void> {
-    const parsed = iceCandidateMessageSchema.safeParse(raw);
-    if (!parsed.success || !parsed.data.candidate || !this.peer) {
-      return;
-    }
-    if (!this.isFromHost(parsed.data.from, 'ICE')) {
-      return;
-    }
-    try {
-      await this.peer.addIceCandidate(parsed.data.candidate as RTCIceCandidateInit);
-    } catch (err) {
-      // ICE candidate races are common; do not fail the session for them.
-      this.emit('error', { code: 'UNEXPECTED', message: 'addIceCandidate failed', cause: err });
-    }
-  }
-
-  /**
-   * Accept negotiation traffic only from the technician we are paired with.
-   *
-   * The server stamps `from` with the real socket id, so it cannot be forged;
-   * what was missing was checking it at all. Without this, any other peer in
-   * the room could send an SDP answer and take over the media path, pointing
-   * the customer's screen share at themselves.
-   */
-  private isFromHost(from: string, kind: 'SDP' | 'ICE'): boolean {
-    if (this.hostSocketId && from === this.hostSocketId) {
-      return true;
-    }
-    this.emit('error', {
-      code: 'UNEXPECTED',
-      message: `ignored ${kind} from an unexpected peer`,
-    });
-    return false;
-  }
-
-}
-
-/**
- * Which signaling failures are worth ending the session over.
- *
- * An expired or wrong token, a session that no longer exists, or a room that
- * is already full will not fix themselves by retrying. A network error will.
- */
-function isFatalSignalingCode(code: string | undefined): boolean {
-  return code === 'INVALID_TOKEN' || code === 'INVALID_SESSION' || code === 'SESSION_FULL';
 }

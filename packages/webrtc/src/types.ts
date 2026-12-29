@@ -1,32 +1,36 @@
-import { type SignalingErrorEvent } from '@lume/protocol';
-
 export type LumeIceServer = RTCIceServer;
 
-/**
- * Reasons a Lume session ended. Surfaced both on `LumeHost.disconnect`
- * lifecycle events and on `LumeClient` end states.
- */
+/** Why a session is over for this end. */
 export type LumeDisconnectReason =
+  /** This end closed it. */
   | 'user'
+  /** The technician closed the session for everybody. */
+  | 'ended'
+  /** Its time ran out. */
+  | 'expired'
+  /** The technician went away and did not come back. */
   | 'host-left'
-  | 'client-left'
-  | 'media-revoked'
-  | 'signaling-error'
-  | 'ice-failed'
-  | 'unknown';
+  /** The same person opened it in another window. */
+  | 'replaced'
+  /** Somebody else is already in it. */
+  | 'busy'
+  /** The credentials are not valid for this session. */
+  | 'refused'
+  /** Nothing got through for too long. */
+  | 'connection-lost';
 
-/** Connection state a single peer link can be in. */
+/** The path between the two people, as the interface needs to tell it. */
 export type LumePeerState =
   | 'idle'
+  /** Reaching the service for the first time. */
   | 'signaling-connecting'
+  /** In the session. The other person is not. */
   | 'awaiting-peer'
   | 'negotiating'
   | 'connected'
+  /** It worked and has stopped working. Everything is being tried again. */
   | 'reconnecting'
   | 'closed';
 
-export interface LumeSdkError {
-  code: SignalingErrorEvent['code'] | 'NETWORK' | 'UNEXPECTED';
-  message: string;
-  cause?: unknown;
-}
+/** The other person, as the service sees them. */
+export type LumePresence = 'absent' | 'here' | 'away';

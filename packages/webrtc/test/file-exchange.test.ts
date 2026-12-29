@@ -1,0 +1,229 @@
+import { fileSizeLimit } from '@lume/protocol';
+import { expect, it, vi } from 'vitest';
+
+import { browserSink, FileExchange, type FileSink } from '../src/file-exchange';
+
+import { channelPair, type FakeChannel } from './fakes';
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+async function until(condition: () => boolean): Promise<void> {
+  for (let i = 0; i < 2_000; i++) {
+    if (condition()) {
+      return;
+    }
+    await tick();
+  }
+  throw new Error('never happened');
+}
+
+function bytes(size: number, seed = 7): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(size);
+  let x = seed;
+  for (let i = 0; i < size; i++) {
+    x = (x * 1_103_515_245 + 12_345) & 0x7fffffff;
+    out[i] = x & 0xff;
+  }
+  return out;
+}
+
+function setUp(sink?: () => FileSink, acceptAlone?: () => boolean) {
+  const received: Blob[] = [];
+  const openSink = vi.fn(async () => sink?.() ?? browserSink((file) => received.push(file)));
+  const technician = new FileExchange({ openSink: async () => browserSink(() => undefined) });
+  const customer = new FileExchange({ openSink, acceptAlone });
+  const [a, b] = channelPair();
+  technician.attach({ channel: a, visit: null });
+  customer.attach({ channel: b, visit: null });
+  const out = (i = 0) => technician.getState().transfers[i]!;
+  const into = (i = 0) => customer.getState().transfers[i]!;
+  return { technician, customer, a: a as FakeChannel, b: b as FakeChannel, received, openSink, out, into };
+}
+
+it('moves a file bit by bit, exactly as it was', async () => {
+  const { technician, customer, received, openSink, out, into } = setUp();
+  const content = bytes(3 * 1024 * 1024 + 123);
+  technician.offer([new File([content], 'plano cocina.dxf')]);
+  await until(() => into()?.state === 'asking');
+  expect(openSink).not.toHaveBeenCalled();
+  expect(into()).toMatchObject({ name: 'plano cocina.dxf', size: content.length, risky: false });
+  await customer.accept(into().id);
+  await until(() => out().state === 'done');
+  expect(into()).toMatchObject({ state: 'done', moved: content.length });
+  const copy = new Uint8Array(await received[0]!.arrayBuffer());
+  expect(Buffer.compare(copy, content)).toBe(0);
+});
+
+it('sends nothing when the other person says no', async () => {
+  const { technician, customer, a, out, into, received } = setUp();
+  technician.offer([new File([bytes(1000)], 'a.pdf')]);
+  await until(() => into()?.state === 'asking');
+  customer.decline(into().id);
+  await until(() => out().state === 'declined');
+  expect(a.sent.some((message) => message instanceof ArrayBuffer)).toBe(false);
+  expect(received).toEqual([]);
+});
+
+it('sends several one after the other, and an empty one too', async () => {
+  const { technician, customer, received, out } = setUp(undefined, () => true);
+  technician.offer([
+    new File([bytes(20_000, 1)], 'uno.txt'),
+    new File([], 'vacio.txt'),
+    new File([bytes(40_000, 3)], 'tres.txt'),
+  ]);
+  await until(() => out(2)?.state === 'done');
+  expect(customer.getState().transfers.map(({ name, state }) => [name, state])).toEqual([
+    ['uno.txt', 'done'],
+    ['vacio.txt', 'done'],
+    ['tres.txt', 'done'],
+  ]);
+  expect(received.map((file) => file.size)).toEqual([20_000, 0, 40_000]);
+});
+
+it('warns about what could start a program, whatever the name pretends', async () => {
+  const { technician, into } = setUp();
+  technician.offer([new File(['x'], 'factura.pdf.exe')]);
+  await until(() => into()?.state === 'asking');
+  expect(into()).toMatchObject({ name: 'factura.pdf.exe', risky: true });
+});
+
+/** Writes the first pieces and then waits, so a transfer can be caught halfway. */
+function slowSink(pieces: number, onFinish: (file: Blob) => void) {
+  const sink = browserSink(onFinish);
+  let left = pieces;
+  let open = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return {
+    open,
+    sink: {
+      ...sink,
+      write: async (piece: Uint8Array) => {
+        left -= 1;
+        if (left < 0) {
+          await gate;
+        }
+        await sink.write(piece);
+      },
+    } satisfies FileSink,
+  };
+}
+
+it('stops when either side cancels, without mixing it into the next file', async () => {
+  const got: Blob[] = [];
+  const slow = slowSink(100, (file) => got.push(file));
+  const { technician, customer, out, into } = setUp(() => slow.sink);
+  const first = bytes(4 * 1024 * 1024, 1);
+  const second = bytes(300_000, 2);
+  technician.offer([new File([first], 'grande.zip'), new File([second], 'bueno.txt')]);
+  await until(() => into()?.state === 'asking');
+  await customer.accept(into().id);
+  await until(() => into().moved > 0);
+  customer.cancel(into().id);
+  slow.open();
+  await until(() => out().state === 'cancelled');
+  await until(() => into(1)?.state === 'asking');
+  await customer.accept(into(1).id);
+  await until(() => out(1).state === 'done');
+  expect(got).toHaveLength(1);
+  expect(Buffer.compare(new Uint8Array(await got[0]!.arrayBuffer()), second)).toBe(0);
+});
+
+it('never holds more than the window in flight', async () => {
+  const { technician, customer, a, b, into } = setUp();
+  technician.offer([new File([bytes(12 * 1024 * 1024)], 'video.mp4')]);
+  await until(() => into()?.state === 'asking');
+  b.held = true; // Confirmations do not get back.
+  const accepted = customer.accept(into().id);
+  await accepted;
+  b.release();
+  b.held = true;
+  for (let i = 0; i < 400; i++) {
+    await tick();
+  }
+  const sent = a.sent.reduce<number>(
+    (sum, message) => sum + (message instanceof ArrayBuffer ? message.byteLength : 0),
+    0,
+  );
+  expect(sent).toBeLessThanOrEqual(8 * 1024 * 1024 + 256 * 1024);
+  b.release();
+  await until(() => into().state === 'done');
+});
+
+it('tells the sender when it cannot be written', async () => {
+  const cancel = vi.fn(async () => undefined);
+  const { technician, customer, out, into } = setUp(() => ({
+    write: async () => {
+      throw new Error('disk full');
+    },
+    finish: async () => undefined,
+    cancel,
+  }));
+  technician.offer([new File([bytes(50_000)], 'a.txt')]);
+  await until(() => into()?.state === 'asking');
+  await customer.accept(into().id);
+  await until(() => out().state === 'failed');
+  expect(out().failure).toBe('storage');
+  expect(into()).toMatchObject({ state: 'failed', failure: 'storage' });
+  await until(() => cancel.mock.calls.length === 1);
+});
+
+it('marks what a cut left halfway, and sends it again when asked', async () => {
+  const got: Blob[] = [];
+  const sinks = [slowSink(100, (file) => got.push(file)).sink, browserSink((file) => got.push(file))];
+  const { technician, customer, a, out, into } = setUp(() => sinks.shift()!);
+  const content = bytes(5 * 1024 * 1024);
+  technician.offer([new File([content], 'plano.pdf')]);
+  await until(() => into()?.state === 'asking');
+  await customer.accept(into().id);
+  await until(() => into().moved > 0);
+  a.close();
+  expect(out()).toMatchObject({ state: 'failed', failure: 'lost' });
+  expect(into()).toMatchObject({ state: 'failed', failure: 'lost' });
+
+  const [x, y] = channelPair();
+  technician.attach({ channel: x, visit: null });
+  customer.attach({ channel: y, visit: null });
+  technician.retry(out().id);
+  await until(() => customer.getState().transfers.at(-1)?.state === 'asking');
+  await customer.accept(customer.getState().transfers.at(-1)!.id);
+  await until(() => out().state === 'done');
+  expect(got).toHaveLength(1);
+  expect(Buffer.compare(new Uint8Array(await got[0]!.arrayBuffer()), content)).toBe(0);
+});
+
+it('refuses more bytes than were announced', async () => {
+  const { customer, a, b, received } = setUp();
+  const id = crypto.randomUUID();
+  a.send(JSON.stringify({ type: 'file-offer', id, name: 'a.txt', size: 10 }));
+  await until(() => customer.getState().transfers[0]?.state === 'asking');
+  await customer.accept(id);
+  a.send(JSON.stringify({ type: 'file-start', id }));
+  a.send(new ArrayBuffer(16));
+  await until(() => customer.getState().transfers[0]?.state === 'failed');
+  expect(b.ofType('file-failed')).toEqual([{ type: 'file-failed', id, reason: 'size' }]);
+  a.send(JSON.stringify({ type: 'file-end', id }));
+  await tick();
+  expect(received).toEqual([]);
+});
+
+it('ignores bytes nobody accepted and a second offer at the same time', async () => {
+  const { customer, a, b, openSink } = setUp();
+  a.send(new ArrayBuffer(1024));
+  const [one, two] = [crypto.randomUUID(), crypto.randomUUID()];
+  a.send(JSON.stringify({ type: 'file-offer', id: one, name: 'a', size: 1 }));
+  a.send(JSON.stringify({ type: 'file-offer', id: two, name: 'b', size: 1 }));
+  await until(() => b.ofType('file-reject').length === 1);
+  expect(b.ofType('file-reject')).toEqual([{ type: 'file-reject', id: two }]);
+  expect(customer.getState().transfers).toHaveLength(1);
+  expect(openSink).not.toHaveBeenCalled();
+});
+
+it('does not even offer a file above the limit', () => {
+  const { technician, a, out } = setUp();
+  const huge = new File(['x'], 'enorme.iso');
+  Object.defineProperty(huge, 'size', { value: fileSizeLimit + 1 });
+  technician.offer([huge]);
+  expect(out()).toMatchObject({ state: 'failed', failure: 'size' });
+  expect(a.sent).toEqual([]);
+});

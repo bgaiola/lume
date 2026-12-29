@@ -84,7 +84,7 @@ describe('hostile messages', () => {
   });
 
   it('refuses a file larger than the limit or without a proper size', () => {
-    const offer = { type: 'file-offer', id, name: 'a.pdf', mark: '' };
+    const offer = { type: 'file-offer', id, name: 'a.pdf' };
     expect(readFileMessage(wire({ ...offer, size: 10 }))).not.toBeNull();
     expect(readFileMessage(wire({ ...offer, size: 2 ** 40 }))).toBeNull();
     expect(readFileMessage(wire({ ...offer, size: -1 }))).toBeNull();

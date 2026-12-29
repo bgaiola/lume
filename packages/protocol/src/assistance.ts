@@ -175,7 +175,17 @@ export const assistanceMessage = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('decision'), kind: assistanceKind, id, allow: z.boolean() }),
   z.object({ type: z.literal('stop'), kind: assistanceKind, id }),
-  z.object({ type: z.literal('input'), id, input: manualInput }),
+  z.object({
+    type: z.literal('input'),
+    id,
+    input: manualInput,
+    /**
+     * The sender's clock, in milliseconds. A cut holds messages back and
+     * delivers them all at once: this lets the customer's side tell a click
+     * made now from one made blindly ten seconds ago.
+     */
+    at: z.number().finite().nonnegative().optional(),
+  }),
   /** Asks the customer to choose what to share again. Nothing changes without them. */
   z.object({ type: z.literal('reshare') }),
   /** Where the technician points, or nothing when they stop. */

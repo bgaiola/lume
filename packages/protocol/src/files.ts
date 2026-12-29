@@ -26,17 +26,10 @@ export const fileFailure = z.enum(['size', 'storage', 'read', 'lost']);
 export type FileFailure = z.infer<typeof fileFailure>;
 
 export const fileMessage = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('file-offer'),
-    id,
-    name: z.string().min(1).max(255),
-    size: bytes,
-    /** Same file, same mark: lets the receiver continue a transfer that was cut. */
-    mark: z.string().max(80),
-  }),
-  z.object({ type: z.literal('file-accept'), id, offset: bytes }),
+  z.object({ type: z.literal('file-offer'), id, name: z.string().min(1).max(255), size: bytes }),
+  z.object({ type: z.literal('file-accept'), id }),
   /** Everything binary after this belongs to this file, and nothing before it does. */
-  z.object({ type: z.literal('file-start'), id, offset: bytes }),
+  z.object({ type: z.literal('file-start'), id }),
   z.object({ type: z.literal('file-reject'), id }),
   z.object({ type: z.literal('file-ack'), id, received: bytes }),
   z.object({ type: z.literal('file-end'), id }),

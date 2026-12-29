@@ -1,0 +1,126 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { ChatLog, type ChatMemory } from '../src/chat-log';
+
+import { channelPair, settle } from './fakes';
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+async function connect(a: ChatLog, b: ChatLog, visits: [string, string] = ['tech', 'ana']) {
+  const [x, y] = channelPair();
+  a.attach({ channel: x, visit: visits[1] });
+  b.attach({ channel: y, visit: visits[0] });
+  await settle();
+  return [x, y] as const;
+}
+const texts = (log: ChatLog) => log.getState().entries.map(({ text }) => text);
+
+it('delivers both ways and says when a message has arrived', async () => {
+  const technician = new ChatLog();
+  const customer = new ChatLog();
+  await connect(technician, customer);
+  expect(technician.getState().status).toBe('ready');
+  technician.send('  Hola, Ana  ');
+  customer.send('Buenos días');
+  await settle();
+  expect(texts(technician)).toEqual(['Hola, Ana', 'Buenos días']);
+  expect(texts(customer)).toEqual(['Buenos días', 'Hola, Ana']);
+  expect(technician.getState().entries[0]).toMatchObject({ mine: true, status: 'delivered' });
+});
+
+it('delivers after a cut what was written during it, once', async () => {
+  const technician = new ChatLog();
+  const customer = new ChatLog();
+  const [channel] = await connect(technician, customer);
+  channel.close();
+  expect(technician.getState().status).toBe('waiting');
+  technician.send('¿Sigues ahí?');
+  expect(technician.getState().entries.at(-1)?.status).toBe('sending');
+  await connect(technician, customer);
+  await connect(technician, customer);
+  expect(texts(customer)).toEqual(['¿Sigues ahí?']);
+  expect(technician.getState().entries.at(-1)?.status).toBe('delivered');
+});
+
+it('does not repeat a message whose confirmation was lost', async () => {
+  const technician = new ChatLog();
+  const customer = new ChatLog();
+  const heard = vi.fn();
+  customer.on('message', heard);
+  const [, back] = await connect(technician, customer);
+  back.held = true; // The confirmation never leaves.
+  technician.send('Una sola vez');
+  await settle();
+  back.close();
+  expect(technician.getState().entries[0]?.status).toBe('sending');
+  await connect(technician, customer);
+  expect(texts(customer)).toEqual(['Una sola vez']);
+  expect(heard).toHaveBeenCalledTimes(1);
+  expect(technician.getState().entries[0]?.status).toBe('delivered');
+});
+
+it('never hands somebody else what was written for the person before', async () => {
+  const technician = new ChatLog();
+  const [channel] = await connect(technician, new ChatLog());
+  channel.close();
+  technician.send('La clave que me pediste');
+  const stranger = new ChatLog();
+  await connect(technician, stranger, ['tech', 'another-person']);
+  expect(texts(stranger)).toEqual([]);
+  expect(technician.getState().entries.at(-1)?.status).toBe('lost');
+});
+
+it('survives reloading the page, and ignores a damaged copy', async () => {
+  let saved: string | null = null;
+  const memory: ChatMemory = {
+    load: () => saved,
+    save: (text) => {
+      saved = text;
+    },
+  };
+  const technician = new ChatLog();
+  const customer = new ChatLog(memory);
+  await connect(technician, customer);
+  technician.send('Primero');
+  await settle();
+  const reloaded = new ChatLog(memory);
+  expect(texts(reloaded)).toEqual(['Primero']);
+  await connect(technician, reloaded);
+  technician.send('Segundo');
+  await settle();
+  expect(texts(reloaded)).toEqual(['Primero', 'Segundo']);
+
+  saved = '[{"id":1},"x",null]';
+  expect(new ChatLog(memory).getState().entries).toEqual([]);
+  saved = '{broken';
+  expect(new ChatLog(memory).getState().entries).toEqual([]);
+});
+
+it('says so when the other end never answers', async () => {
+  const technician = new ChatLog();
+  const [channel] = channelPair();
+  technician.attach({ channel, visit: null });
+  vi.advanceTimersByTime(6_100);
+  expect(technician.getState().status).toBe('silent');
+});
+
+it('shows that the other person is writing, and stops showing it', async () => {
+  const technician = new ChatLog();
+  const customer = new ChatLog();
+  const [, back] = await connect(technician, customer);
+  customer.typing();
+  customer.typing();
+  await settle();
+  expect(back.ofType('chat-typing')).toHaveLength(1);
+  expect(technician.getState().typing).toBe(true);
+  vi.advanceTimersByTime(4_100);
+  expect(technician.getState().typing).toBe(false);
+});
+
+it('refuses empty and endless messages', () => {
+  const log = new ChatLog();
+  expect(log.send('   ')).toBe(false);
+  expect(log.send('x'.repeat(1001))).toBe(false);
+  expect(log.getState().entries).toEqual([]);
+});
