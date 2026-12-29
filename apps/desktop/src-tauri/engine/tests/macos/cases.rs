@@ -59,6 +59,7 @@ fn try_all(arguments: &[String]) -> bool {
             signs_are_where_this_keyboard_has_them,
             what_was_copied_goes_both_ways,
             a_shared_window_is_only_seen_and_touched_in_front,
+            a_window_that_is_only_for_the_person_can_be_seen,
             dialogs_and_menus_answer_too,
             the_dock_and_the_desktop_answer_too,
             stopping_lets_go_at_once,
@@ -128,6 +129,9 @@ struct Board {
 }
 impl Board {
     fn open(name: &str, place: Rect) -> Self {
+        Self::open_as(&format!("es.lume.test.{name}"), name, place)
+    }
+    fn open_as(identifier: &str, name: &str, place: Rect) -> Self {
         // For the system it is only an application if it comes in a bundle with an identifier.
         let bundle = folder().join(format!("{name}.app/Contents"));
         let program = bundle.join("MacOS/tablero");
@@ -137,7 +141,7 @@ impl Board {
             let about = format!(
                 r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>es.lume.test.{name}</string>
+<key>CFBundleIdentifier</key><string>{identifier}</string>
 <key>CFBundleName</key><string>{name}</string>
 <key>CFBundleExecutable</key><string>tablero</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -491,11 +495,23 @@ fn signs_are_where_this_keyboard_has_them() {
     let technician = mac.control();
     let _before = Layout(system::use_layout("com.apple.keylayout.Spanish-ISO"));
     thread::sleep(Duration::from_millis(500));
-    technician.presses("-", &[Modifier::Meta]);
-    technician.presses("+", &[Modifier::Meta]);
-    technician.presses("ñ", &[Modifier::Meta]);
+    for (sign, heard) in [
+        ("-", "Meta+44 -"),
+        ("+", "Meta+30 +"),
+        ("ñ", "Meta+41 ñ"),
+        ("=", "Shift+Meta+29 ="),
+        (";", "Shift+Meta+43 ;"),
+    ] {
+        technician.presses(sign, &[Modifier::Meta]);
+        board.hears(&[heard]);
+    }
+    // The system looks for the Help menu with this one, as with a real keyboard.
     technician.presses("/", &[Modifier::Meta]);
-    board.hears(&["Meta+44 -", "Meta+30 +", "Meta+41 ñ", "Shift+Meta+26 /"]);
+    thread::sleep(Duration::from_millis(300));
+    println!(
+        "Meta and / gives {:?}",
+        std::mem::take(&mut *lock(&board.heard))
+    );
     technician.types("ñ-@");
     board.hears(&["41 ñ", "44 -", "0 @"]);
     system::use_layout("com.apple.keylayout.Russian");
@@ -619,6 +635,78 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
         let answer = mac.engine.share_frame(SESSION, 0);
         answer.is_err_and(|why| why.starts_with("Session ended"))
     });
+}
+
+/// The permissions, the passwords and whatever is another Lume: they can be shown, but not used.
+fn a_window_that_is_only_for_the_person_can_be_seen() {
+    let mac = Mac::start(NOBODY);
+    let share = |title: &str| {
+        let windows = mac.engine.share_windows().unwrap();
+        let window = windows.iter().find(|window| window.title == title);
+        let id = window.unwrap_or_else(|| panic!("{title}: {windows:?}")).id;
+        mac.engine.begin_share(true, SESSION, id).unwrap();
+        (mac.control(), mac.engine.shared_area().unwrap())
+    };
+
+    let place = Rect {
+        x: 300,
+        y: 200,
+        width: 500,
+        height: 300,
+    };
+    let board = Board::open_as("app.lume.desktop.test", "Permisos", place);
+    let (technician, area) = share("Permisos");
+    let inside = board.place(100, 100);
+    assert!(mac.shows(area, inside, RED));
+    let before = system::pointer();
+    technician.clicks(area, inside);
+    technician.does(click(area, inside));
+    technician.does(wheel(area, inside, 0, 1));
+    technician.presses("Enter", &[]);
+    technician.presses("k", &[Modifier::Meta]);
+    technician.types("hola");
+    board.hears_nothing();
+    assert_eq!(system::pointer(), before);
+    mac.engine.end_share(SESSION);
+    drop(board);
+
+    let settings = open_settings();
+    let title = system::first_window(settings.0);
+    println!("The settings show {title:?}");
+    let (technician, area) = share(&title);
+    let before = (system::focused(settings.0), system::pointer());
+    let middle = (
+        area.x + area.width as i32 / 2,
+        area.y + area.height as i32 / 2,
+    );
+    technician.clicks(area, middle);
+    technician.types("a");
+    technician.presses("Enter", &[]);
+    thread::sleep(Duration::from_millis(500));
+    println!("What has the keyboard there: {:?}", before.0);
+    assert_eq!((system::focused(settings.0), system::pointer()), before);
+}
+
+/// The settings of the system, which are closed when this is dropped.
+struct Settings(i32);
+fn open_settings() -> Settings {
+    let opened = Command::new("/usr/bin/open")
+        .args(["-b", "com.apple.systempreferences"])
+        .status();
+    assert!(opened.unwrap().success());
+    let mut program = 0;
+    until("the settings", || {
+        program = system::program_called("System Settings").unwrap_or_default();
+        program != 0 && system::front() == program
+    });
+    thread::sleep(Duration::from_secs(2));
+    Settings(program)
+}
+impl Drop for Settings {
+    fn drop(&mut self) {
+        let _ = Command::new("/bin/kill").arg(self.0.to_string()).status();
+        thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// Where something of a program is, once it is there.
@@ -843,28 +931,15 @@ fn what_is_only_for_the_person_is_not_touched() {
     board.front();
     lock(&board.heard).clear();
 
-    let opened = Command::new("/usr/bin/open")
-        .args(["-b", "com.apple.systempreferences"])
-        .status();
-    assert!(opened.unwrap().success());
-    until("the settings", || {
-        let program = system::program_called("System Settings");
-        program.is_some_and(|program| system::front() == program)
-    });
-    thread::sleep(Duration::from_secs(2));
+    let settings = open_settings();
     system::describe();
-    let before = system::pointer();
+    let before = (system::focused(settings.0), system::pointer());
     let middle = (screen.width as i32 / 2, screen.height as i32 / 2);
     technician.does(click(screen, middle));
     technician.types("a");
-    println!(
-        "The pointer was at {before:?} and is at {:?}",
-        system::pointer()
-    );
-    Command::new("/usr/bin/pkill")
-        .args(["-x", "System Settings"])
-        .status()
-        .unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!((system::focused(settings.0), system::pointer()), before);
+    drop(settings);
     board.front();
     board.hears_nothing();
 }

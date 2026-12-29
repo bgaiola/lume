@@ -36,12 +36,20 @@ impl Viewer {
         id
     }
     pub fn control(&self) -> Technician {
+        self.calm();
+        self.control_in_motion()
+    }
+    /// The same when something never stops moving.
+    pub fn control_in_motion(&self) -> Technician {
         self.engine.grant_control(true, SESSION, CONTROL).unwrap();
-        self.technician()
+        self.look()
     }
     /// Once the window manager has finished: what is aimed at a picture that is no longer there is ignored.
     pub fn technician(&self) -> Technician {
         self.calm();
+        self.look()
+    }
+    fn look(&self) -> Technician {
         let frame = self.picture(0);
         Technician {
             engine: self.engine.clone(),
@@ -66,6 +74,7 @@ impl Viewer {
     }
     /// Reads until nothing more changes, and gives the number of the last thing.
     pub fn calm(&self) -> u32 {
+        let limit = Instant::now() + Duration::from_secs(10);
         let mut after = 0;
         loop {
             let frame = self.frame(after);
@@ -73,6 +82,7 @@ impl Viewer {
                 return after;
             }
             after = frame.version;
+            assert!(Instant::now() < limit, "It never stops moving");
         }
     }
 }

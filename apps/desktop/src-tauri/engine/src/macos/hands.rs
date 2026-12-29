@@ -326,6 +326,8 @@ fn letter_event(
 struct Mouse {
     /// With how many clicks in a row it was pressed.
     down: Option<(Button, i64)>,
+    /// Where Lume left it. The system takes a moment to say the same.
+    place: Option<CGPoint>,
     held: CGEventFlags,
     clicks: Clicks,
 }
@@ -333,6 +335,7 @@ impl Default for Mouse {
     fn default() -> Self {
         Self {
             down: None,
+            place: None,
             held: CGEventFlags::empty(),
             clicks: Clicks::default(),
         }
@@ -351,9 +354,12 @@ impl Mouse {
             match *step {
                 Step::Point => {
                     if let Some((x, y)) = point {
-                        let before = place;
-                        place = CGPoint::new(x.into(), y.into());
-                        self.go(&source, before, place)?;
+                        let to = CGPoint::new(x.into(), y.into());
+                        // Letting go where it was pressed is a click, and not a drag.
+                        if self.down.is_none() || self.place != Some(to) {
+                            self.go(&source, place, to)?;
+                        }
+                        place = to;
                     }
                 }
                 Step::Button(button, down) => self.click(&source, button, down, place)?,
@@ -378,7 +384,7 @@ impl Mouse {
         CGEvent::set_flags(Some(event), self.held);
         Road::Session.send(event);
     }
-    fn go(&self, source: &CGEventSource, from: CGPoint, to: CGPoint) -> Result<(), Refusal> {
+    fn go(&mut self, source: &CGEventSource, from: CGPoint, to: CGPoint) -> Result<(), Refusal> {
         let (kind, button) = match self.down.map(|(button, _)| button) {
             None => (CGEventType::MouseMoved, CGMouseButton::Left),
             Some(Button::Left) => (CGEventType::LeftMouseDragged, CGMouseButton::Left),
@@ -395,6 +401,7 @@ impl Mouse {
             CGEvent::set_integer_value_field(Some(&event), field, value);
         }
         self.send(&event);
+        self.place = Some(to);
         Ok(())
     }
     fn click(

@@ -10,11 +10,12 @@ use objc2::{
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{
-    kCFBooleanTrue, CFArray, CFDictionary, CFRetained, CFString, CFType, CGPoint, CGSize,
+    kCFBooleanTrue, CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
+    CGSize,
 };
 use objc2_core_graphics::{
-    CGEvent, CGEventSource, CGEventSourceStateID, CGMouseButton, CGWindowListCopyWindowInfo,
-    CGWindowListOption,
+    CGEvent, CGEventSource, CGEventSourceStateID, CGMouseButton,
+    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 use std::{
     ffi::c_void,
@@ -71,23 +72,38 @@ pub fn describe() {
     for window in list.iter() {
         let get = |key: &'static str| {
             let value = window.get(&CFString::from_static_str(key));
-            value.map_or("-".into(), |value| {
-                let text = format!("{value:?}");
-                let text: Vec<_> = text.split_whitespace().collect();
-                text.join(" ")
-            })
+            value.map_or("-".into(), |value| plain(&value))
         };
         println!(
-            "  {} | {} | {} | pid {} | layer {} | alpha {} | {}",
+            "  {} | {} | {} | pid {} | layer {} | alpha {} | sharing {} | {}",
             get("kCGWindowNumber"),
             get("kCGWindowOwnerName"),
             get("kCGWindowName"),
             get("kCGWindowOwnerPID"),
             get("kCGWindowLayer"),
             get("kCGWindowAlpha"),
+            get("kCGWindowSharingState"),
             get("kCGWindowBounds"),
         );
     }
+}
+fn plain(value: &CFType) -> String {
+    let mut area = CGRect::ZERO;
+    if let Some(number) = value.downcast_ref::<CFNumber>() {
+        return number.as_f64().unwrap_or_default().to_string();
+    }
+    if let Some(text) = value.downcast_ref::<CFString>() {
+        return format!("{:?}", text.to_string());
+    }
+    // SAFETY: it is written where it is said.
+    unsafe {
+        CGRectMakeWithDictionaryRepresentation(value.downcast_ref::<CFDictionary>(), &mut area)
+    };
+    let CGRect { origin, size } = area;
+    format!(
+        "{}x{} at {}, {}",
+        size.width, size.height, origin.x, origin.y
+    )
 }
 /// Leaves a picture of the screen for whoever reads the results of these tests.
 pub fn photograph(name: &str) {
@@ -163,6 +179,20 @@ pub fn find(program: i32, role: &str, title: &str) -> Option<(i32, i32)> {
         found.x + found.width as i32 / 2,
         found.y + found.height as i32 / 2,
     ))
+}
+/// The title of the window a program has in front.
+pub fn first_window(program: i32) -> String {
+    let window = ask(&application(program), "AXFocusedWindow");
+    let window = window
+        .as_ref()
+        .and_then(|window| window.downcast_ref::<AXUIElement>());
+    window.map_or(String::new(), |window| text(window, "AXTitle"))
+}
+/// What has the keyboard in a program, and what is written in it.
+pub fn focused(program: i32) -> Option<(String, String)> {
+    let focused = ask(&application(program), "AXFocusedUIElement")?;
+    let focused = focused.downcast_ref::<AXUIElement>()?;
+    Some((text(focused, "AXRole"), text(focused, "AXValue")))
 }
 /// Asks the system to put a program in front, as a click in the Dock would.
 pub fn bring(program: i32) {

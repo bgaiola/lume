@@ -210,7 +210,32 @@ pub(super) fn window(number: u32) -> Option<Row> {
     rows.into_iter().find(|row| row.number == number)
 }
 fn shown() -> Vec<Row> {
-    rows(CGWindowListOption::OptionOnScreenOnly, 0)
+    let mut rows = rows(CGWindowListOption::OptionOnScreenOnly, 0);
+    let badges: Vec<u32> = rows
+        .iter()
+        .enumerate()
+        .filter(|(at, row)| {
+            let mut behind = rows[at + 1..].iter();
+            let behind = behind.find(|other| other.pid == row.pid && other.layer == row.layer);
+            behind.is_some_and(|behind| is_badge(&row.bounds, &behind.bounds))
+        })
+        .map(|(_, row)| row.number)
+        .collect();
+    rows.retain(|row| !badges.contains(&row.number));
+    rows
+}
+/// The system says that a window is being captured with a small button on its title. For the system it is
+/// one more window of that program, and it would look as if it covered the one below.
+fn is_badge(row: &Rect, behind: &Rect) -> bool {
+    let (left, top) = (row.x - behind.x, row.y - behind.y);
+    let fits = |start: i32, length: u32, room: u32| {
+        start >= 0 && i64::from(start) + i64::from(length) <= i64::from(room)
+    };
+    row.height <= 32
+        && row.width <= 120
+        && top <= 32
+        && fits(left, row.width, behind.width)
+        && fits(top, row.height, behind.height)
 }
 
 pub(super) fn windows(owner: i32) -> Vec<OpenWindow> {
@@ -404,6 +429,24 @@ mod tests {
         ] {
             assert!(!is_protected(bundle), "{bundle}");
         }
+    }
+
+    #[test]
+    fn the_button_that_says_a_window_is_captured_does_not_cover_it() {
+        let area = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let window = area(60, 60, 600, 400);
+        assert!(is_badge(&area(68, 64, 52, 20), &window));
+        assert!(is_badge(&area(66, 66, 66, 20), &window));
+        // A dialog, a bar of tools, and what is beside the window.
+        assert!(!is_badge(&area(160, 90, 260, 120), &window));
+        assert!(!is_badge(&area(60, 60, 600, 32), &window));
+        assert!(!is_badge(&area(66, 200, 66, 20), &window));
+        assert!(!is_badge(&area(40, 66, 66, 20), &window));
     }
 
     #[test]
