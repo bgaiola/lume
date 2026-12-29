@@ -1,5 +1,13 @@
 const { randomUUID } = require('node:crypto');
-const { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { afterEach, beforeEach, test } = require('node:test');
@@ -96,12 +104,24 @@ test('only a file has content, and it is made of bytes', async () => {
 
 /** The one that src-tauri/linux-helper makes, when there is one and a display for it. */
 const real = process.env.LUME_HELPER;
+const withTheRealOne = (name, body) => {
+  const skip = !real && 'LUME_HELPER does not say where the helper is';
+  test(name, { skip }, async () => {
+    // Its parent has something open, which Node does not close for it.
+    const start = `#!/bin/sh\necho $$ > '${folder}/pid'\nexec 7< "$0"\nexec '${real}' "$@"\n`;
+    writeFileSync(join(folder, 'helper'), start);
+    await body();
+  });
+};
 
-test('the longest text goes to the clipboard and comes back whole', {
-  skip: !real && 'LUME_HELPER does not say where the helper is',
-}, async () => {
-  const start = `#!/bin/sh\necho $$ > '${folder}/pid'\nexec '${real}' "$@"\n`;
-  writeFileSync(join(folder, 'helper'), start);
+withTheRealOne('it lets go of what the window has open', async () => {
+  await helper.page(list, true);
+  const open = `/proc/${readFileSync(join(folder, 'pid'), 'utf8').trim()}/fd`;
+  const files = readdirSync(open).map((number) => readlinkSync(join(open, number)));
+  assert.ok(!files.includes(join(folder, 'helper')), files.join(' '));
+});
+
+withTheRealOne('the longest text goes to the clipboard and comes back whole', async () => {
   const [session, id] = [randomUUID(), randomUUID()];
   const ask = (command, more) => helper.page({ command, session, ...more }, true);
   const [{ id: displayId }] = await helper.page({ command: 'share_displays' }, true);
@@ -118,6 +138,9 @@ test('the longest text goes to the clipboard and comes back whole', {
     assert.equal(text.length, 64_000);
     await ask('clipboard_write', { id, text });
     assert.ok((await ask('clipboard_read', { id })) === text);
-    await assert.rejects(ask('clipboard_write', { id, text: `${text}a` }), /^Error: Text too long$/);
+    await assert.rejects(
+      ask('clipboard_write', { id, text: `${text}a` }),
+      /^Error: Text too long$/,
+    );
   }
 });

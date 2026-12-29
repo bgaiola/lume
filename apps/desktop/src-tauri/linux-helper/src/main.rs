@@ -10,8 +10,11 @@ use lume_engine::{code_in_arguments, may_open, Answer, Engine, Request};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    fs,
     io::{self, ErrorKind, Read, Write},
+    os::fd::{FromRawFd, OwnedFd, RawFd},
     panic::{catch_unwind, AssertUnwindSafe},
+    path::Path,
     sync::{Arc, Mutex, PoisonError},
     thread,
 };
@@ -137,7 +140,26 @@ fn stop(engine: &Engine) {
     engine.downloads.abandon();
 }
 
+/// Chromium leaves to its children whatever it has open. While one end of the pipe of its page is also open
+/// here, the window does not find out that the page has died.
+fn let_go_of_what_is_not_ours() {
+    let all = Path::new("/proc/self/fd");
+    let Ok(open) = fs::read_dir(all) else {
+        return;
+    };
+    let number = |file: fs::DirEntry| file.file_name().to_str()?.parse::<RawFd>().ok();
+    let open: Vec<_> = open.flatten().filter_map(number).collect();
+    for number in open.into_iter().filter(|number| *number > 2) {
+        // The list itself was one of them, and it is closed by now.
+        if all.join(number.to_string()).is_symlink() {
+            // SAFETY: this is the first thing the process does, so none of them is in use.
+            drop(unsafe { OwnedFd::from_raw_fd(number) });
+        }
+    }
+}
+
 fn main() {
+    let_go_of_what_is_not_ours();
     let owner = std::env::args().nth(1).and_then(|pid| pid.parse().ok());
     let Some(owner) = owner else {
         return;
