@@ -70,6 +70,20 @@ export interface CustomerDeskOptions {
   features: readonly AssistanceFeature[];
 }
 
+/** One thing to do on this computer. They are done in the order they arrived. */
+type Action =
+  | { kind: 'control'; id: string; input: ManualInput }
+  | { kind: 'clipboard'; id: string; text: string | null };
+
+/** The system refuses this one action. The next one may well be possible. */
+function refusalOf(error: unknown): 'elevated' | 'application' | null {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('Elevated window')) {
+    return 'elevated';
+  }
+  return message.includes('Application not allowed') ? 'application' : null;
+}
+
 const actionLimit = 64;
 /** Far more than anybody asks in a session. */
 const questionLimit = 2_000;
@@ -102,8 +116,10 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   private readonly asked = new Set<string>();
   /** Monitors the customer has agreed to show since they started sharing. */
   private readonly shownDisplays = new Set<number>();
-  private actions: { id: string; input: ManualInput }[] = [];
+  private actions: Action[] = [];
   private acting = false;
+  /** The last refusal told to both people. The same one is not repeated. */
+  private refusal: string | null = null;
   /** Smallest difference seen between the two clocks. Anything above it is delay. */
   private clockGap = Infinity;
 
@@ -274,14 +290,10 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
         this.receiveInput(message);
         break;
       case 'clipboard':
-        if (this.grants.get('clipboard') === message.id) {
-          void this.share?.tools
-            ?.writeClipboard(message.id, message.text)
-            .catch((error: unknown) => this.emit('trouble', { kind: 'clipboard', error }));
-        }
+        this.enqueue({ kind: 'clipboard', id: message.id, text: message.text });
         break;
       case 'clipboard-read':
-        void this.sendClipboard(message.id);
+        this.enqueue({ kind: 'clipboard', id: message.id, text: null });
         break;
       case 'reshare':
         this.emit('reshare', undefined);
@@ -380,8 +392,9 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   }
 
   private undo(kind: AssistanceKind, share: CustomerShare | null = this.share): void {
+    this.actions = this.actions.filter((action) => action.kind !== kind);
     if (kind === 'control') {
-      this.actions = [];
+      this.refusal = null;
       void share?.tools?.revokeControl().catch(() => undefined);
     } else if (kind === 'clipboard') {
       void share?.tools?.revokeClipboard().catch(() => undefined);
@@ -400,16 +413,29 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
       }
     }
     const last = this.actions.at(-1);
-    if (last?.id === id && last.input.kind === 'move' && input.kind === 'move') {
+    if (
+      last?.kind === 'control' &&
+      last.id === id &&
+      last.input.kind === 'move' &&
+      input.kind === 'move'
+    ) {
       // Only the latest position matters, as long as no click is waiting behind it.
       last.input = input;
-    } else if (this.actions.length < actionLimit) {
-      this.actions.push({ id, input });
-    } else {
-      this.stop('control');
-      this.emit('trouble', { kind: 'control', error: new Error('SLOW') });
       return;
     }
+    this.enqueue({ kind: 'control', id, input });
+  }
+
+  private enqueue(action: Action): void {
+    if (this.grants.get(action.kind) !== action.id) {
+      return;
+    }
+    if (this.actions.length >= actionLimit) {
+      this.stop(action.kind);
+      this.emit('trouble', { kind: action.kind, error: new Error('SLOW') });
+      return;
+    }
+    this.actions.push(action);
     void this.actOnQueue();
   }
 
@@ -420,16 +446,8 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     this.acting = true;
     try {
       for (let next = this.actions.shift(); next; next = this.actions.shift()) {
-        if (this.grants.get('control') !== next.id) {
-          continue;
-        }
-        try {
-          await this.share?.tools?.input(next.id, next.input);
-        } catch (error) {
-          if (this.grants.get('control') === next.id) {
-            this.stop('control');
-            this.emit('trouble', { kind: 'control', error });
-          }
+        if (this.grants.get(next.kind) === next.id) {
+          await this.carryOut(next).catch((error: unknown) => this.actionFailed(next, error));
         }
       }
     } finally {
@@ -437,18 +455,37 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     }
   }
 
-  private async sendClipboard(id: string): Promise<void> {
-    if (this.grants.get('clipboard') !== id) {
+  private async carryOut(action: Action): Promise<void> {
+    const tools = this.share?.tools;
+    if (action.kind === 'control') {
+      await tools?.input(action.id, action.input);
+      this.refusal = null;
+    } else if (action.text !== null) {
+      await tools?.writeClipboard(action.id, action.text);
+    } else {
+      const text = await tools?.readClipboard(action.id);
+      if (text !== undefined && this.grants.get('clipboard') === action.id) {
+        this.send({ type: 'clipboard', id: action.id, text });
+      }
+    }
+  }
+
+  private actionFailed({ kind, id }: Action, error: unknown): void {
+    if (this.grants.get(kind) !== id) {
       return;
     }
-    try {
-      const text = await this.share?.tools?.readClipboard(id);
-      if (text !== undefined && this.grants.get('clipboard') === id) {
-        this.send({ type: 'clipboard', id, text });
+    if (kind === 'control') {
+      const reason = refusalOf(error);
+      if (!reason) {
+        this.stop('control');
+      } else if (this.refusal === reason) {
+        return;
+      } else {
+        this.refusal = reason;
+        this.send({ type: 'refused', reason });
       }
-    } catch (error) {
-      this.emit('trouble', { kind: 'clipboard', error });
     }
+    this.emit('trouble', { kind, error });
   }
 
   private answer(question: Question, allow: boolean): void {

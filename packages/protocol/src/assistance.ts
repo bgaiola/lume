@@ -186,6 +186,15 @@ export const assistanceMessage = z.discriminatedUnion('type', [
      */
     at: z.number().finite().nonnegative().optional(),
   }),
+  /**
+   * One action was not carried out, and control goes on. `elevated`: the
+   * window belongs to a program started as administrator. `application`: the
+   * customer has not allowed Lume to use that program.
+   */
+  z.object({
+    type: z.literal('refused'),
+    reason: z.enum(['elevated', 'application']).catch('application'),
+  }),
   /** Asks the customer to choose what to share again. Nothing changes without them. */
   z.object({ type: z.literal('reshare') }),
   /** Where the technician points, or nothing when they stop. */

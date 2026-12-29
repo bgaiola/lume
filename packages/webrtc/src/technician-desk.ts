@@ -39,6 +39,8 @@ type TechnicianHappenings = {
   /** A permission that was in use is over. */
   ended: { kind: AssistanceKind; by: 'customer' | 'technician' | 'cut' };
   clipboard: { text: string };
+  /** The customer's computer did not accept an action. Control goes on. */
+  refused: { reason: 'elevated' | 'application' };
 };
 
 const none = Object.fromEntries(
@@ -254,6 +256,9 @@ export class TechnicianDesk extends Observable<TechnicianDeskState, TechnicianHa
         ) {
           this.emit('clipboard', { text: message.text });
         }
+        break;
+      case 'refused':
+        this.emit('refused', { reason: message.reason });
         break;
       case 'voice':
         this.update({ customerTalks: message.on });

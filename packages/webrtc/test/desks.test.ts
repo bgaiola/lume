@@ -449,6 +449,67 @@ describe('clipboard', () => {
   });
 });
 
+it('writes the clipboard before the paste that follows it, and reads it after the copy', async () => {
+  const { tools } = fakeTools();
+  const desks = setUp(twoMonitors(tools));
+  await settle();
+  await grant(desks, 'control');
+  await grant(desks, 'clipboard');
+  const order: string[] = [];
+  let written = (): void => undefined;
+  tools.writeClipboard.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        written = () => {
+          order.push('written');
+          resolve(undefined);
+        };
+      }),
+  );
+  tools.input.mockImplementation(async () => {
+    order.push('pressed');
+  });
+  tools.readClipboard.mockImplementation(async () => {
+    order.push('read');
+    return 'x';
+  });
+  desks.technician.sendClipboard('hola');
+  desks.technician.act({ kind: 'press', key: 'v', modifiers: ['control'] });
+  desks.technician.readClipboard();
+  await settle();
+  expect(order).toEqual([]);
+  written();
+  await settle();
+  expect(order).toEqual(['written', 'pressed', 'read']);
+});
+
+it.each([
+  ['Elevated window', 'elevated'],
+  ['Application not allowed', 'application'],
+])('goes on after a refusal of one action (%s), and says it once', async (message, reason) => {
+  const { tools } = fakeTools();
+  const desks = setUp(twoMonitors(tools));
+  await settle();
+  await grant(desks, 'control');
+  const refused = vi.fn();
+  const trouble = vi.fn();
+  desks.technician.on('refused', refused);
+  desks.customer.on('trouble', trouble);
+  // Tauri rejects with a plain text.
+  tools.input.mockRejectedValueOnce(message).mockRejectedValueOnce(message);
+  for (let i = 0; i < 3; i++) {
+    desks.technician.act(click);
+    await settle();
+  }
+  expect(refused.mock.calls).toEqual([[{ reason }]]);
+  expect(trouble).toHaveBeenCalledTimes(1);
+  expect(desks.technician.getState().permissions.control).toBe('granted');
+  tools.input.mockRejectedValueOnce(message);
+  desks.technician.act(click);
+  await settle();
+  expect(refused).toHaveBeenCalledTimes(2);
+});
+
 describe('with an application from before', () => {
   it('0.3 on the customer’s side: only sends what it understands', async () => {
     const technician = new TechnicianDesk([...everything]);
