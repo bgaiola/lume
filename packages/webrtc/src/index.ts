@@ -17,11 +17,7 @@ export {
   type FilesState,
   type Transfer,
 } from './file-exchange';
-export {
-  TechnicianDesk,
-  type Permission,
-  type TechnicianDeskState,
-} from './technician-desk';
+export { TechnicianDesk, type Permission, type TechnicianDeskState } from './technician-desk';
 export {
   CustomerDesk,
   type CustomerDeskOptions,

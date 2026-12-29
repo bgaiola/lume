@@ -36,7 +36,16 @@ function setUp(sink?: () => FileSink, acceptAlone?: () => boolean) {
   customer.attach({ channel: b, visit: null });
   const out = (i = 0) => technician.getState().transfers[i]!;
   const into = (i = 0) => customer.getState().transfers[i]!;
-  return { technician, customer, a: a as FakeChannel, b: b as FakeChannel, received, openSink, out, into };
+  return {
+    technician,
+    customer,
+    a: a as FakeChannel,
+    b: b as FakeChannel,
+    received,
+    openSink,
+    out,
+    into,
+  };
 }
 
 it('moves a file bit by bit, exactly as it was', async () => {
@@ -170,7 +179,10 @@ it('tells the sender when it cannot be written', async () => {
 
 it('marks what a cut left halfway, and sends it again when asked', async () => {
   const got: Blob[] = [];
-  const sinks = [slowSink(100, (file) => got.push(file)).sink, browserSink((file) => got.push(file))];
+  const sinks = [
+    slowSink(100, (file) => got.push(file)).sink,
+    browserSink((file) => got.push(file)),
+  ];
   const { technician, customer, a, out, into } = setUp(() => sinks.shift()!);
   const content = bytes(5 * 1024 * 1024);
   technician.offer([new File([content], 'plano.pdf')]);

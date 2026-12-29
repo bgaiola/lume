@@ -43,9 +43,10 @@ type TechnicianHappenings = {
   refused: { reason: 'elevated' | 'application' };
 };
 
-const none = Object.fromEntries(
-  assistanceKind.options.map((kind) => [kind, 'none']),
-) as Record<AssistanceKind, Permission>;
+const none = Object.fromEntries(assistanceKind.options.map((kind) => [kind, 'none'])) as Record<
+  AssistanceKind,
+  Permission
+>;
 
 const nothing: TechnicianDeskState = {
   customer: null,

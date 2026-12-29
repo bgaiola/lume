@@ -467,9 +467,7 @@ export class FileExchange extends Observable<
   private closeFromAfar(wireId: string, end: Partial<Transfer>): void {
     const transfer = this.getState().transfers.find(
       (candidate) =>
-        this.wireId(candidate.id) === wireId &&
-        !isOver(candidate) &&
-        candidate.state !== 'queued',
+        this.wireId(candidate.id) === wireId && !isOver(candidate) && candidate.state !== 'queued',
     );
     if (transfer) {
       this.close(transfer.id, end);

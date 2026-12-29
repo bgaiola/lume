@@ -270,9 +270,10 @@ export class AdaptiveBitrateController {
       return false;
     }
     const params = this.sender.getParameters();
-    const encodings = params.encodings && params.encodings.length > 0
-      ? params.encodings.map((enc) => ({ ...enc, maxBitrate: bps }))
-      : [{ maxBitrate: bps }];
+    const encodings =
+      params.encodings && params.encodings.length > 0
+        ? params.encodings.map((enc) => ({ ...enc, maxBitrate: bps }))
+        : [{ maxBitrate: bps }];
     params.encodings = encodings;
     try {
       await this.sender.setParameters(params);

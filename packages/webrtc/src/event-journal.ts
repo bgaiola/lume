@@ -1,7 +1,4 @@
-import {
-  type ReportedSessionEvent,
-  type SessionEventDetail,
-} from '@lume/protocol';
+import { type ReportedSessionEvent, type SessionEventDetail } from '@lume/protocol';
 
 /** `retry`: the server could not be reached. `refused`: it never will accept these. */
 export type ReportResult = 'saved' | 'retry' | 'refused';

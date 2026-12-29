@@ -63,7 +63,7 @@ it('closes the microphone when the connection refuses it', async () => {
   expect(told).toEqual(['started', 'stopped']);
 });
 
-it('never starts listening after changing one\'s mind', async () => {
+it("never starts listening after changing one's mind", async () => {
   const { microphone, status, track, told, answer, send } = setUp();
   void microphone.talk();
   microphone.hush();

@@ -104,11 +104,7 @@ export class LumeClient extends PeerSession {
     const { pc } = this;
     // An answer to an offer already replaced would undo the newer one. Older
     // technicians' pages do not name the offer they answer.
-    if (
-      !pc ||
-      description.type !== 'answer' ||
-      (negotiation && negotiation !== this.negotiation)
-    ) {
+    if (!pc || description.type !== 'answer' || (negotiation && negotiation !== this.negotiation)) {
       return;
     }
     this.step(pc, async () => {

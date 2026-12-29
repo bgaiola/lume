@@ -59,8 +59,8 @@ export class StatsReader {
           entry.state === 'succeeded' &&
           (entry.selected === true || entry.nominated === true),
       );
-    const ends = [pair?.localCandidateId, pair?.remoteCandidateId].map(
-      (id) => (id ? report.get(id)?.candidateType : undefined),
+    const ends = [pair?.localCandidateId, pair?.remoteCandidateId].map((id) =>
+      id ? report.get(id)?.candidateType : undefined,
     );
     const video = entries.find((entry) => entry.type === 'inbound-rtp' && entry.kind === 'video');
 
