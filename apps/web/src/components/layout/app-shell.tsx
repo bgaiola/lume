@@ -1,60 +1,63 @@
-import { LumeMark } from '@lume/ui';
+import { LumeMark, t } from '@lume/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { LogOut } from 'lucide-react';
-import { type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
+import { signOut } from '@/lib/account';
 import { useAuthStore } from '@/stores/auth-store';
 
-export function AppShell({ children }: { children: ReactNode }) {
-  const user = useAuthStore((s) => s.user);
-  const clear = useAuthStore((s) => s.clear);
+const desktop = '__TAURI_INTERNALS__' in window || 'lumeDesktop' in window;
+
+/** The panel's pages. The room of a session has its own. */
+export function AppShell({ children }: { children: ReactNode }): JSX.Element {
+  const user = useAuthStore((state) => state.user);
   const cache = useQueryClient();
   const navigate = useNavigate();
-  const desktop = '__TAURI_INTERNALS__' in window || 'lumeDesktop' in window;
+  const here = useRouterState({ select: ({ location }) => location.pathname });
+  const leaving = useRef(false);
+
+  // Somebody closed this sign-in from elsewhere, or took them out of the company.
+  useEffect(() => {
+    if (!user) {
+      cache.clear();
+      void navigate({ to: '/login', search: leaving.current ? {} : { next: here } });
+    }
+  }, [user, here, cache, navigate]);
+
   return (
     <>
-      <header className="masthead">
-        <div className="frame masthead-inner">
-          <nav
-            aria-label="Navegación principal"
-            className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 py-2 sm:gap-8"
-          >
-            <Link className="wordmark" to="/dashboard" aria-label="Lume, sesiones">
-              <LumeMark />
-              Lume
-            </Link>
-            <Link className="text-sm font-medium hover:underline" to="/dashboard">
-              Sesiones
-            </Link>
-            {desktop && (
-              <a className="text-sm underline" href="/support/index.html">
-                Recibir asistencia
-              </a>
-            )}
+      <header className="masthead no-print">
+        <div className="frame panel-masthead">
+          <Link className="wordmark" to="/dashboard" aria-label={t('Lume, inicio')}>
+            <LumeMark />
+            Lume
+          </Link>
+          <nav aria-label={t('Principal')} className="panel-nav">
+            <Link to="/dashboard">{t('Sesiones')}</Link>
+            <Link to="/equipo">{t('Equipo')}</Link>
+            <Link to="/ajustes">{t('Ajustes')}</Link>
+            {desktop && <a href="/support/index.html">{t('Recibir asistencia')}</a>}
           </nav>
           {user && (
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="hidden max-w-64 truncate text-sm text-ink-secondary sm:block">
-                {user.name || user.email}
-              </span>
+            <div className="panel-person">
+              <span>{user.name ?? user.email}</span>
               <button
-                className="flex min-h-11 min-w-11 items-center justify-center gap-2 text-sm"
-                aria-label="Cerrar sesión"
+                type="button"
+                aria-label={t('Cerrar sesión')}
                 onClick={() => {
-                  clear();
-                  cache.clear();
-                  void navigate({ to: '/login' });
+                  leaving.current = true;
+                  void signOut();
                 }}
               >
                 <LogOut size={17} aria-hidden />
-                <span className="hidden sm:inline">Salir</span>
+                <span aria-hidden>{t('Salir')}</span>
               </button>
             </div>
           )}
         </div>
       </header>
-      <main className="frame py-6 md:py-10">{children}</main>
+      <main className="frame panel-page">{children}</main>
     </>
   );
 }

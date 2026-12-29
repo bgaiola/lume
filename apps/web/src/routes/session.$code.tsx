@@ -1,11 +1,12 @@
 import { sessionCodeSchema } from '@lume/protocol';
 import { t, Wordmark } from '@lume/ui';
 import { useQuery } from '@tanstack/react-query';
-import { createRoute, Link, redirect, useParams } from '@tanstack/react-router';
+import { createRoute, Link, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { Route as RootRoute } from './__root';
 
+import { requireAccount } from '@/lib/account';
 import { ApiClientError } from '@/lib/api';
 import { enterSession, type RoomAccess } from '@/room/access';
 import { readLinkAccess } from '@/room/link-access';
@@ -82,10 +83,7 @@ export const Route = createRoute({
     parse: ({ code }) => ({ code: sessionCodeSchema.catch('').parse(code.toUpperCase()) }),
     stringify: ({ code }) => ({ code }),
   },
-  beforeLoad: ({ params, location }) => {
-    if (!readLinkAccess(params.code) && !useAuthStore.getState().isAuthenticated()) {
-      throw redirect({ to: '/login', search: { next: location.pathname } });
-    }
-  },
+  beforeLoad: ({ params, location }) =>
+    readLinkAccess(params.code) ? undefined : requireAccount({ location }),
   component: SessionPage,
 });

@@ -270,6 +270,24 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     waitForHealth(`http://127.0.0.1:${sigInner}/health`, signaling, logs.signaling),
   ]);
 
+  /** The newest message to somebody whose link has this in it. The log is their mailbox. */
+  async function mail(to, about, since = 0) {
+    for (let i = 0; i < 100; i++) {
+      const found = logs.api
+        .slice(since)
+        .join('')
+        // Written for a person at a terminal, with colours.
+        .replace(/\u001b\[\d+m/g, '')
+        .split('\n')
+        .filter((line) => line.includes(to) && line.includes(about))
+        .map((line) => JSON.parse(line.slice(line.indexOf('{'))))
+        .at(-1);
+      if (found) return found;
+      await wait(50);
+    }
+    throw new Error(`No message for ${to} in the API log.`);
+  }
+
   return {
     urls,
     logs,
@@ -286,6 +304,17 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     cutMedia: () => execFileSync('docker', ['pause', relayName], { stdio: 'ignore' }),
     restoreMedia: () => execFileSync('docker', ['unpause', relayName], { stdio: 'ignore' }),
     relay,
+    /** Runs statements in the database of this stack. */
+    async sql(statements) {
+      const running = run(
+        'pnpm',
+        ['exec', 'prisma', 'db', 'execute', '--url', databaseUrl.href, '--stdin'],
+        { cwd: apiDir },
+      );
+      running.child.stdin.end(statements);
+      await running;
+    },
+    mail,
     /** Sign in through the API, using the message the API would have e-mailed. */
     async signIn(email = `tecnico-${randomBytes(4).toString('hex')}@example.invalid`) {
       const post = (route, body) =>
@@ -294,15 +323,11 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
         });
+      const before = logs.api.length;
       const sent = await post('/auth/magic-link', { email });
       if (!sent.ok) throw new Error(`Login request: ${sent.status} ${await sent.text()}`);
-      let token;
-      for (let i = 0; i < 60 && !token; i++) {
-        const lines = logs.api.join('').split('\n').filter((line) => line.includes(email));
-        token = lines.at(-1)?.match(/callback\?token=([\w.-]+)/)?.[1];
-        if (!token) await wait(50);
-      }
-      if (!token) throw new Error('The login message never appeared in the API log.');
+      const { url } = await mail(email, 'callback?token=', before);
+      const token = new URL(url).searchParams.get('token');
       const session = await post('/auth/magic-link/callback', { token });
       if (!session.ok) throw new Error(`Login: ${session.status} ${await session.text()}`);
       return session.json();

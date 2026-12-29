@@ -191,11 +191,11 @@ function watch(page, who) {
 /** Open a session from the panel, as a technician does. Returns the customer's link. */
 export async function openSession(panel, stack, clientName) {
   await panel.goto(stack.urls.panel + '/session/new');
-  if (clientName) await panel.getByLabel(/Nombre del cliente/).fill(clientName);
+  if (clientName) await panel.getByLabel(/A quién vas a atender/).fill(clientName);
   const created = panel.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/sessions',
   );
-  await panel.getByRole('button', { name: 'Crear sesión' }).click();
+  await panel.getByRole('button', { name: 'Nueva sesión' }).click();
   const body = await (await created).json();
   assert.ok(body.joinUrl, 'the API answers with the link for the customer');
   await panel.waitForURL('**/session/' + body.session.code);

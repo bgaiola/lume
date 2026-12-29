@@ -29,17 +29,22 @@ interface RequestOptions {
   signal?: AbortSignal;
   /** Let it finish even if the page is closing. */
   keepalive?: boolean;
+  /** Sending the same one twice does the thing once. */
+  idempotencyKey?: string;
 }
 
 export async function apiRequest<T>(
   path: string,
-  { method = 'GET', body, token, signal, keepalive }: RequestOptions = {},
+  { method = 'GET', body, token, signal, keepalive, idempotencyKey }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
   };
   if (token) {
     headers.authorization = `Bearer ${token}`;
+  }
+  if (idempotencyKey) {
+    headers['idempotency-key'] = idempotencyKey;
   }
 
   const response = await fetch(`${API_BASE}${path}`, {

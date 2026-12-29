@@ -10,11 +10,8 @@ import { draftSummary, summaryWriter, type SummaryWriter } from './summary';
 import { type TechnicianRoom } from './technician-room';
 import { endings } from './words';
 
-const outcomes: Record<SessionOutcome, () => string> = {
-  RESOLVED: () => t('Resuelto'),
-  PENDING: () => t('Queda algo pendiente'),
-  UNRESOLVED: () => t('Sin resolver'),
-};
+import { OutcomeChoice } from '@/panel/outcome-choice';
+
 const summaryLimit = 4_000;
 
 /** The last thing the technician does with a session: say how it went. */
@@ -49,7 +46,7 @@ export function EndedRoom({
       </header>
       <main className="frame grid gap-10 py-8 md:grid-cols-[minmax(0,1fr)_20rem] md:py-12">
         <section>
-          <h1 className="page-title">{over ? t('Sesión terminada') : t('Ya no estás en la sesión')}</h1>
+          <h1 className="page-title">{over ? t('Sesión finalizada') : t('Ya no estás en la sesión')}</h1>
           <p className="mt-3 text-ink-secondary" role="status">
             {endings[reason]()}
           </p>
@@ -156,23 +153,13 @@ function Outcome({
         void submit();
       }}
     >
-      <fieldset className="choice">
-        <legend className="mb-2 font-semibold">{t('¿Cómo ha quedado?')}</legend>
-        {(Object.keys(outcomes) as SessionOutcome[]).map((value) => (
-          <label key={value}>
-            <input
-              type="radio"
-              name={`${id}-outcome`}
-              checked={outcome === value}
-              onChange={() => {
-                setOutcome(value);
-                setStatus('open');
-              }}
-            />
-            {outcomes[value]()}
-          </label>
-        ))}
-      </fieldset>
+      <OutcomeChoice
+        value={outcome}
+        onChange={(next) => {
+          setOutcome(next);
+          setStatus('open');
+        }}
+      />
       <div className="grid gap-2">
         <label htmlFor={`${id}-summary`} className="font-semibold">
           {t('Resumen para el historial')}

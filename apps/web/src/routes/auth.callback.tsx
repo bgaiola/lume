@@ -1,68 +1,74 @@
 import { type AuthSession } from '@lume/protocol';
+import { t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
-import { createRoute, Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { createRoute, Link, useRouter, useSearch } from '@tanstack/react-router';
 import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
 
+import { signIn, takeNext } from '@/lib/account';
 import { ApiClientError, apiRequest } from '@/lib/api';
+import { problemWords } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
-const searchSchema = z.object({
-  token: z.string().optional(),
-});
-
-function AuthCallbackPage() {
+/**
+ * Behind the link in the message. It takes a press: some mail programs open
+ * every link to look at it, and that would use it up.
+ */
+function AuthCallbackPage(): JSX.Element {
   const { token } = useSearch({ from: Route.id });
-  const navigate = useNavigate();
-  const setSession = useAuthStore((s) => s.setSession);
-  const signedIn = useAuthStore((s) => s.isAuthenticated());
-
-  const exchange = useMutation({
-    mutationFn: (input: { token: string }) =>
+  const router = useRouter();
+  const signedIn = useAuthStore((state) => state.isAuthenticated());
+  const enter = useMutation({
+    mutationFn: (link: string) =>
       apiRequest<AuthSession>('/auth/magic-link/callback', {
         method: 'POST',
-        body: input,
+        body: { token: link },
       }),
     onSuccess: (session) => {
-      setSession(session);
-      void navigate({ to: '/dashboard', replace: true });
+      signIn(session);
+      router.history.replace(takeNext());
     },
   });
-
-  if (!token || exchange.isError) {
-    const invalidLink =
-      !token || (exchange.error instanceof ApiClientError && exchange.error.statusCode === 401);
-    return (
-      <main className="frame flex min-h-screen flex-col items-center justify-center gap-4 text-center">
-        <h1 className="section-title">No se pudo iniciar sesión.</h1>
-        <p role="alert" className="text-ink-secondary">
-          {invalidLink
-            ? 'Este enlace ya se ha usado, ha caducado o no es válido.'
-            : 'No se ha podido conectar con el servicio de acceso.'}
-        </p>
-        {signedIn && (
-          <Link to="/dashboard" replace className="action-primary">
-            Abrir mi panel
-          </Link>
-        )}
-        <Link to="/login" replace className={signedIn ? 'action-secondary' : 'action-primary'}>
-          Pedir otro enlace
-        </Link>
-      </main>
-    );
-  }
+  const used = enter.error instanceof ApiClientError && enter.error.statusCode < 500;
   return (
-    <main className="frame flex min-h-screen flex-col items-center justify-center gap-4 text-center">
-      <h1 className="section-title">Accede a tu cuenta</h1>
-      <button
-        type="button"
-        className="action-primary"
-        disabled={exchange.isPending}
-        onClick={() => exchange.mutate({ token })}
-      >
-        {exchange.isPending ? 'Iniciando sesión...' : 'Entrar en Lume'}
-      </button>
+    <main className="frame flex min-h-dvh flex-col items-start justify-center gap-5 py-10">
+      <Wordmark />
+      {token && !used ? (
+        <>
+          <h1 className="page-title">{t('Entrar en Lume')}</h1>
+          <button
+            type="button"
+            className="action-primary"
+            disabled={enter.isPending}
+            onClick={() => enter.mutate(token)}
+          >
+            {enter.isPending ? t('Entrando…') : t('Entrar en mi cuenta')}
+          </button>
+          {enter.error && (
+            <p role="alert" className="text-danger">
+              {problemWords(enter.error)}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <h1 className="page-title">{t('Este enlace ya no sirve')}</h1>
+          <p role="alert" className="max-w-xl text-ink-secondary">
+            {t('Cada enlace vale una vez y dura 15 minutos. Pide otro mensaje para entrar.')}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {signedIn && (
+              <Link to="/dashboard" replace className="action-primary">
+                {t('Abrir mi panel')}
+              </Link>
+            )}
+            <Link to="/login" replace className={signedIn ? 'action-secondary' : 'action-primary'}>
+              {t('Pedir otro')}
+            </Link>
+          </div>
+        </>
+      )}
     </main>
   );
 }
@@ -70,6 +76,6 @@ function AuthCallbackPage() {
 export const Route = createRoute({
   getParentRoute: () => RootRoute,
   path: '/auth/callback',
-  validateSearch: searchSchema,
+  validateSearch: z.object({ token: z.string().optional().catch(undefined) }),
   component: AuthCallbackPage,
 });

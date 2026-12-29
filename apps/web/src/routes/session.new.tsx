@@ -1,115 +1,21 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import {
-  createSessionRequestSchema,
-  type CreateSessionRequest,
-  type CreateSessionResponse,
-  type HostTokenResponse,
-} from '@lume/protocol';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { createRoute, redirect, useNavigate } from '@tanstack/react-router';
-import { useForm } from 'react-hook-form';
+import { t } from '@lume/ui';
+import { createRoute } from '@tanstack/react-router';
 
 import { Route as RootRoute } from './__root';
 
 import { AppShell } from '@/components/layout/app-shell';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { ApiClientError, apiRequest } from '@/lib/api';
-import { useAuthStore } from '@/stores/auth-store';
+import { NewSession } from '@/components/new-session';
+import { requireAccount } from '@/lib/account';
 
-function NewSessionPage() {
-  const accessToken = useAuthStore((s) => s.accessToken);
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-
-  const form = useForm<CreateSessionRequest>({
-    resolver: zodResolver(createSessionRequestSchema),
-    defaultValues: { clientName: '' },
-  });
-
-  const create = useMutation({
-    mutationFn: (input: CreateSessionRequest) =>
-      apiRequest<CreateSessionResponse>('/sessions', {
-        method: 'POST',
-        body: input,
-        token: accessToken,
-      }),
-    onSuccess: async (created) => {
-      // Everything needed to go in is already here: no second trip.
-      queryClient.setQueryData<HostTokenResponse>(
-        ['sessions', 'entry', created.session.code],
-        created,
-      );
-      void queryClient.invalidateQueries({ queryKey: ['sessions', 'list'] });
-      await navigate({
-        to: '/session/$code',
-        params: { code: created.session.code },
-        replace: true,
-      });
-    },
-  });
-
-  const onSubmit = form.handleSubmit((values) => {
-    create.mutate({
-      clientName: values.clientName?.trim() ? values.clientName : undefined,
-    });
-  });
-
+/** Other programs link here to start one. The front page has the same form. */
+function NewSessionPage(): JSX.Element {
   return (
     <AppShell>
-      <div className="flex max-w-2xl flex-col gap-8 py-4">
-        <header>
-          <h1 className="page-title">Nueva sesión</h1>
-          <p className="mt-3 text-ink-secondary">
-            Pon un nombre opcional para identificar al cliente. Generaremos un código corto que
-            puedas compartir.
-          </p>
-        </header>
-
-        <form onSubmit={onSubmit} className="space-y-4" noValidate>
-          <div className="space-y-2">
-            <label htmlFor="clientName" className="text-sm font-medium">
-              Nombre del cliente <span className="text-muted-foreground">(opcional)</span>
-            </label>
-            <Input
-              id="clientName"
-              autoFocus
-              placeholder="p. ej. María, equipo de ventas"
-              {...form.register('clientName', {
-                setValueAs: (value: string) => value.trim() || undefined,
-              })}
-            />
-          </div>
-
-          {form.formState.errors.clientName && (
-            <p role="alert" className="text-sm text-danger">
-              El nombre puede tener hasta 120 caracteres.
-            </p>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="lg" disabled={create.isPending}>
-              {create.isPending ? 'Creando...' : 'Crear sesión'}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="lg"
-              onClick={() => navigate({ to: '/dashboard' })}
-            >
-              Cancelar
-            </Button>
-          </div>
-
-          {create.error && (
-            <p className="text-sm text-destructive" role="alert">
-              {create.error instanceof ApiClientError
-                ? create.error.message
-                : 'No se ha podido crear la sesión.'}
-            </p>
-          )}
-        </form>
-      </div>
+      <h1 className="page-title">{t('Nueva sesión')}</h1>
+      <p className="mt-3 max-w-xl text-ink-secondary">
+        {t('Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.')}
+      </p>
+      <NewSession autoFocus />
     </AppShell>
   );
 }
@@ -117,10 +23,6 @@ function NewSessionPage() {
 export const Route = createRoute({
   getParentRoute: () => RootRoute,
   path: '/session/new',
-  beforeLoad: () => {
-    if (!useAuthStore.getState().isAuthenticated()) {
-      throw redirect({ to: '/login' });
-    }
-  },
+  beforeLoad: requireAccount,
   component: NewSessionPage,
 });

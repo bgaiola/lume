@@ -1,326 +1,256 @@
-import { zodResolver } from '@hookform/resolvers/zod';
 import {
-  desktopNotifyRequestSchema,
-  desktopPlatformSchema,
-  macosArm64ReleaseVersion,
-  requestMagicLinkRequestSchema,
+  emailSchema,
   type AuthSession,
-  type DesktopNotifyRequest,
-  type DesktopNotifyResponse,
-  type DesktopPlatform,
   type RequestMagicLinkRequest,
 } from '@lume/protocol';
-import { LumeMark } from '@lume/ui';
+import { rich, t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
-import { createRoute, useNavigate } from '@tanstack/react-router';
-import { Check, Download } from 'lucide-react';
-import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { createRoute, redirect, useRouter, useRouterState, useSearch } from '@tanstack/react-router';
+import { useEffect, useId, useRef, useState } from 'react';
+import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
 
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { isOurs, rememberNext, renew, signIn, takeNext } from '@/lib/account';
 import { ApiClientError, apiRequest } from '@/lib/api';
 import { env } from '@/lib/env';
+import { problemWords } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
-interface PlatformCard {
-  platform: DesktopPlatform;
-  name: string;
-  detail: string;
-  /** When true, downloads directly. Otherwise the card shows the waitlist form. */
-  available: boolean;
-  extension?: string;
-}
+const desktop = '__TAURI_INTERNALS__' in window || 'lumeDesktop' in window;
 
-const PLATFORMS: PlatformCard[] = [
-  {
-    platform: 'macos-arm64',
-    name: 'macOS',
-    detail: `Apple Silicon · ${macosArm64ReleaseVersion}`,
-    available: true,
-    extension: '.dmg',
-  },
-  {
-    platform: 'windows-x64',
-    name: 'Windows',
-    detail: 'Windows 10 y 11 · 64 bits',
-    available: true,
-    extension: '.msi',
-  },
-  {
-    platform: 'linux-x64',
-    name: 'Linux',
-    detail: 'Debian/Ubuntu X11 · 64 bits',
-    available: true,
-    extension: '.deb',
-  },
-  {
-    platform: 'macos-intel',
-    name: 'macOS',
-    detail: 'Procesador Intel',
-    available: false,
-  },
-];
+function LoginPage(): JSX.Element {
+  const { next } = useSearch({ from: Route.id });
+  const invited = useRouterState({ select: ({ location }) => location.state.email });
+  const [email, setEmail] = useState(invited ?? '');
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
-function downloadUrl(platform: DesktopPlatform): string {
-  return `${env.apiUrl.replace(/\/$/, '')}/v1/downloads/desktop/${platform}`;
-}
+  // The link in the message opens another tab. It goes on to the same place.
+  useEffect(() => rememberNext(next), [next]);
 
-function LoginPage() {
-  const form = useForm<RequestMagicLinkRequest>({
-    resolver: zodResolver(requestMagicLinkRequestSchema),
-    defaultValues: { email: '' },
+  const send = useMutation({
+    mutationFn: (body: RequestMagicLinkRequest) =>
+      apiRequest('/auth/magic-link', { method: 'POST', body }),
+    onSuccess: (_, body) => setSentTo(body.email),
   });
 
-  const navigate = useNavigate();
-  const setSession = useAuthStore((state) => state.setSession);
-  const [codeEmail, setCodeEmail] = useState('');
-  const [code, setCode] = useState('');
-  const enterCode = useMutation({
-    mutationFn: () =>
-      apiRequest<AuthSession>('/auth/email-code', {
-        method: 'POST',
-        body: { email: codeEmail, code },
-      }),
-    onSuccess: (session) => {
-      setSession(session);
-      void navigate({ to: '/dashboard', replace: true });
-    },
-  });
-  const requestLink = useMutation({
-    mutationFn: (input: RequestMagicLinkRequest) =>
-      apiRequest<{ ok: true; emailSent: true }>('/auth/magic-link', {
-        method: 'POST',
-        body: input,
-      }),
-    onSuccess: (_response, input) => setCodeEmail(input.email),
-  });
-
-  const onSubmit = form.handleSubmit((values) => {
-    requestLink.mutate(values);
-  });
-
-  const desktop = '__TAURI_INTERNALS__' in window || 'lumeDesktop' in window;
   return (
     <>
       <header className="masthead">
         <div className="frame masthead-inner">
-          <a className="wordmark" href={desktop ? '/login' : env.clientPublicUrl}>
-            <LumeMark />
-            Lume
+          <a href={desktop ? '/login' : env.clientPublicUrl} aria-label={t('Lume, inicio')}>
+            <Wordmark />
           </a>
           <a
             className="action-secondary"
             href={desktop ? '/support/index.html' : env.clientPublicUrl}
           >
-            Recibir asistencia
+            {t('Vengo a recibir ayuda')}
           </a>
         </div>
       </header>
-      <main className="frame login-layout">
-        <section aria-labelledby="login-heading">
-          <h1 id="login-heading" className="page-title">
-            Panel del técnico
-          </h1>
-          <p className="mt-4 max-w-md text-lg text-ink-secondary">
-            Entra con tu correo para crear sesiones y atender a tus clientes.
+      <main className="frame login">
+        <h1 className="page-title">{t('Panel para dar soporte')}</h1>
+        {sentTo ? (
+          <EnterCode
+            email={sentTo}
+            sending={send.isPending}
+            sendAgain={() => send.mutate({ email: sentTo })}
+            changeEmail={() => {
+              send.reset();
+              setSentTo(null);
+            }}
+          />
+        ) : (
+          <AskEmail
+            email={email}
+            onChange={setEmail}
+            sending={send.isPending}
+            onSend={(address) => send.mutate({ email: address })}
+            onHaveCode={setSentTo}
+          />
+        )}
+        {send.error && (
+          <p role="alert" className="mt-4 max-w-md text-danger">
+            {send.error instanceof ApiClientError && send.error.statusCode === 429
+              ? t('Ya has pedido varios mensajes. Usa el último que te llegó, o espera unos minutos.')
+              : problemWords(send.error)}
           </p>
-          {codeEmail ? (
-            <form
-              className="mt-8 grid max-w-md gap-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (/^[0-9]{6}$/.test(code) && !enterCode.isPending) {
-                  enterCode.mutate();
-                }
-              }}
-            >
-              <p role="status" className="text-ink-secondary">
-                Introduce el código del último correo de Lume para {codeEmail} o abre el enlace de
-                ese correo. Ambos caducan en 15 minutos.
-              </p>
-              <label htmlFor="login-code" className="text-sm font-semibold">
-                Código de acceso
-              </label>
-              <Input
-                id="login-code"
-                name="one-time-code"
-                autoFocus
-                autoComplete="one-time-code"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                required
-                value={code}
-                onChange={(event) => setCode(event.target.value)}
-              />
-              <Button
-                type="submit"
-                className="justify-self-start"
-                disabled={enterCode.isPending || code.length !== 6}
-              >
-                {enterCode.isPending ? 'Entrando...' : 'Entrar con el código'}
-              </Button>
-              {enterCode.isError && (
-                <p role="alert" className="text-danger">
-                  {enterCode.error instanceof ApiClientError && enterCode.error.statusCode === 401
-                    ? 'El código no es válido o ha caducado. Revisa el último correo o pide uno nuevo.'
-                    : 'No se ha podido iniciar sesión. Vuelve a intentarlo.'}
-                </p>
-              )}
-              <button
-                type="button"
-                className="action-secondary justify-self-start"
-                disabled={enterCode.isPending}
-                onClick={() => {
-                  enterCode.reset();
-                  requestLink.reset();
-                  setCodeEmail('');
-                  setCode('');
-                }}
-              >
-                Volver al correo electrónico
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={onSubmit} className="mt-8 grid max-w-md gap-2" noValidate>
-              <label htmlFor="email" className="text-sm font-semibold">
-                Correo electrónico
-              </label>
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                placeholder="tu@empresa.com"
-                {...form.register('email')}
-                aria-invalid={Boolean(form.formState.errors.email)}
-                aria-describedby={form.formState.errors.email ? 'email-error' : undefined}
-              />
-              {form.formState.errors.email && (
-                <p id="email-error" role="alert" className="text-sm text-danger">
-                  Escribe una dirección de correo válida.
-                </p>
-              )}
-              <Button
-                type="submit"
-                disabled={requestLink.isPending}
-                className="mt-2 justify-self-start"
-              >
-                {requestLink.isPending ? 'Enviando...' : 'Enviar correo de acceso'}
-              </Button>
-              <button
-                type="button"
-                className="action-secondary justify-self-start"
-                disabled={requestLink.isPending}
-                onClick={form.handleSubmit(({ email }) => setCodeEmail(email))}
-              >
-                Ya tengo un código
-              </button>
-            </form>
-          )}
-          {requestLink.error && (
-            <p className="mt-3 text-sm text-danger" role="alert">
-              {requestLink.error instanceof ApiClientError && requestLink.error.statusCode === 429
-                ? 'Has pedido varios correos. Usa el último que recibiste o inténtalo más tarde.'
-                : 'No se ha podido enviar el correo. Inténtalo de nuevo.'}
-            </p>
-          )}
-        </section>
-        <section aria-labelledby="downloads-heading">
-          <h2 id="downloads-heading" className="section-title mb-5">
-            Aplicación de escritorio
-          </h2>
-          <div className="divide-y divide-line border-y border-line">
-            {PLATFORMS.map((card) => (
-              <div
-                key={card.platform}
-                className="flex flex-wrap items-center justify-between gap-3 py-4"
-              >
-                <div>
-                  <h3 className="font-semibold">{card.name}</h3>
-                  <p className="text-sm text-ink-secondary">{card.detail}</p>
-                </div>
-                {card.available ? (
-                  <a
-                    href={downloadUrl(card.platform)}
-                    download
-                    className="action-secondary"
-                    aria-label={`Descargar ${card.name} ${card.detail}`}
-                  >
-                    <Download size={16} aria-hidden />
-                    Descargar {card.extension}
-                  </a>
-                ) : (
-                  <NotifyForm platform={card.platform} />
-                )}
-              </div>
-            ))}
-          </div>
-          <p className="mt-4 text-sm text-ink-secondary">
-            El instalador para Mac con Apple Silicon lleva la firma del desarrollador y la notarización
-            de Apple. En Windows puede aparecer un aviso de seguridad al abrir el instalador.
-          </p>
-        </section>
+        )}
       </main>
     </>
   );
 }
 
-function NotifyForm({ platform }: { platform: DesktopPlatform }): JSX.Element {
-  const [submitted, setSubmitted] = useState(false);
-  const form = useForm<DesktopNotifyRequest>({
-    resolver: zodResolver(desktopNotifyRequestSchema),
-    defaultValues: { email: '', platform: desktopPlatformSchema.parse(platform) },
-  });
-
-  const notify = useMutation({
-    mutationFn: (input: DesktopNotifyRequest) =>
-      apiRequest<DesktopNotifyResponse>('/downloads/notify', {
-        method: 'POST',
-        body: input,
-      }),
-    onSuccess: () => setSubmitted(true),
-  });
-
-  if (submitted) {
-    return (
-      <div className="flex items-center gap-2 bg-lime/10 px-3 py-2 text-xs text-lime">
-        <Check className="h-3.5 w-3.5" aria-hidden />
-        Listo. Te avisamos por correo cuando esté disponible.
-      </div>
-    );
-  }
-
+function AskEmail({
+  email,
+  onChange,
+  sending,
+  onSend,
+  onHaveCode,
+}: {
+  email: string;
+  onChange: (email: string) => void;
+  sending: boolean;
+  onSend: (email: string) => void;
+  onHaveCode: (email: string) => void;
+}): JSX.Element {
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const [wrong, setWrong] = useState(false);
+  const withAddress = (use: (email: string) => void) => {
+    const parsed = emailSchema.safeParse(email);
+    setWrong(!parsed.success);
+    if (parsed.success) {
+      use(parsed.data);
+    } else {
+      field.current?.focus();
+    }
+  };
   return (
     <form
-      onSubmit={form.handleSubmit((values) => notify.mutate(values))}
-      className="flex min-w-0 max-w-full flex-wrap items-center gap-2"
       noValidate
+      className="mt-8 grid max-w-md gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!sending) {
+          withAddress(onSend);
+        }
+      }}
     >
-      <Input
+      <label htmlFor={id} className="font-semibold">
+        {t('Tu correo')}
+      </label>
+      <input
+        ref={field}
+        id={id}
         type="email"
-        placeholder="tu@empresa.com"
+        className="field"
         autoComplete="email"
-        className="w-44 max-w-full"
-        aria-label={`Email para avisar sobre ${platform}`}
-        {...form.register('email')}
+        autoFocus
+        placeholder={t('nombre@empresa.com')}
+        aria-invalid={wrong}
+        aria-describedby={wrong ? `${id}-wrong` : `${id}-hint`}
+        value={email}
+        onChange={(event) => {
+          onChange(event.target.value);
+          setWrong(false);
+        }}
       />
-      <button type="submit" disabled={notify.isPending} className="action-secondary">
-        {notify.isPending ? '...' : 'Avísame'}
-      </button>
-      {form.formState.errors.email && (
-        <p role="alert" className="w-full text-sm text-danger">
-          Escribe un correo válido.
+      {wrong ? (
+        <p id={`${id}-wrong`} role="alert" className="text-sm text-danger">
+          {t('Escribe una dirección de correo válida.')}
+        </p>
+      ) : (
+        <p id={`${id}-hint`} className="text-sm text-ink-secondary">
+          {t('Te enviamos un código para entrar. No hay contraseña que recordar.')}
         </p>
       )}
-      {notify.error && (
-        <p role="alert" className="w-full text-sm text-danger">
-          No se ha podido guardar el aviso. Inténtalo de nuevo.
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="submit" className="action-primary" disabled={sending}>
+          {sending ? t('Enviando…') : t('Enviar código')}
+        </button>
+        <button
+          type="button"
+          className="action-secondary"
+          disabled={sending}
+          onClick={() => withAddress(onHaveCode)}
+        >
+          {t('Ya tengo un código')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function EnterCode({
+  email,
+  sending,
+  sendAgain,
+  changeEmail,
+}: {
+  email: string;
+  sending: boolean;
+  sendAgain: () => void;
+  changeEmail: () => void;
+}): JSX.Element {
+  const id = useId();
+  const router = useRouter();
+  const [code, setCode] = useState('');
+  const enter = useMutation({
+    mutationFn: (digits: string) =>
+      apiRequest<AuthSession>('/auth/email-code', {
+        method: 'POST',
+        body: { email, code: digits },
+      }),
+    onSuccess: (session) => {
+      signIn(session);
+      router.history.replace(takeNext());
+    },
+  });
+  return (
+    <form
+      className="mt-8 grid max-w-md gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (code.length === 6 && !enter.isPending) {
+          enter.mutate(code);
+        }
+      }}
+    >
+      <p role="status">
+        {rich('Hemos enviado un mensaje a {email}. Escribe aquí su código, o pulsa su enlace. Caducan en 15 minutos.', {
+          email: <strong className="[overflow-wrap:anywhere]">{email}</strong>,
+        })}
+      </p>
+      <label htmlFor={id} className="mt-2 font-semibold">
+        {t('Código de 6 cifras')}
+      </label>
+      <input
+        id={id}
+        className="field login-code"
+        name="one-time-code"
+        autoFocus
+        autoComplete="one-time-code"
+        inputMode="numeric"
+        maxLength={12}
+        aria-invalid={enter.isError}
+        aria-describedby={enter.isError ? `${id}-wrong` : undefined}
+        value={code}
+        onChange={(event) => {
+          const digits = event.target.value.replace(/\D/g, '').slice(0, 6);
+          setCode(digits);
+          enter.reset();
+          if (digits.length === 6 && digits !== code) {
+            enter.mutate(digits);
+          }
+        }}
+      />
+      {enter.error && (
+        <p id={`${id}-wrong`} role="alert" className="text-danger">
+          {enter.error instanceof ApiClientError && enter.error.statusCode === 401
+            ? t('Ese código no es válido o ha caducado. Mira el último mensaje, o pide otro.')
+            : problemWords(enter.error)}
         </p>
       )}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="submit"
+          className="action-primary"
+          disabled={enter.isPending || code.length !== 6}
+        >
+          {enter.isPending ? t('Entrando…') : t('Entrar')}
+        </button>
+        <button type="button" className="action-secondary" disabled={sending} onClick={sendAgain}>
+          {sending ? t('Enviando…') : t('Enviar otro')}
+        </button>
+        <button type="button" className="action-secondary" onClick={changeEmail}>
+          {t('Cambiar el correo')}
+        </button>
+      </div>
+      <p className="text-sm text-ink-secondary">
+        {t('¿No llega? Mira en la carpeta de correo no deseado.')}
+      </p>
     </form>
   );
 }
@@ -328,5 +258,12 @@ function NotifyForm({ platform }: { platform: DesktopPlatform }): JSX.Element {
 export const Route = createRoute({
   getParentRoute: () => RootRoute,
   path: '/login',
+  validateSearch: z.object({ next: z.string().optional().catch(undefined) }),
+  beforeLoad: async ({ search }) => {
+    // Somebody who comes back finds the panel, not a form.
+    if (useAuthStore.getState().isAuthenticated() || (await renew())) {
+      throw redirect({ href: isOurs(search.next) ? search.next : '/dashboard' });
+    }
+  },
   component: LoginPage,
 });
