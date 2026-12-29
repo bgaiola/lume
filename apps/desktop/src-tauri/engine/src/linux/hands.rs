@@ -27,6 +27,9 @@ use x11rb::{
 /// Letters sent at once. Between one group and the next there is time to stop.
 const GROUP: usize = 24;
 const BREATH: Duration = Duration::from_millis(4);
+/// Window managers that show a list with Alt and Tab miss the end of the combination when it comes sooner.
+/// Short enough to spend it with the permission locked.
+const CHORD: Duration = Duration::from_millis(20);
 
 pub(super) struct Hands {
     pub link: Link,
@@ -115,7 +118,7 @@ impl Hands {
         if self.lock.is_locked() && !action.lets_go() {
             return Err(Refusal::Ignored);
         }
-        if !matches!(action, ManualInput::Move { .. }) && !permit.dragging()? {
+        if !matches!(action, ManualInput::Move { .. }) && !permit.is_pressing()? {
             self.learn_holds()?;
         }
         if let Some(text) = action.text() {
@@ -133,7 +136,7 @@ impl Hands {
             if let Some(bounds) = bounds.filter(|bounds| bounds.size() == aim.size) {
                 let place = bounds.at(fraction)?;
                 point = self
-                    .may_touch(aim.source, place, permit.dragging()?)
+                    .may_touch(aim.source, place, permit.continues_drag(action)?)
                     .then_some(place);
             }
             if point.is_none() && !action.lets_go() {
@@ -293,6 +296,10 @@ impl Hands {
                 Step::Key(_, down) => {
                     if let Some(stroke) = stroke {
                         self.stroke(&holds, stroke, down)?;
+                    }
+                    if down && steps.len() > 2 {
+                        self.flush()?;
+                        thread::sleep(CHORD);
                     }
                 }
             }

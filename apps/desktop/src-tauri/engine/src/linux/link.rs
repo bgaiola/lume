@@ -6,7 +6,7 @@ use x11rb::{
     protocol::{
         randr::{ConnectionExt as _, Output},
         res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
-        xproto::{AtomEnum, ConnectionExt as _, MapState, Screen, Window},
+        xproto::{AtomEnum, ConnectionExt as _, GetGeometryReply, MapState, Screen, Window},
     },
     rust_connection::RustConnection,
 };
@@ -38,6 +38,20 @@ pub(super) struct Link {
     pub screen: Screen,
     pub atoms: Atoms,
     owner: u32,
+}
+
+const LOCKERS: [&str; 7] = [
+    "i3lock",
+    "slock",
+    "xlock",
+    "xscreensaver",
+    "xsecurelock",
+    "xtrlock",
+    "alock",
+];
+fn program(pid: u32) -> String {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm"));
+    name.map(|name| name.trim().into()).unwrap_or_default()
 }
 
 /// The program that asked is not told about each window that closes while it looks.
@@ -274,10 +288,42 @@ impl Link {
         let class = class.as_deref().and_then(|both| both.rsplit('\0').next());
         match class {
             Some(name) if !name.is_empty() => name.into(),
-            _ => std::fs::read_to_string(format!("/proc/{pid}/comm"))
-                .map(|name| name.trim().into())
-                .unwrap_or_default(),
+            _ => program(pid),
         }
+    }
+
+    /// Whether one of the programs that lock the session on their own, and tell nobody, covers a screen.
+    pub fn has_locker(&self) -> bool {
+        let tree = quiet(self.x.query_tree(self.root())).and_then(|c| quiet(c.reply()));
+        let windows = tree.map(|tree| tree.children).unwrap_or_default();
+        let asked: Vec<_> = windows
+            .into_iter()
+            .map(|window| {
+                let attributes = self.x.get_window_attributes(window);
+                (window, attributes, self.x.get_geometry(window))
+            })
+            .collect();
+        let screens = self.screens().unwrap_or_default();
+        let covers_a_screen = |place: GetGeometryReply| {
+            let (x, y) = (i32::from(place.x), i32::from(place.y));
+            let (right, bottom) = (x + i32::from(place.width), y + i32::from(place.height));
+            screens.iter().any(|(Monitor { bounds, .. }, _)| {
+                x <= bounds.x
+                    && y <= bounds.y
+                    && right >= bounds.x + bounds.width as i32
+                    && bottom >= bounds.y + bounds.height as i32
+            })
+        };
+        asked.into_iter().any(|(window, attributes, place)| {
+            let attributes = quiet(attributes).and_then(|cookie| quiet(cookie.reply()));
+            let place = quiet(place).and_then(|cookie| quiet(cookie.reply()));
+            let on_its_own = attributes
+                .is_some_and(|a| a.override_redirect && a.map_state == MapState::VIEWABLE);
+            on_its_own && place.is_some_and(covers_a_screen) && {
+                let name = program(self.pid(window));
+                LOCKERS.iter().any(|locker| name.starts_with(locker))
+            }
+        })
     }
 
     pub fn monitors(&self) -> Result<Vec<Monitor>, String> {

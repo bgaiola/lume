@@ -5,6 +5,7 @@
 use crate::{
     action::{pressed, Held, ManualInput, Step},
     desktop::{Aim, Desktop, Rect, Refusal, Sight, Source},
+    shortcuts::Platform,
 };
 use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -260,7 +261,7 @@ impl Share {
             lets_go: action.lets_go(),
         };
         let outcome = permit
-            .aim()
+            .aim(action)
             .and_then(|aim| self.desktop.act(aim, action, &permit));
         match outcome {
             Ok(()) | Err(Refusal::Ignored) => Ok(()),
@@ -397,21 +398,30 @@ impl Permit<'_> {
         Ok(state)
     }
 
-    fn aim(&self) -> Result<Aim, Refusal> {
+    fn aim(&self, action: &ManualInput) -> Result<Aim, Refusal> {
         let state = self.state()?;
+        let held = state.control.as_ref().map(|c| c.held.modifiers.as_slice());
+        if matches!(state.source, Source::Window { .. })
+            && action.belongs_to_system(Platform::HERE, held.unwrap_or_default())
+        {
+            return Err(Refusal::Ignored);
+        }
         Ok(Aim {
             source: state.source,
             size: state.size.unwrap_or_default(),
         })
     }
 
-    /// Whether this action belongs to a drag that began before.
-    pub fn dragging(&self) -> Result<bool, Refusal> {
-        Ok(self
-            .state()?
-            .control
-            .as_ref()
-            .is_some_and(|c| !c.held.buttons.is_empty()))
+    pub fn is_pressing(&self) -> Result<bool, Refusal> {
+        let state = self.state()?;
+        let control = state.control.as_ref();
+        Ok(control.is_some_and(|c| !c.held.buttons.is_empty()))
+    }
+    /// Whether this continues or ends a drag that began before. Nothing else may leave the window that is
+    /// shared, even with a button held.
+    pub fn continues_drag(&self, action: &ManualInput) -> Result<bool, Refusal> {
+        let follows = matches!(action, ManualInput::Move { .. } | ManualInput::Up { .. });
+        Ok(follows && self.is_pressing()?)
     }
 
     /// Runs something quick while the permission cannot be taken away. Waiting for another program in

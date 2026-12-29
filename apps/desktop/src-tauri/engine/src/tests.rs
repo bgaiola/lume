@@ -241,6 +241,40 @@ fn an_action_aimed_at_one_monitor_never_lands_on_another() {
 }
 
 #[test]
+fn a_shared_window_does_not_give_the_system_away() {
+    let (fake, engine) = computer();
+    // Taken by every system.
+    let leave = ManualInput::Press {
+        key: "Tab".into(),
+        modifiers: vec![Modifier::Alt, Modifier::Meta],
+    };
+    let tab = ManualInput::Key { key: "Tab".into() };
+    let mut held = down();
+    if let ManualInput::Down { modifiers, .. } = &mut held {
+        *modifiers = vec![Modifier::Control, Modifier::Alt];
+    }
+    for (whole_monitor, expected) in [(false, 0), (true, 1)] {
+        if whole_monitor {
+            engine.begin_display_share(true, SESSION, LEFT).unwrap();
+        } else {
+            engine.begin_share(true, SESSION, WINDOW).unwrap();
+        }
+        let generation = until(&engine, 1, 0).generation;
+        engine.grant_control(true, SESSION, GRANT).unwrap();
+        let act = |action| engine.manual_input(SESSION, GRANT, generation, action);
+        assert_eq!(act(&leave), Ok(()));
+        let tabs = |log: Vec<String>| log.iter().filter(|l| l.contains("+Named(\"Tab")).count();
+        assert_eq!(tabs(fake.log()), expected);
+        assert_eq!(act(&tab), Ok(()));
+        assert_eq!(tabs(fake.log()), 1);
+        if cfg!(not(target_os = "macos")) {
+            assert_eq!(act(&held), Ok(()));
+            assert_eq!(fake.log().is_empty(), !whole_monitor);
+        }
+    }
+}
+
+#[test]
 fn an_action_on_its_way_when_the_monitor_changes_is_dropped() {
     let (fake, engine, left) = controlled();
     let ((asked, was_asked), (answer, answers)) = (channel(), channel());

@@ -26,7 +26,7 @@ impl System {
     pub fn new(owner: u32) -> Self {
         Self {
             owner,
-            lock: Arc::default(),
+            lock: Arc::new(SessionLock::new(owner)),
             hands: Mutex::default(),
         }
     }
@@ -49,7 +49,10 @@ impl Desktop for System {
         Ok(self.hands()?.link.windows())
     }
     /// X11 lets every program see and control the others.
-    fn may_show(&self, _ask: bool) -> Result<(), String> {
+    fn may_show(&self, ask: bool) -> Result<(), String> {
+        if ask {
+            self.lock.start_over();
+        }
         self.hands().map(drop)
     }
     fn may_act(&self, _ask: bool) -> Result<(), String> {

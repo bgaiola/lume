@@ -11,6 +11,7 @@ mod downloads;
 mod links;
 mod picture;
 mod share;
+mod shortcuts;
 
 #[cfg(target_os = "linux")]
 mod linux;

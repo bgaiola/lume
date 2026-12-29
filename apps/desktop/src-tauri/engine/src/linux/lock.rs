@@ -1,116 +1,286 @@
 //! Whether the person's session is locked. X11 does not know, so this asks the rest of the system over
 //! D-Bus. Only a handful of messages are needed, too few to bring in a library.
+//!
+//! What cannot be known counts as locked: the technician must never act on the screen that asks for the
+//! password.
+use super::link::Link;
 use std::{
     io::{self, ErrorKind, Read, Write},
     os::{
         linux::net::SocketAddrExt,
         unix::net::{SocketAddr, UnixStream},
     },
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    thread,
     time::{Duration, Instant},
 };
 
-const FRESH: Duration = Duration::from_millis(300);
-const RETRY: Duration = Duration::from_secs(5);
-/// Nobody waits longer than this for a bus that does not answer.
-const PATIENCE: Duration = Duration::from_millis(150);
+const PACE: Duration = Duration::from_millis(300);
+/// A desktop that is busy takes its time to answer.
+const PATIENCE: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 1_000 });
+/// After this, an answer says nothing about now.
+const STALE: Duration = Duration::from_millis(1_600);
+const UNUSED: Duration = Duration::from_secs(5);
 
-const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
-const SESSION: &str = "org.freedesktop.login1.Session";
-/// Each desktop has its own, with the same question.
-const SCREEN_SAVERS: [(&str, &str); 5] = [
-    ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
-    ("org.freedesktop.ScreenSaver", "/ScreenSaver"),
-    ("org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver"),
-    ("org.mate.ScreenSaver", "/org/mate/ScreenSaver"),
-    ("org.xfce.ScreenSaver", "/org/xfce/ScreenSaver"),
-];
-
+/// Asked from a thread of its own, so nobody waits for a desktop that does not answer.
+pub(super) struct SessionLock(Arc<Watch>);
+struct Watch {
+    owner: u32,
+    news: Mutex<News>,
+    told: Condvar,
+}
 #[derive(Default)]
-pub(super) struct SessionLock(Mutex<State>);
-#[derive(Default)]
-struct State {
+struct News {
     locked: bool,
     asked: Option<Instant>,
-    system: Line,
-    session: Line,
-}
-/// A bus that may not be there, or may come back.
-#[derive(Default)]
-struct Line {
-    bus: Option<Bus>,
-    tried: Option<Instant>,
+    wanted: Option<Instant>,
+    /// Number of the thread that asks. Another one takes over when it changes.
+    watcher: u32,
+    watching: bool,
 }
 
 impl SessionLock {
+    pub fn new(owner: u32) -> Self {
+        Self(Arc::new(Watch {
+            owner,
+            news: Mutex::default(),
+            told: Condvar::new(),
+        }))
+    }
+
     pub fn is_locked(&self) -> bool {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.asked.is_none_or(|last| last.elapsed() >= FRESH) {
-            state.locked = state.ask();
-            state.asked = Some(Instant::now());
+        let mut news = self.0.news();
+        news.wanted = Some(Instant::now());
+        if !news.watching {
+            news.watching = true;
+            news.asked = None;
+            news.watcher += 1;
+            let (watch, number) = (self.0.clone(), news.watcher);
+            thread::spawn(move || watch.run(number));
         }
-        state.locked
+        // Only the first time there is nothing to go by.
+        let first = |news: &mut News| news.asked.is_none();
+        let (news, _) = self
+            .0
+            .told
+            .wait_timeout_while(news, PATIENCE, first)
+            .unwrap_or_else(PoisonError::into_inner);
+        news.locked || news.asked.is_none_or(|asked| asked.elapsed() > STALE)
+    }
+
+    /// The person has just used Lume's window, so whatever was believed before no longer counts.
+    pub fn start_over(&self) {
+        let mut news = self.0.news();
+        news.watching = false;
+        news.watcher += 1;
     }
 }
 
-impl State {
-    fn ask(&mut self) -> bool {
-        let address = std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap_or(SYSTEM_BUS.into());
-        let locked = self.system.with(&address, |bus| {
-            let mut property = |name| {
-                bus.ask(
-                    &Call {
-                        destination: "org.freedesktop.login1",
-                        path: "/org/freedesktop/login1/session/auto",
-                        interface: "org.freedesktop.DBus.Properties",
-                        member: "Get",
-                    },
-                    &[SESSION, name],
-                )
-            };
-            // Another person may be using the computer while this session waits behind.
-            Ok(property("LockedHint")? == Some(true) || property("Active")? == Some(false))
-        });
-        let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
-        locked
-            || self.session.with(&address, |bus| {
-                for (name, path) in SCREEN_SAVERS {
-                    let call = Call {
-                        destination: name,
-                        path,
-                        interface: name,
-                        member: "GetActive",
-                    };
-                    if bus.ask(&call, &[])? == Some(true) {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            })
+impl Watch {
+    fn news(&self) -> MutexGuard<'_, News> {
+        self.news.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn run(&self, number: u32) {
+        let mut state = State::new(
+            &std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap_or(SYSTEM_BUS.into()),
+            &session_bus(),
+        );
+        state.link = Link::open(self.owner).ok();
+        loop {
+            let locked = state.ask();
+            let mut news = self.news();
+            if news.watcher != number {
+                return;
+            }
+            if news.wanted.is_none_or(|wanted| wanted.elapsed() > UNUSED) {
+                news.watching = false;
+                return;
+            }
+            news.locked = locked;
+            news.asked = Some(Instant::now());
+            drop(news);
+            self.told.notify_all();
+            thread::sleep(PACE);
+        }
     }
 }
 
+const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
+/// Programs started from a terminal of another user or from a script may not have the variable.
+fn session_bus() -> String {
+    std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_else(|_| {
+        // SAFETY: asks for a number and cannot fail.
+        let user = unsafe { libc::getuid() };
+        format!("unix:path=/run/user/{user}/bus")
+    })
+}
+
+/// Something that can lock the session, and the answer that means that it did.
+struct Question {
+    destination: &'static str,
+    path: &'static str,
+    interface: &'static str,
+    member: &'static str,
+    texts: &'static [&'static str],
+    locked: bool,
+}
+const fn login(texts: &'static [&'static str], locked: bool) -> Question {
+    Question {
+        destination: "org.freedesktop.login1",
+        path: "/org/freedesktop/login1/session/auto",
+        interface: "org.freedesktop.DBus.Properties",
+        member: "Get",
+        texts,
+        locked,
+    }
+}
+const fn saver(destination: &'static str, path: &'static str, interface: &'static str) -> Question {
+    Question {
+        destination,
+        path,
+        interface,
+        member: "GetActive",
+        texts: &[],
+        locked: true,
+    }
+}
+
+const SYSTEM: &[Question] = &[
+    login(&["org.freedesktop.login1.Session", "LockedHint"], true),
+    // Another person may be using the computer while this session waits behind.
+    login(&["org.freedesktop.login1.Session", "Active"], false),
+];
+/// Each desktop has its own, with the same question.
+const SESSION: &[Question] = &[
+    saver(
+        "org.gnome.Shell.ScreenShield",
+        "/org/gnome/ScreenSaver",
+        "org.gnome.ScreenSaver",
+    ),
+    saver(
+        "org.gnome.ScreenSaver",
+        "/org/gnome/ScreenSaver",
+        "org.gnome.ScreenSaver",
+    ),
+    saver(
+        "org.freedesktop.ScreenSaver",
+        "/ScreenSaver",
+        "org.freedesktop.ScreenSaver",
+    ),
+    saver(
+        "org.cinnamon.ScreenSaver",
+        "/org/cinnamon/ScreenSaver",
+        "org.cinnamon.ScreenSaver",
+    ),
+    saver(
+        "org.mate.ScreenSaver",
+        "/org/mate/ScreenSaver",
+        "org.mate.ScreenSaver",
+    ),
+    saver(
+        "org.xfce.ScreenSaver",
+        "/org/xfce/ScreenSaver",
+        "org.xfce.ScreenSaver",
+    ),
+];
+
+/// What is known about one of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Known {
+    /// It has never been possible to ask.
+    Nothing,
+    /// From the beginning, the bus has said that there is no such thing here.
+    Missing,
+    Open,
+    /// It said that the session was open, and then it went away.
+    Gone,
+    Locked,
+}
+impl Known {
+    /// `answer` is nothing when the bus says that nobody can answer.
+    fn after(self, answer: Option<bool>) -> Self {
+        match (answer, self) {
+            (Some(true), _) => Self::Locked,
+            (Some(false), _) => Self::Open,
+            (None, Self::Nothing | Self::Missing) => Self::Missing,
+            (None, Self::Open | Self::Gone) => Self::Gone,
+            // Perhaps it failed with the session locked. Only itself can say that it is open.
+            (None, Self::Locked) => Self::Locked,
+        }
+    }
+}
+
+struct Line {
+    address: String,
+    bus: Option<Bus>,
+    questions: &'static [Question],
+    known: Vec<Known>,
+    /// The last time it was not possible to ask.
+    silent: bool,
+}
 impl Line {
-    fn with(&mut self, address: &str, run: impl FnOnce(&mut Bus) -> io::Result<bool>) -> bool {
-        if self.bus.is_none() && self.tried.is_none_or(|last| last.elapsed() >= RETRY) {
-            self.tried = Some(Instant::now());
-            self.bus = Bus::open(address).ok();
+    fn new(address: &str, questions: &'static [Question]) -> Self {
+        Self {
+            address: address.into(),
+            bus: None,
+            questions,
+            known: vec![Known::Nothing; questions.len()],
+            silent: false,
         }
-        let Some(bus) = &mut self.bus else {
-            return false;
+    }
+    fn ask(&mut self) {
+        // A connection that broke is opened again at once. Failing twice is not knowing.
+        self.silent = self.try_to_ask().is_err() && self.try_to_ask().is_err();
+    }
+    fn try_to_ask(&mut self) -> io::Result<()> {
+        let mut bus = match self.bus.take().map_or_else(|| Bus::open(&self.address), Ok) {
+            Ok(bus) => bus,
+            Err(error) => {
+                let absent = [ErrorKind::NotFound, ErrorKind::ConnectionRefused];
+                let never = [Known::Nothing, Known::Missing];
+                // There is no bus, and nobody ever locked through it.
+                if absent.contains(&error.kind()) && self.known.iter().all(|k| never.contains(k)) {
+                    self.known.fill(Known::Missing);
+                    return Ok(());
+                }
+                return Err(error);
+            }
         };
-        run(bus).unwrap_or_else(|_| {
-            self.bus = None;
-            false
-        })
+        for (question, known) in self.questions.iter().zip(&mut self.known) {
+            let answer = bus.ask(question)?;
+            *known = known.after(answer.map(|answer| answer == question.locked));
+        }
+        self.bus = Some(bus);
+        Ok(())
     }
 }
 
-struct Call<'a> {
-    destination: &'a str,
-    path: &'a str,
-    interface: &'a str,
-    member: &'a str,
+struct State {
+    system: Line,
+    session: Line,
+    link: Option<Link>,
+}
+impl State {
+    fn new(system: &str, session: &str) -> Self {
+        Self {
+            system: Line::new(system, SYSTEM),
+            session: Line::new(session, SESSION),
+            link: None,
+        }
+    }
+    /// Whether the session is locked, as far as it can be known.
+    fn ask(&mut self) -> bool {
+        self.system.ask();
+        self.session.ask();
+        self.system.silent
+            || self.session.silent
+            || is_locked(&[&self.system.known[..], &self.session.known].concat())
+            || self.link.as_ref().is_some_and(Link::has_locker)
+    }
+}
+fn is_locked(known: &[Known]) -> bool {
+    let any = |what| known.contains(&what);
+    any(Known::Locked) || any(Known::Nothing) || (any(Known::Gone) && !any(Known::Open))
 }
 
 struct Bus {
@@ -154,31 +324,34 @@ impl Bus {
             return Err(ErrorKind::PermissionDenied.into());
         }
         bus.stream.write_all(b"BEGIN\r\n")?;
-        let hello = Call {
+        let hello = Question {
             destination: "org.freedesktop.DBus",
             path: "/org/freedesktop/DBus",
             interface: "org.freedesktop.DBus",
             member: "Hello",
+            texts: &[],
+            locked: false,
         };
-        bus.ask(&hello, &[])?;
+        bus.ask(&hello)?;
         Ok(bus)
     }
 
     /// The answer when it is a yes or a no, and nothing when nobody can answer.
-    fn ask(&mut self, call: &Call, texts: &[&str]) -> io::Result<Option<bool>> {
+    fn ask(&mut self, question: &Question) -> io::Result<Option<bool>> {
         self.serial += 1;
         let mut body = Vec::new();
-        texts.iter().for_each(|text| put_text(&mut body, text));
+        let texts = question.texts.iter();
+        texts.for_each(|text| put_text(&mut body, text));
         let message = write_message(
             (METHOD_CALL, NO_AUTO_START),
             self.serial,
             &[
-                (PATH, Field::Path(call.path)),
-                (INTERFACE, Field::Text(call.interface)),
-                (MEMBER, Field::Text(call.member)),
-                (DESTINATION, Field::Text(call.destination)),
+                (PATH, Field::Path(question.path)),
+                (INTERFACE, Field::Text(question.interface)),
+                (MEMBER, Field::Text(question.member)),
+                (DESTINATION, Field::Text(question.destination)),
             ],
-            &"s".repeat(texts.len()),
+            &"s".repeat(question.texts.len()),
             &body,
         );
         self.stream.write_all(&message)?;
@@ -325,38 +498,49 @@ mod tests {
         io::{BufRead, BufReader},
         process::{Child, Command, Stdio},
         sync::{
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicU8, Ordering},
             Arc,
         },
-        thread,
     };
 
-    struct Daemon(Child, String);
+    /// A real bus, which refuses any message that is not well made.
+    struct Daemon {
+        child: Child,
+        address: String,
+    }
     impl Daemon {
-        /// A real bus, which refuses any message that is not well made.
-        fn start() -> Option<Self> {
+        fn start(name: &str) -> Self {
+            let file = std::env::temp_dir().join(format!("lume-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_file(&file);
             let mut child = Command::new("dbus-daemon")
                 .args(["--session", "--nofork", "--print-address"])
+                .arg(format!("--address=unix:path={}", file.display()))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
-                .ok()?;
+                .expect("dbus-daemon is not installed");
             let mut address = String::new();
-            BufReader::new(child.stdout.take()?)
+            BufReader::new(child.stdout.take().unwrap())
                 .read_line(&mut address)
-                .ok()?;
-            Some(Self(child, address.trim().into()))
+                .unwrap();
+            Self {
+                child,
+                address: address.trim().into(),
+            }
         }
     }
     impl Drop for Daemon {
         fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 
-    /// Answers to anything with a boolean, alone or inside a variant.
-    fn serve(address: &str, name: &'static str, variant: bool, active: Arc<AtomicBool>) {
+    const SILENT: u8 = 2;
+    /// A service that answers to anything with what it holds: no, yes or, when it is `SILENT`, nothing.
+    fn serve(address: &str, name: &'static str, variant: bool) -> Arc<AtomicU8> {
+        let says = Arc::<AtomicU8>::default();
+        let answer = says.clone();
         let mut bus = Bus::open(address).unwrap();
         let mut body = Vec::new();
         put_text(&mut body, name);
@@ -375,6 +559,7 @@ mod tests {
             &body,
         );
         bus.stream.write_all(&request).unwrap();
+        while read_message(&mut bus.stream).unwrap().1 != Some(9) {}
         bus.stream.set_read_timeout(None).unwrap();
         thread::spawn(move || loop {
             let mut start = [0; 16];
@@ -385,19 +570,17 @@ mod tests {
             let fields = number(12) as usize;
             let mut rest = vec![0; fields.next_multiple_of(8) + number(4) as usize];
             bus.stream.read_exact(&mut rest).unwrap();
-            if start[0..2] != [LITTLE_ENDIAN, METHOD_CALL] {
+            let says = answer.load(Ordering::SeqCst);
+            if start[0..2] != [LITTLE_ENDIAN, METHOD_CALL] || says == SILENT {
                 continue;
             }
             let text = String::from_utf8_lossy(&rest);
             let sender = text.find(":1.").unwrap();
             let sender = text[sender..].split('\0').next().unwrap();
-            let value = match active.load(Ordering::SeqCst) {
-                // An active session is one that is not locked.
-                on if text.contains("Active\0") && variant => !on,
-                on => on,
-            };
+            // An active session is one that is not locked.
+            let yes = (says == 1) != (variant && text.contains("Active\0"));
             let mut body = if variant { vec![1, b'b', 0, 0] } else { vec![] };
-            body.extend(u32::from(value).to_le_bytes());
+            body.extend(u32::from(yes).to_le_bytes());
             let answer = write_message(
                 (METHOD_RETURN, 1),
                 77,
@@ -410,34 +593,94 @@ mod tests {
             );
             bus.stream.write_all(&answer).unwrap();
         });
+        says
+    }
+    fn say(service: &AtomicU8, what: u8) {
+        service.store(what, Ordering::SeqCst);
     }
 
     #[test]
     fn asks_a_real_bus_whether_the_session_is_locked() {
-        let (Some(system), Some(session)) = (Daemon::start(), Daemon::start()) else {
-            eprintln!("SKIPPED: there is no dbus-daemon");
-            return;
-        };
-        std::env::set_var("DBUS_SYSTEM_BUS_ADDRESS", &system.1);
-        std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &session.1);
-        let (login, saver) = (Arc::<AtomicBool>::default(), Arc::<AtomicBool>::default());
-        let mut state = State::default();
-        // Nobody answers yet, and that is not being locked.
+        let (system, session) = (Daemon::start("a"), Daemon::start("b"));
+        let mut state = State::new(&system.address, &session.address);
+        // Each bus has answered that there is nobody who can lock the session.
         assert!(!state.ask());
-        serve(&system.1, "org.freedesktop.login1", true, login.clone());
-        serve(&session.1, "org.cinnamon.ScreenSaver", false, saver.clone());
-        thread::sleep(Duration::from_millis(100));
+        let login = serve(&system.address, "org.freedesktop.login1", true);
+        let saver = serve(&session.address, "org.cinnamon.ScreenSaver", false);
         assert!(!state.ask());
-        login.store(true, Ordering::SeqCst);
+        for service in [&login, &saver] {
+            say(service, 1);
+            assert!(state.ask());
+            say(service, 0);
+            assert!(!state.ask());
+        }
+    }
+
+    #[test]
+    fn a_lock_is_not_forgotten_when_nobody_answers() {
+        let (system, session) = (Daemon::start("c"), Daemon::start("d"));
+        let mut state = State::new(&system.address, &session.address);
+        let saver = serve(&session.address, "org.cinnamon.ScreenSaver", false);
+        assert!(!state.ask());
+        say(&saver, 1);
         assert!(state.ask());
-        login.store(false, Ordering::SeqCst);
-        assert!(!state.ask());
-        saver.store(true, Ordering::SeqCst);
+        // It stops answering, fails, and the bus with it.
+        say(&saver, SILENT);
         assert!(state.ask());
-        assert!(state.system.bus.is_some() && state.session.bus.is_some());
         drop(session);
+        assert!(state.ask());
+        let session = Daemon::start("d");
+        assert!(state.ask());
+        // Only whoever locked can say that it is open, and there is no wait to believe it.
+        serve(&session.address, "org.cinnamon.ScreenSaver", false);
         assert!(!state.ask());
-        assert!(state.session.bus.is_none());
+    }
+
+    #[test]
+    fn silence_is_not_an_open_session() {
+        // Somebody listens and says nothing.
+        let file = std::env::temp_dir().join(format!("lume-{}-mute", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let _mute = std::os::unix::net::UnixListener::bind(&file).unwrap();
+        let mute = format!("unix:path={}", file.display());
+        assert!(State::new("", &mute).ask());
+        assert!(State::new(&mute, "").ask());
+        // Without a bus nobody could lock through it.
+        assert!(!State::new("", "").ask());
+        assert!(!State::new("unix:path=/nowhere", "").ask());
+
+        // It worked, and from one moment to the next there is no way to know.
+        let session = Daemon::start("e");
+        let mut state = State::new("", &session.address);
+        let saver = serve(&session.address, "org.mate.ScreenSaver", false);
+        assert!(!state.ask());
+        say(&saver, SILENT);
+        assert!(state.ask());
+        say(&saver, 0);
+        assert!(!state.ask());
+        drop(session);
+        assert!(state.ask());
+    }
+
+    #[test]
+    fn only_what_is_known_to_be_open_is_open() {
+        use Known::*;
+        for (known, locked) in [
+            (&[Missing, Missing][..], false),
+            (&[Missing, Open], false),
+            (&[Open, Locked], true),
+            (&[Open, Nothing], true),
+            // The desktop started again, and there is still somebody who knows.
+            (&[Open, Gone], false),
+            (&[Missing, Gone], true),
+        ] {
+            assert_eq!(is_locked(known), locked, "{known:?}");
+        }
+        assert_eq!(Nothing.after(None), Missing);
+        assert_eq!(Open.after(None), Gone);
+        assert_eq!(Gone.after(None), Gone);
+        assert_eq!(Locked.after(None), Locked);
+        assert_eq!(Locked.after(Some(false)), Open);
     }
 
     #[test]

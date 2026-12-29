@@ -250,6 +250,33 @@ impl Computer {
         self.focus(window);
         window
     }
+    /// A window of another program that the window manager does not look after.
+    fn notice(&self, place: Rect) -> Window {
+        let window = self.x.generate_id().unwrap();
+        let look = CreateWindowAux::new()
+            .background_pixel(0x20A020)
+            .override_redirect(1)
+            .event_mask(EventMask::BUTTON_PRESS | EventMask::KEY_PRESS);
+        self.x
+            .create_window(
+                24,
+                window,
+                self.root,
+                place.x as i16,
+                place.y as i16,
+                place.width as u16,
+                place.height as u16,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &look,
+            )
+            .unwrap();
+        self.belongs_to_another(window);
+        self.x.map_window(window).unwrap();
+        self.x.sync().unwrap();
+        window
+    }
     /// Pretends that a window is of another program.
     fn belongs_to_another(&self, window: Window) {
         let pid = self.atom("_NET_WM_PID");
@@ -909,6 +936,126 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
         let answer = computer.engine.share_frame(SESSION, 0);
         answer.is_err_and(|why| why == "Session ended: Window closed")
     });
+}
+
+#[test]
+fn a_drag_is_not_a_way_out_of_the_shared_window() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let terminal = computer.terminal("60x20+40+60", "echo ready > $OUT; exec sleep 100");
+    let engine = computer.engine.clone();
+    engine.begin_share(true, SESSION, terminal.id).unwrap();
+    let technician = computer.control();
+    let area = engine.shared_area().unwrap();
+    // On top without being the window in use, like a notification of another program.
+    let place = Rect {
+        x: area.x + 200,
+        y: area.y + 100,
+        width: 120,
+        height: 90,
+    };
+    let notice = computer.notice(place);
+    let inside = (area.x + 30, area.y + 30);
+    let over = (place.x + 40, place.y + 40);
+    technician.does(click(area, inside));
+    technician.does(click(area, over));
+    assert_eq!(computer.pointer().0, inside);
+
+    let (x, y) = within(area, over);
+    let right = ManualInput::Click {
+        x,
+        y,
+        button: Button::Right,
+    };
+    for action in [
+        click(area, over),
+        right,
+        down(area, over, &[]),
+        wheel(area, over, 0, 1),
+    ] {
+        technician.does(down(area, inside, &[]));
+        technician.does(action);
+        assert_eq!(computer.pointer().0, inside);
+        technician.does(up(area, inside));
+    }
+    assert_eq!(computer.received(), Vec::<&str>::new());
+
+    // What began inside can pass over it and end there.
+    technician.does(down(area, inside, &[]));
+    technician.does(go(area, over));
+    assert_eq!(computer.pointer().0, over);
+    technician.does(up(area, over));
+    assert_eq!(computer.pointer(), (over, KeyButMask::from(0u16)));
+    computer.x.destroy_window(notice).unwrap();
+}
+
+#[test]
+fn the_keyboard_is_not_a_way_out_of_the_shared_window() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let quiet = "echo ready > $OUT; exec sleep 100";
+    let other = computer.terminal("60x10+40+600", quiet);
+    let terminal = computer.terminal("60x10+40+60", quiet);
+    let active = computer.atom("_NET_ACTIVE_WINDOW");
+    let front = || computer.property(computer.root, active)[0];
+    let engine = computer.engine.clone();
+    engine.begin_share(true, SESSION, terminal.id).unwrap();
+    let technician = computer.control();
+    let area = engine.shared_area().unwrap();
+    let place = (area.x + 30, area.y + 30);
+    use Modifier::*;
+    technician.presses("Tab", &[Alt]);
+    technician.presses("Escape", &[Alt]);
+    // The modifier can come from a button that is held.
+    technician.does(down(area, place, &[Alt]));
+    technician.presses("Tab", &[]);
+    technician.types("\t");
+    technician.does(up(area, place));
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(front(), terminal.id);
+
+    // They do work with the whole monitor, so it was not the desktop who ignored them.
+    engine.end_share(SESSION);
+    computer.share_monitor("Pantalla 1");
+    computer.control().presses("Tab", &[Alt]);
+    until("another window", || front() == other.id);
+}
+
+#[test]
+fn a_locker_that_tells_nobody_is_noticed() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    // A program with that name, whose window covers everything.
+    let program = computer.folder.join("i3lock");
+    fs::copy("/bin/sleep", &program).unwrap();
+    let locker = run(Command::new(program).arg("100")).unwrap();
+    let pid = locker.id();
+    computer.running.push(locker);
+    let cover = computer.notice(Rect {
+        x: 0,
+        y: 0,
+        width: 2304,
+        height: 1024,
+    });
+    let owner = computer.atom("_NET_WM_PID");
+    computer
+        .x
+        .change_property32(PropMode::REPLACE, cover, owner, AtomEnum::CARDINAL, &[pid])
+        .unwrap();
+    computer.x.sync().unwrap();
+    until("a pause", || computer.frame(0).kind == 3);
+    computer.received();
+    technician.does(click(LEFT, (400, 400)));
+    technician.types("contraseña");
+    assert_eq!(computer.received(), Vec::<&str>::new());
+    computer.x.destroy_window(cover).unwrap();
+    computer.x.sync().unwrap();
+    computer.picture(0);
 }
 
 #[test]
