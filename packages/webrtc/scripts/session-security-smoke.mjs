@@ -97,7 +97,11 @@ console.log('--- ataques ---');
 
 // 1. The original hijack: a plain account token plus someone else's code.
 let r = await tryHost(attackerToken, code);
-check('conta qualquer NAO entra como técnico com o código alheio', r.verdict === 'REJECTED', r.detail);
+check(
+  'conta qualquer NAO entra como técnico com o código alheio',
+  r.verdict === 'REJECTED',
+  r.detail,
+);
 
 // 2. A legitimate host token, pointed at a session that is not yours.
 r = await tryHost(attackerSession.hostToken, code);
@@ -109,7 +113,11 @@ check('o técnico dono entra normalmente', r.verdict === 'ACCEPTED', r.detail);
 
 // 4. The technician's own token cannot be aimed elsewhere either.
 r = await tryHost(techSession.hostToken, attackerSession.session.code);
-check('nem o técnico pode apontar sua credencial para outra sessão', r.verdict === 'REJECTED', r.detail);
+check(
+  'nem o técnico pode apontar sua credencial para outra sessão',
+  r.verdict === 'REJECTED',
+  r.detail,
+);
 
 console.log('\n--- expiração e limites ---');
 
@@ -117,7 +125,11 @@ console.log('\n--- expiração e limites ---');
 await post(`/sessions/${techSession.session.id}/end`, {}, techToken);
 await sleep(1200);
 const infoRes = await fetch(`${API}/sessions/${code}/info`);
-check('sessão encerrada recusa o cliente', infoRes.status === 409 || infoRes.status === 410, `HTTP ${infoRes.status}`);
+check(
+  'sessão encerrada recusa o cliente',
+  infoRes.status === 409 || infoRes.status === 410,
+  `HTTP ${infoRes.status}`,
+);
 
 // 6. Someone else's session cannot be ended by you.
 const endRes = await fetch(`${API}/sessions/${attackerSession.session.id}/end`, {
@@ -125,7 +137,11 @@ const endRes = await fetch(`${API}/sessions/${attackerSession.session.id}/end`, 
   headers: { Authorization: `Bearer ${techToken}`, 'Content-Type': 'application/json' },
   body: '{}',
 });
-check('não dá para encerrar sessão de outro técnico', endRes.status === 403, `HTTP ${endRes.status}`);
+check(
+  'não dá para encerrar sessão de outro técnico',
+  endRes.status === 403,
+  `HTTP ${endRes.status}`,
+);
 
 // 7. Code sweeping is now rate limited.
 const fresh = await post('/sessions', {}, techToken);
@@ -134,7 +150,11 @@ for (let i = 0; i < 25; i += 1) {
   const res = await fetch(`${API}/sessions/${fresh.session.code}/info`);
   if (res.status === 429) blocked += 1;
 }
-check('varredura de códigos é bloqueada', blocked > 0, `${blocked} de 25 pedidos bloqueados com 429`);
+check(
+  'varredura de códigos é bloqueada',
+  blocked > 0,
+  `${blocked} de 25 pedidos bloqueados com 429`,
+);
 
 const failed = results.filter((x) => !x.pass);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram`);

@@ -34,9 +34,7 @@ export type SessionCode = string & { readonly __brand: 'SessionCode' };
 export function generateSessionCode(): SessionCode {
   const cryptoApi = globalThis.crypto;
   if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function') {
-    throw new Error(
-      'Web Crypto API not available. Lume requires Node ≥ 19 or a modern browser.',
-    );
+    throw new Error('Web Crypto API not available. Lume requires Node ≥ 19 or a modern browser.');
   }
 
   const alphabetSize = SESSION_CODE_ALPHABET.length;
