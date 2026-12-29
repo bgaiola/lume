@@ -22,9 +22,11 @@ The API decides who may enter and keeps the history. Signaling introduces the tw
 2. The customer opens the link and sees who is going to help them. When they accept, the API gives them a `session-join` token. The first customer keeps the seat: their browser stores a secret, and nobody else can use the code while the session lasts.
 3. Both go to signaling with their token. The customer always makes the WebRTC offer.
 4. The first time both are in, signaling tells the API and the session becomes active. It lasts at most four hours.
-5. If somebody disappears, their seat waits for 90 seconds as "away" and the session goes on without them. A session with nobody in it closes after 10 minutes.
+5. If somebody disappears, their seat waits for 90 seconds as "away" and the session goes on without them. A session with nobody in it waits 10 minutes for either of them, whether they left or were cut off, and then closes.
 6. The technician can hand it over to somebody else of their company (`POST /v1/sessions/:key/hand-over`), and so can whoever runs it. The API changes who attends and tells signaling, which frees the seat at once and no longer accepts the old token. Each handover has a number, and the tokens to enter carry it: if that word gets lost, the seat goes to whoever arrives with the latest one, because the API only gives a token to whoever attends. The customer stays in, reads the new name, and every permission starts again.
-7. Either the technician ends it, or both leave, or the time runs out. The API writes the end once, tells signaling, and signaling closes both sides.
+7. The technician ends it, or nobody comes back, or the time runs out. The API writes the end once, tells signaling, and signaling closes both sides. If signaling is down at that moment, the API tells it again until it answers.
+
+A session is `PENDING` until the customer comes in, `ACTIVE` from then on and `ENDED` afterwards. When nobody used the code it is `CANCELLED`: it is in the history only for whoever looks for it, and in none of the figures.
 
 The room remembers what happened (`EventJournal` in the technician's browser, sent to `POST /v1/sessions/:key/events`) and the API adds what it knows. An event is never changed: a trigger in the database refuses it.
 
@@ -48,6 +50,7 @@ The room remembers what happened (`EventJournal` in the technician's browser, se
 - Whoever comes back from a cut hears what they missed: that the other one left, or that somebody else attends now.
 - Two data channels: `lume.assistance.v1` for permissions, chat and actions, `lume.files.v1` for files, so a large file does not delay a click.
 - The picture adapts its bitrate to the losses and the delay that the other side reports.
+- Signaling accepts so many messages from each connection and so many connections from each address, and counts the real size of what it passes on. Each side also closes a data channel that talks more than a person can.
 
 ## Permissions
 
@@ -61,13 +64,17 @@ The room remembers what happened (`EventJournal` in the technician's browser, se
 - Actions that arrive late are dropped, except letting go of a button.
 - The engine checks the permission again on the customer's computer, and never acts on Lume's own windows.
 
+The clipboard travels with the action that uses it. Pasting takes the technician's text there first, and presses only when it is in place. Copying looks at the clipboard before and after, and brings the text once it has changed. If it does not change, or it is longer than 64,000 characters, it says so: nobody pastes something from before believing it is new.
+
 ## Files
 
-`FileExchange` on both sides. Nothing is written until the other person accepts. In the browser, pieces go to disk as they arrive where the browser allows it. In the application, the engine writes them to the downloads folder under a safe name, marked as coming from the internet. Up to 1 GiB each. An unfinished file is deleted.
+`FileExchange` on both sides. Nothing is written until the other person accepts. The technician takes small files without a question, never a program. In the browser, pieces go to disk as they arrive where the browser allows it. In the application, the engine writes them to the downloads folder under a safe name, marked as coming from the internet. Up to 1 GiB each. An unfinished file is deleted.
 
 ## Recording and captures
 
-They are made in the technician's browser and stay on their computer. The recording is written to disk as it is made, so closing the window loses nothing. MP4 does not admit a change of size, so when the monitor changes it goes on in a second file.
+They are made in the technician's browser and stay on their computer. The recording is written to disk in sections of 8 MB as it is made, so an hour of it does not fill the memory. When the disk is full, it ends there with all that there was. MP4 does not admit a change of size, so when the monitor changes it goes on in a second file.
+
+Until they are saved, recordings and received files are in the browser's own space, and the next page that opens deletes what a closed one left. So the room asks before somebody leaves with something unsaved, and offers to save it.
 
 ## The application
 

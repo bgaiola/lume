@@ -46,7 +46,8 @@ services:
     <<: *service
     image: ${LUME_SERVER_IMAGE:-lume-server:production}
     env_file: ${LUME_CONFIG:?Set LUME_CONFIG}/signaling.env
-    mem_limit: 192m
+    # Room for every connection it accepts, each one with the largest message on its way.
+    mem_limit: 384m
     cpus: 1
     command: ['node', 'services/signaling/dist/main.js']
     healthcheck:

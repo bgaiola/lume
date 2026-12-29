@@ -28,11 +28,21 @@ Sessions in progress go on during step 2: picture and voice do not pass through 
 
 When the application changes too, publish the installers first and the sites last. The front page talks about what the application can do.
 
+### The first version of 2027
+
+It gives every person a new number (`20261229200700`), so everybody signs in once more and a session in progress has to be opened again. Do it when nobody is in one. This says how many there are:
+
+```bash
+docker exec lume-production-db psql -U lume -d lume -tc "SELECT count(*) FROM \"Session\" WHERE status = 'ACTIVE'"
+```
+
+Afterwards the volume `lume-production_waitlist` is used by nobody and can be deleted.
+
 ### Go back
 
 `infrastructure/docker/deploy.sh --back` starts the version that was there before. The database stays as it is: migrations only add, so the earlier version works with the newer schema. If data has to go back too, use the copy made before the deployment (below).
 
-For a site: Render, the service, **Events**, **Rollback** on the deploy that worked.
+For a site: Render, the service, **Events**, **Rollback** on the deploy that worked. When the server goes back and the sites have already been published, take them back too: the new ones ask for things that the earlier server does not have.
 
 ## What is watched
 
