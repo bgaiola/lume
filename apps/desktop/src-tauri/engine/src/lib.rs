@@ -272,8 +272,8 @@ fn approve(focused: bool, id: &str) -> Result<(), String> {
 fn title(number: usize, name: &str) -> String {
     let name: String = name.trim().chars().take(60).collect();
     if name.is_empty() {
-        format!("Pantalla {number}")
+        format!("Monitor {number}")
     } else {
-        format!("Pantalla {number} · {name}")
+        format!("Monitor {number} · {name}")
     }
 }

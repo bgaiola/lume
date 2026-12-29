@@ -109,7 +109,7 @@ fn lists_what_can_be_shared_with_names_people_understand() {
     let (_, engine) = computer();
     let displays = engine.share_displays().unwrap();
     let titles: Vec<_> = displays.iter().map(|d| d.title.as_str()).collect();
-    assert_eq!(titles, ["Pantalla 1 · Dell U2720Q", "Pantalla 2"]);
+    assert_eq!(titles, ["Monitor 1 · Dell U2720Q", "Monitor 2"]);
     assert_eq!((displays[1].width, displays[1].height), (100, 50));
     assert!(displays[0].primary && !displays[1].primary);
     assert_eq!(engine.share_windows().unwrap()[0].title, "Notas");

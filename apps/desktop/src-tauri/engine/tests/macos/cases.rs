@@ -424,7 +424,7 @@ impl Technician {
 fn a_real_window_is_seen_and_controlled() {
     let mac = Mac::start(NOBODY);
     let (board, screen) = (&mac.board, mac.screen);
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let place = board.place(100, 100);
     until("the board", || mac.shows(screen, place, RED));
     board.tell("paint 1E78C8");
@@ -471,7 +471,7 @@ fn a_real_window_is_seen_and_controlled() {
 fn keys_go_to_the_program_in_front() {
     let mac = Mac::start(NOBODY);
     let board = &mac.board;
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let before = system::use_layout("com.apple.keylayout.US");
     println!("The layout was {before}");
@@ -501,7 +501,7 @@ fn keys_go_to_the_program_in_front() {
 fn text_arrives_as_it_is() {
     let mac = Mac::start(NOBODY);
     let board = &mac.board;
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     board.tell("write");
     let text = "Señor: ¿añadimos 3 €? «Sí», ÁÜÇ ß 日本 😀\n\tfin (1/2) [a] {b} \\ @ #";
@@ -526,7 +526,7 @@ fn signs_are_where_this_keyboard_has_them() {
     }
     let mac = Mac::start(NOBODY);
     let board = &mac.board;
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let _before = Layout(system::use_layout("com.apple.keylayout.Spanish-ISO"));
     thread::sleep(Duration::from_millis(500));
@@ -561,7 +561,7 @@ fn signs_are_where_this_keyboard_has_them() {
 fn what_was_copied_goes_both_ways() {
     let mac = Mac::start(NOBODY);
     let board = &mac.board;
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let engine = &mac.engine;
     engine.grant_clipboard(true, SESSION, PERMISSION).unwrap();
@@ -694,7 +694,7 @@ fn what_nobody_sees_receives_no_keys() {
         }
     };
 
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     board.tell("aside 0 700 300");
     writes(&technician, "another window", true);
@@ -734,7 +734,7 @@ fn what_nobody_sees_receives_no_keys() {
 fn who_is_busy_receives_nothing() {
     let mac = Mac::start(NOBODY);
     let (board, screen) = (&mac.board, mac.screen);
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     // A panel that nobody sees has it.
     board.tell("aside 3 -3000 300");
@@ -902,7 +902,7 @@ fn find(program: i32, role: &str, title: &str) -> (i32, i32) {
 fn dialogs_and_menus_answer_too() {
     let mac = Mac::start(NOBODY);
     let (board, screen) = (&mac.board, mac.screen);
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
 
     technician.clicks(screen, find(board.pid(), "AXMenuBarItem", "Pedido"));
@@ -941,7 +941,7 @@ fn dialogs_and_menus_answer_too() {
 fn the_dock_and_the_desktop_answer_too() {
     let mac = Mac::start(NOBODY);
     let (board, screen) = (&mac.board, mac.screen);
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let dock = system::program_called("Dock").expect("the Dock");
     let finder = system::program_called("Finder").expect("the Finder");
@@ -957,7 +957,7 @@ fn the_dock_and_the_desktop_answer_too() {
 fn stopping_lets_go_at_once() {
     let mac = Mac::start(NOBODY);
     let (board, screen) = (&mac.board, mac.screen);
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let place = board.place(100, 100);
     technician.does(down(screen, place, &[Modifier::Shift, Modifier::Alt]));
@@ -1002,7 +1002,7 @@ fn the_windows_of_lume_are_out_of_reach() {
         height: 300,
     };
     let own = Own::show(place);
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let covered = board.place(170, 200);
     assert!(place.x < covered.0 && place.y < covered.1);
@@ -1053,7 +1053,7 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
         width: 300,
         height: 300,
     });
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let mut changes = 0;
     for _ in 0..8 {
@@ -1073,7 +1073,7 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
 fn what_is_only_for_the_person_is_not_touched() {
     let mac = Mac::start(NOBODY);
     let (board, screen) = (&mac.board, mac.screen);
-    mac.share_monitor("Pantalla 1");
+    mac.share_monitor("Monitor 1");
     let technician = mac.control();
     let free = board.place(60, 60);
     technician.does(go(screen, free));
@@ -1166,7 +1166,7 @@ fn measure() {
             thread::sleep(Duration::from_millis(20));
         }
     });
-    viewer.share_monitor("Pantalla 1");
+    viewer.share_monitor("Monitor 1");
     crate::common::measure(&viewer, processor, || {
         *lock(&painting) = false;
         painter.join().unwrap();

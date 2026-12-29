@@ -381,7 +381,7 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 fn a_real_window_is_seen_and_controlled() {
     let computer = Computer::start(NOBODY);
     let board = &computer.board;
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let place = board.place(200, 100);
 
@@ -478,7 +478,7 @@ fn a_click_is_the_same_for_people_who_change_the_buttons() {
         return;
     }
     let computer = Computer::start(NOBODY);
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let _changed = LeftHanded::new();
     technician.does(computer.click(200, 100));
@@ -509,7 +509,7 @@ fn wait_for(class: PCWSTR, part: impl Fn(HWND) -> HWND, (x, y): (f64, f64)) -> (
 fn dialogs_and_menus_answer_too() {
     let computer = Computer::start(NOBODY);
     let board = &computer.board;
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
 
     // SAFETY: a question that waits in its own thread.
@@ -537,7 +537,7 @@ fn dialogs_and_menus_answer_too() {
 #[test]
 fn text_arrives_as_it_is() {
     let computer = Computer::start(NOBODY);
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     // Inside the box.
     technician.does(computer.click(40, -80));
@@ -577,7 +577,7 @@ fn text_arrives_as_it_is() {
 #[test]
 fn a_long_text_is_copied_whole_or_not_at_all() {
     let computer = Computer::start(NOBODY);
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let engine = &computer.engine;
     engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
     let read = || engine.clipboard_read(SESSION, CONTROL);
@@ -611,14 +611,14 @@ fn a_long_text_is_copied_whole_or_not_at_all() {
 #[test]
 fn stopping_lets_go_at_once() {
     let computer = Computer::start(NOBODY);
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let ways: [fn(&Computer); 3] = [
         |computer| computer.engine.revoke_control(SESSION),
         |computer| computer.engine.end_share(SESSION),
         |computer| computer.engine.stop(),
     ];
     for way in ways {
-        computer.share_monitor("Pantalla 1");
+        computer.share_monitor("Monitor 1");
         let technician = computer.control();
         computer.board.received();
         technician.does(computer.down(40, 40, &[Modifier::Control]));
@@ -637,7 +637,7 @@ fn the_windows_of_lume_are_out_of_reach() {
     let board = &computer.board;
     let titles = computer.engine.share_windows().unwrap();
     assert!(titles.iter().all(|w| w.title != TITLE));
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let before = pointer();
     for action in [
@@ -661,7 +661,7 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
     let computer = Computer::start(std::process::id());
     let board = &computer.board;
     let other = Painter::start();
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control_in_motion();
     let mut changes = 0;
     for _ in 0..10 {
@@ -761,7 +761,7 @@ fn what_nobody_sees_receives_no_keys() {
     let computer = Computer::start(NOBODY);
     let board = &computer.board;
     let window = board.window();
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let writes = |expected: &[&str]| {
         board.received();
@@ -893,7 +893,7 @@ fn the_secure_screen_only_makes_a_pause() {
         }
     };
     let computer = Computer::start(NOBODY);
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     technician.does(computer.down(40, 40, &[]));
     computer.board.received();
@@ -920,7 +920,7 @@ fn each_monitor_has_a_number_of_its_own() {
     let monitors = computer.engine.share_displays().unwrap();
     let main = &monitors[0];
     assert!(
-        main.primary && main.title.starts_with("Pantalla 1"),
+        main.primary && main.title.starts_with("Monitor 1"),
         "{main:?}"
     );
     assert_eq!((main.width, main.height), computer.screen.size());
@@ -1005,7 +1005,7 @@ fn from_an_ordinary_program() {
     assert!(!lume_engine::is_elevated());
     let screen = screen();
     let viewer = Viewer::new(NOBODY);
-    viewer.share_monitor("Pantalla 1");
+    viewer.share_monitor("Monitor 1");
     let technician = viewer.control();
     // SAFETY: only a question.
     let board = unsafe { FindWindowW(w!("LumeBoard"), &HSTRING::from(TITLE)) }.unwrap();
@@ -1116,7 +1116,7 @@ impl Drop for Painter {
 fn measure() {
     let painter = Painter::start();
     let viewer = Viewer::new(NOBODY);
-    viewer.share_monitor("Pantalla 1");
+    viewer.share_monitor("Monitor 1");
     common::measure(&viewer, processor, || drop(painter));
 }
 #[test]

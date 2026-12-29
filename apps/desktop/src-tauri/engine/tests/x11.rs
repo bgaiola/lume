@@ -470,13 +470,13 @@ fn each_monitor_is_seen_with_its_pointer() {
     assert_eq!(
         sizes,
         [
-            ("Pantalla 1", 1280, 1024, true),
-            ("Pantalla 2", 1024, 768, false)
+            ("Monitor 1", 1280, 1024, true),
+            ("Monitor 2", 1024, 768, false)
         ]
     );
 
     computer.move_pointer((1280 + 512, 100 + 384));
-    computer.share_monitor("Pantalla 2");
+    computer.share_monitor("Monitor 2");
     let picture = computer.picture(0);
     assert_eq!(picture.size(), (1024, 768));
     assert!(picture.has((500, 100), BLUE));
@@ -522,7 +522,7 @@ fn a_real_program_is_controlled_like_by_hand() {
     let Some(mut computer) = Computer::with_two_monitors() else {
         return;
     };
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
 
     // Everything the keyboard sends, as it comes.
@@ -610,7 +610,7 @@ fn text_arrives_whatever_the_layout_of_the_keyboard() {
     let Some(mut computer) = Computer::with_two_monitors() else {
         return;
     };
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let raw = "stty raw -echo; echo ready > $OUT; exec cat >> $OUT";
     let terminal = computer.terminal("60x10+40+60", raw);
@@ -664,7 +664,7 @@ fn the_windows_of_lume_are_out_of_reach() {
         .collect();
     assert_eq!(titles, ["XTerm"]);
 
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let (inside, outside) = ((400, 300), (100, 450));
     technician.does(go(LEFT, outside));
@@ -765,7 +765,7 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
         height: 200,
     };
     let lume = computer.window("Lume", place, |_| {});
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let (root, active) = (computer.root, computer.atom("_NET_ACTIVE_WINDOW"));
     let desktop = thread::spawn(move || answer_late(TIMES, root, active, lume));
@@ -790,7 +790,7 @@ fn changing_the_monitor_keeps_the_permission_and_lets_go() {
         return;
     };
     let engine = computer.engine.clone();
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let before = computer.control();
     before.does(down(LEFT, (200, 200), &[Modifier::Control]));
     let pressed = computer.pointer();
@@ -837,7 +837,7 @@ fn stopping_lets_go_at_once_even_over_a_frozen_program() {
         return;
     };
     let terminal = computer.terminal("60x10+40+60", "echo ready > $OUT; exec sleep 100");
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let frozen = computer.running.last().unwrap().id() as libc::pid_t;
     // SAFETY: a program started by this test.
@@ -918,7 +918,7 @@ fn what_nobody_sees_receives_no_keys() {
     let Some(computer) = Computer::with_two_monitors() else {
         return;
     };
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     let (x, root) = (&computer.x, computer.root);
     let now = || computer.property(root, computer.atom("_NET_CURRENT_DESKTOP"))[0];
@@ -1106,7 +1106,7 @@ fn the_keyboard_is_not_a_way_out_of_the_shared_window() {
 
     // They do work with the whole monitor, so it was not the desktop who ignored them.
     engine.end_share(SESSION);
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     computer.control().presses("Tab", &[Alt]);
     until("another window", || front() == other.id);
 }
@@ -1158,7 +1158,7 @@ fn a_locker_that_tells_nobody_is_noticed() {
     let Some(mut computer) = Computer::with_two_monitors() else {
         return;
     };
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let technician = computer.control();
     // A program with that name, whose window covers everything.
     let program = computer.folder.join("i3lock");
@@ -1188,7 +1188,7 @@ fn a_locker_is_noticed_by_its_name_or_for_having_none() {
     let Some(computer) = Computer::with_two_monitors() else {
         return;
     };
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     computer.picture(0);
     let (x, root) = (&computer.x, computer.root);
     x.composite_query_version(0, 4).unwrap().reply().unwrap();
@@ -1248,7 +1248,7 @@ fn real_lockers_are_noticed_and_a_compositor_is_not_one() {
     let Some(mut computer) = Computer::with_two_monitors() else {
         return;
     };
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let mut effects = Command::new("picom");
     effects.args(["--backend", "xrender", "--config", "/dev/null"]);
     let effects = run(&mut effects).expect("picom is not installed");
@@ -1280,7 +1280,7 @@ fn losing_sight_of_the_screen_is_not_an_open_session() {
     let Some(computer) = Computer::with_two_monitors() else {
         return;
     };
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     computer.picture(0);
     // The connection that looks for lockers is the last one that this process opened.
     let everybody = [ClientIdSpec {
@@ -1320,7 +1320,7 @@ fn copied_text_goes_both_ways_and_stays() {
         return;
     };
     let engine = computer.engine.clone();
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let denied = Err("Permission ended".into());
     assert_eq!(engine.clipboard_read(SESSION, CONTROL), denied);
     engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
@@ -1335,7 +1335,7 @@ fn copied_text_goes_both_ways_and_stays() {
     engine.end_share(SESSION);
     assert_eq!(selection("clipboard"), "¡Ñandú! 😀\nsegunda línea");
 
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
     let _program = computer.another_copies("de otro programa");
     let read = engine.clipboard_read(SESSION, CONTROL);
@@ -1348,7 +1348,7 @@ fn a_long_text_is_copied_whole_or_not_at_all() {
         return;
     };
     let engine = &computer.engine;
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
     let long = "Línea de un registro: 5 €, «ñandú»\n".repeat(2_000);
     let longest: String = long.chars().take(64_000).collect();
@@ -1381,7 +1381,7 @@ fn a_program_that_keeps_its_text_to_itself_stops_nobody() {
         return;
     };
     let engine = computer.engine.clone();
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
     let technician = computer.control();
     let program = computer.another_copies("cuando pueda");
@@ -1437,7 +1437,7 @@ fn measure() {
     // Letters of 6 by 13.
     let geometry = format!("{}x{}+0+0", size.width / 6 - 4, size.height / 13 - 1);
     computer.terminal(&geometry, pages);
-    computer.share_monitor("Pantalla 1");
+    computer.share_monitor("Monitor 1");
     let mut terminal = computer.running.pop().unwrap();
     common::measure(&computer, processor, || {
         terminal.kill().unwrap();

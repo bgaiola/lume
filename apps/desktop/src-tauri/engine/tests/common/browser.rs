@@ -170,7 +170,7 @@ pub fn try_all(
         browser.has(viewer, "Escrito [Hola, ñandú/¿Qué tal?] 0");
         then(&browser, &technician, area, [down(40), down(80)]);
 
-        viewer.share_monitor("Pantalla 1");
+        viewer.share_monitor("Monitor 1");
         let technician = viewer.control();
         technician.does(click(viewer.engine.shared_area().unwrap(), down(40)));
         technician.types(" Bien.");
