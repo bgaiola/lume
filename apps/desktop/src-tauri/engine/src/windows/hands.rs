@@ -28,7 +28,7 @@ use windows::Win32::{
             VK_MBUTTON, VK_RBUTTON, VK_RMENU,
         },
         WindowsAndMessaging::{
-            GetGUIThreadInfo, GetSystemMetrics, SetCursorPos, GUITHREADINFO, SM_CXVIRTUALSCREEN,
+            GetGUIThreadInfo, GetSystemMetrics, GUITHREADINFO, SM_CXVIRTUALSCREEN,
             SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
         },
     },
@@ -60,11 +60,14 @@ impl Hands {
         if screen::is_secure() && !action.lets_go() {
             return Err(Refusal::Ignored);
         }
+        let deaf = self.is_deaf();
+        if deaf && !action.lets_go() {
+            return Err(ELEVATED.into());
+        }
         if let Some(text) = action.text() {
             return self.write(aim.source, &keystrokes(text), permit);
         }
         let (mut key, mut goal) = (None, Goal::default());
-        let deaf = self.is_deaf();
         if action.uses_keyboard() {
             let window = self.keyboard_goes_to(aim.source)?;
             goal.keyboard = Some(target(window));
@@ -88,7 +91,7 @@ impl Hands {
                 let under = self.may_touch(aim.source, place, permit.continues_drag()?);
                 let only_passes =
                     matches!(action, ManualInput::Move { .. } | ManualInput::Up { .. });
-                if under.is_some_and(|under| !only_passes && (deaf || self.is_above(under))) {
+                if under.is_some_and(|under| !only_passes && self.is_above(under)) {
                     return Err(ELEVATED.into());
                 }
                 goal.pointer = under.map(|under| (place, target(under)));
@@ -99,11 +102,10 @@ impl Hands {
         }
         let point = goal.pointer.map(|(point, _)| point);
         permit.post(goal, key.map(|key| key.stroke), |steps| {
-            send(&inputs(steps, point, key))?;
-            if let Some((x, y)) = point.filter(|_| deaf) {
-                // SAFETY: only takes the pointer there, which is allowed whatever is in front.
-                let _ = unsafe { SetCursorPos(x, y) };
+            if !deaf {
+                send(&inputs(steps, point, key))?;
             }
+            // What could not be let go of now is let go of as soon as it can be.
             if action.lets_go() && (deaf || !are_up(&touched(steps, false))) {
                 return Err(ELEVATED.into());
             }
@@ -161,7 +163,8 @@ impl Hands {
         };
         process::level(screen::process_of(window)).is_none_or(|level| level > own)
     }
-    /// While one of those is in front, the system drops what Lume sends, wherever it was going.
+    /// While one of those is in front, the system drops what Lume sends, wherever it was going, and not
+    /// even the pointer moves.
     fn is_deaf(&self) -> bool {
         screen::in_front().is_some_and(|front| self.is_above(front))
     }

@@ -44,9 +44,8 @@ use windows::{
             HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
             Input::KeyboardAndMouse::{
                 GetAsyncKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, SwapMouseButton,
-                INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
-                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT, VIRTUAL_KEY, VK_CONTROL,
-                VK_LBUTTON, VK_LWIN, VK_MENU, VK_SHIFT,
+                INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
+                VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU, VK_SHIFT,
             },
             WindowsAndMessaging::*,
         },
@@ -876,9 +875,6 @@ fn from_an_ordinary_program() {
     let board = unsafe { FindWindowW(w!("LumeBoard"), &HSTRING::from(TITLE)) }.unwrap();
     let inside = place(board, 200, 100);
     let refused = Err("Elevated window".to_string());
-    println!("The other one is {board:?}, at {inside:?}");
-    tell_what_moves("the other in front", screen, inside);
-    tell_what_moves("the other in front, away from it", screen, (900, 600));
     assert_eq!(technician.act(&click(screen, inside)), refused);
     assert_eq!(technician.act(&wheel(screen, inside, 0, 1)), refused);
     let key = "F5".into();
@@ -889,8 +885,12 @@ fn from_an_ordinary_program() {
     );
     let text = "texto".into();
     assert_eq!(technician.act(&ManualInput::Text { text }), refused);
-    technician.does(go(screen, inside));
-    println!("The technician took it to {:?}", pointer());
+    // The system does not even let the pointer move, wherever it goes.
+    let before = pointer();
+    assert_eq!(technician.act(&go(screen, (900, 600))), refused);
+    // SAFETY: only tries to move the pointer.
+    assert!(unsafe { SetCursorPos(900, 600) }.is_err());
+    assert_eq!(pointer(), before);
 
     let beside = Rect {
         x: 680,
@@ -903,8 +903,6 @@ fn from_an_ordinary_program() {
     let technician = viewer.technician();
     let free = own.place(100, 100);
     own.received();
-    tell_what_moves("this one in front", screen, inside);
-    tell_what_moves("this one in front, away from the other", screen, free);
     technician.does(click(screen, free));
     assert_eq!(own.received(), ["down", "up"]);
     technician.does(go(screen, inside));
@@ -922,40 +920,6 @@ fn from_an_ordinary_program() {
     bring(own.window());
     until("the button up", || own.received().contains(&"up".into()));
     assert!(!is_down(VK_LBUTTON));
-}
-/// What an ordinary program can do with the pointer right now.
-fn tell_what_moves(when: &str, screen: Rect, (x, y): (i32, i32)) {
-    // SAFETY: only moves the pointer.
-    unsafe {
-        let front = GetForegroundWindow();
-        let before = pointer();
-        let placed = SetCursorPos(x, y);
-        thread::sleep(Duration::from_millis(50));
-        println!(
-            "{when}: in front {front:?}, from {before:?} to {:?} placing it, {placed:?}",
-            pointer()
-        );
-        let part =
-            |pixel: i32, length: u32| ((pixel * 2 + 1) as i64 * 32_768 / i64::from(length)) as i32;
-        let go = INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dx: part(x + 20, screen.width),
-                    dy: part(y + 20, screen.height),
-                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
-                    ..Default::default()
-                },
-            },
-        };
-        let sent = SendInput(&[go], size_of::<INPUT>() as i32);
-        let why = windows::core::Error::from_win32();
-        thread::sleep(Duration::from_millis(50));
-        println!(
-            "{when}: now {:?} sending it, {sent} sent, {why:?}",
-            pointer()
-        );
-    }
 }
 /// Without asking whether it would arrive.
 fn send_click() {
