@@ -1,27 +1,31 @@
+import { language } from '@lume/ui';
+
 import { noteHighlights } from './note-highlights';
 
 type Availability = 'available' | 'downloadable' | 'downloading' | 'unavailable';
-const settings = {
-  type: 'key-points',
-  format: 'plain-text',
-  length: 'short',
-  expectedInputLanguages: ['es'],
-  outputLanguage: 'es',
-} as const;
+/** A browser without a model for this language says so, and then there are phrases. */
+const settings = () =>
+  ({
+    type: 'key-points',
+    format: 'plain-text',
+    length: 'short',
+    expectedInputLanguages: [language()],
+    outputLanguage: language(),
+  }) as const;
+type Settings = ReturnType<typeof settings>;
 
 interface LocalModel {
   summarize(text: string, options: { signal: AbortSignal }): Promise<string>;
   destroy(): void;
 }
 interface Summarizer {
-  availability(options: typeof settings): Promise<Availability>;
+  availability(options: Settings): Promise<Availability>;
   create(
-    options: typeof settings & { signal: AbortSignal; monitor: (monitor: EventTarget) => void },
+    options: Settings & { signal: AbortSignal; monitor: (monitor: EventTarget) => void },
   ): Promise<LocalModel>;
 }
 
-const engine = (): Summarizer | undefined =>
-  (globalThis as { Summarizer?: Summarizer }).Summarizer;
+const engine = (): Summarizer | undefined => (globalThis as { Summarizer?: Summarizer }).Summarizer;
 
 /**
  * Who writes the draft. `model`: the one inside this browser. `download`: it
@@ -32,7 +36,7 @@ export type SummaryWriter = 'model' | 'download' | 'phrases';
 
 export async function summaryWriter(): Promise<SummaryWriter> {
   try {
-    const availability = await engine()?.availability(settings);
+    const availability = await engine()?.availability(settings());
     if (availability === 'available') {
       return 'model';
     }
@@ -54,7 +58,7 @@ export async function draftSummary(
     return noteHighlights(notes);
   }
   const model = await maker.create({
-    ...settings,
+    ...settings(),
     signal,
     monitor: (monitor) =>
       monitor.addEventListener('downloadprogress', (event) => {

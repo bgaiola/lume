@@ -1,13 +1,19 @@
 const most = 5;
+/** Words that are in every sentence and tell nothing about it, in the three languages at once. */
 const wordless = new Set(
-  'para como este esta estos estas que por con del las los una uno unas unos más muy sin sobre desde hasta cuando donde pero también'.split(
-    ' ',
-  ),
+  [
+    'para como este esta estos estas que por con del las los una uno unas unos más muy sin sobre',
+    'desde hasta cuando donde pero también',
+    'isso esse essa não com dos das nos nas uma uns umas mais muito sem até quando onde mas também foi',
+    'the and for with this that was were not has have had from but when where also are its their',
+  ].flatMap((line) => line.split(' ')),
 );
 
 const wordsOf = (sentence: string) =>
   new Set(
-    (sentence.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !wordless.has(word)),
+    (sentence.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(
+      (word) => !wordless.has(word),
+    ),
   );
 
 /**
@@ -39,7 +45,9 @@ export function noteHighlights(notes: string): string {
     return repeated / Math.sqrt(Math.max(own.size, 1));
   });
   const chosen = new Set(
-    [...weights.keys()].sort((a, b) => (weights[b] ?? 0) - (weights[a] ?? 0) || a - b).slice(0, most),
+    [...weights.keys()]
+      .sort((a, b) => (weights[b] ?? 0) - (weights[a] ?? 0) || a - b)
+      .slice(0, most),
   );
   return sentences
     .filter((_, index) => chosen.has(index))

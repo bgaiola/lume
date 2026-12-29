@@ -69,7 +69,11 @@ describe('shortcuts', () => {
     expect(readKey(stroke('c', 'ctrl'), fromMac)).toMatchObject({ do: 'press', key: 'c' });
   });
   it('Escape goes to the other computer, and three keys together give control back', () => {
-    expect(readKey(stroke('Escape'), windows)).toEqual({ do: 'press', key: 'Escape', modifiers: [] });
+    expect(readKey(stroke('Escape'), windows)).toEqual({
+      do: 'press',
+      key: 'Escape',
+      modifiers: [],
+    });
     expect(readKey(stroke('Shift', 'ctrl', 'alt', 'shift'), windows)).toEqual({ do: 'let-go' });
     expect(readKey(stroke('Control', 'ctrl'), windows)).toEqual({ do: 'nothing' });
   });

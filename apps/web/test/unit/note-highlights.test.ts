@@ -9,9 +9,9 @@ it('keeps short notes whole, one sentence in each line', () => {
 });
 
 it('does not cut amounts, versions or addresses', () => {
-  expect(noteHighlights('Presupuesto de 3.450,50 € en app.lumeapp.es con la 0.4.1. Correcto.')).toBe(
-    '• Presupuesto de 3.450,50 € en app.lumeapp.es con la 0.4.1.\n• Correcto.',
-  );
+  expect(
+    noteHighlights('Presupuesto de 3.450,50 € en app.lumeapp.es con la 0.4.1. Correcto.'),
+  ).toBe('• Presupuesto de 3.450,50 € en app.lumeapp.es con la 0.4.1.\n• Correcto.');
 });
 
 it('keeps the beginning, the end and what comes up most', () => {
@@ -33,6 +33,27 @@ it('keeps the beginning, the end and what comes up most', () => {
     '• Reinstalo la impresora con el controlador nuevo.',
     '• Queda funcionando.',
     '• Pendiente: pedir otro cable.',
+  ]);
+});
+
+it('tells what a sentence is about in the other languages too', () => {
+  const kept = noteHighlights(
+    [
+      'A impressora de etiquetas não imprime.',
+      'Isso foi mais com essa gente, não com uma ou outra.',
+      'O driver da impressora estava velho.',
+      'Não foi isso, mas também não foi essa.',
+      'Instalei o driver novo da impressora.',
+      'Ficou funcionando.',
+      'Pendente: comprar outro cabo.',
+    ].join(' '),
+  ).split('\n');
+  expect(kept).toEqual([
+    '• A impressora de etiquetas não imprime.',
+    '• O driver da impressora estava velho.',
+    '• Instalei o driver novo da impressora.',
+    '• Ficou funcionando.',
+    '• Pendente: comprar outro cabo.',
   ]);
 });
 

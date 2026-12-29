@@ -22,12 +22,7 @@ export const scaleOf = (box: Size, picture: Size): number =>
  * around it. Null outside the picture, or its nearest edge with `clamp`,
  * which is what a drag that leaves the picture needs.
  */
-export function placeInPicture(
-  box: Box,
-  picture: Size,
-  point: Place,
-  clamp = false,
-): Place | null {
+export function placeInPicture(box: Box, picture: Size, point: Place, clamp = false): Place | null {
   if (!picture.width || !picture.height || !box.width || !box.height) {
     return null;
   }

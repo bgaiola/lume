@@ -41,7 +41,11 @@ export interface Pair extends Place {
 export function readPair(fingers: ReadonlyMap<number, Place>): Pair | null {
   const [a, b] = [...fingers.values()];
   return fingers.size === 2 && a && b
-    ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
+    ? {
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+        apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      }
     : null;
 }
 
