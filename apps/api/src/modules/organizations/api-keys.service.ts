@@ -120,12 +120,21 @@ export class ApiKeysService {
 
 export const invalidKey = (): Error => new UnauthorizedException('Missing or invalid API key');
 
-function toApiKey({ id, name, prefix, createdBy, createdAt, lastUsedAt }: ApiKeyRow): ApiKey {
+function toApiKey({
+  id,
+  name,
+  prefix,
+  createdBy,
+  createdById,
+  createdAt,
+  lastUsedAt,
+}: ApiKeyRow): ApiKey {
   return {
     id,
     name,
     prefix,
     createdBy: nameOf(createdBy ?? nobody),
+    createdById,
     createdAt: createdAt.toISOString(),
     lastUsedAt: lastUsedAt?.toISOString() ?? null,
   };

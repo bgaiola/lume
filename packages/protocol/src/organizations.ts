@@ -87,6 +87,8 @@ export const apiKeySchema = z.object({
   /** First characters, enough to tell two keys apart. */
   prefix: z.string(),
   createdBy: z.string(),
+  /** Who made it, also when they have left the company. Null once they erased their account. */
+  createdById: cuidSchema.nullable(),
   createdAt: isoDateStringSchema,
   lastUsedAt: isoDateStringSchema.nullable(),
 });

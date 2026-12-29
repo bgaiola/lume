@@ -61,6 +61,38 @@ test('a key is shown once, stored as a digest, and stops working when it is dele
   assert.deepEqual(await list(owner), []);
 });
 
+test('a key says who made it, and goes on when they do not run the company any more', async () => {
+  const owner = await api.company();
+  const made = {};
+  for (const what of ['stays', 'demoted', 'removed', 'erased', 'erased, with sessions']) {
+    const author = await api.member(owner, 'ADMIN');
+    const { apiKey, secret } = await create(author, what);
+    assert.equal(apiKey.createdById, author.user.id);
+    made[what] = { author, secret };
+  }
+  const { author: worked } = made['erased, with sessions'];
+  await api.openSession(worked);
+  const member = ({ author }) => `/organizations/me/members/${author.user.id}`;
+  const { token } = owner;
+  await api.patch(member(made.demoted), { token, body: { role: 'TECHNICIAN' }, schema: null });
+  await api.delete(member(made.removed), { token, status: 204 });
+  for (const { author } of [made.erased, { author: worked }]) {
+    await api.delete('/users/me', { token: author.token, status: 204 });
+  }
+
+  const keys = await list(owner);
+  assert.equal(keys.length, 5);
+  for (const { name, createdBy, createdById } of keys) {
+    const { author, secret } = made[name];
+    // Whoever is still in Lume can be found among the members, or missed there.
+    const expected = name.startsWith('erased')
+      ? ['Cuenta eliminada', null]
+      : [author.email.split('@')[0], author.user.id];
+    assert.deepEqual([createdBy, createdById], expected, name);
+    await use(secret);
+  }
+});
+
 test('its last use is written down at most once a minute', async () => {
   const owner = await api.company();
   const { apiKey, secret } = await create(owner);
