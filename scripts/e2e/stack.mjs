@@ -61,10 +61,14 @@ export async function buildApps() {
       ['apps/web', 'panel'],
       ['apps/client-web', 'client'],
     ].map(([app, out]) =>
-      run('pnpm', ['exec', 'vite', 'build', '--outDir', path.join(buildDir, out), '--emptyOutDir'], {
-        cwd: path.join(root, app),
-        env,
-      }),
+      run(
+        'pnpm',
+        ['exec', 'vite', 'build', '--outDir', path.join(buildDir, out), '--emptyOutDir'],
+        {
+          cwd: path.join(root, app),
+          env,
+        },
+      ),
     ),
   );
 }
@@ -93,8 +97,7 @@ const types = {
 
 async function serveStatic(dir, service, port, replacements) {
   const headers = siteHeaders(service);
-  const swap = (text) =>
-    replacements.reduce((all, [from, to]) => all.split(from).join(to), text);
+  const swap = (text) => replacements.reduce((all, [from, to]) => all.split(from).join(to), text);
   // Production hosts in the policy stand for the local services of this run.
   for (const name of Object.keys(headers)) headers[name] = swap(headers[name]);
   const server = createHttpServer((req, res) => {
@@ -158,7 +161,10 @@ async function cuttableProxy(port, target) {
 async function waitForHealth(url, child, log) {
   for (let i = 0; i < 150; i++) {
     if (child.exitCode !== null) throw new Error(`Service stopped at start:\n${log.join('')}`);
-    const ok = await fetch(url).then((r) => r.ok, () => false);
+    const ok = await fetch(url).then(
+      (r) => r.ok,
+      () => false,
+    );
     if (ok) return;
     await wait(100);
   }
@@ -187,10 +193,28 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     const port = await freePort();
     relayName = 'lume-e2e-turn-' + randomBytes(4).toString('hex');
     execFileSync('docker', [
-      'run', '-d', '--rm', '--name', relayName, '--label', 'owner=lume-e2e', '--memory', '128m',
-      '-p', `127.0.0.1:${port}:3478/udp`, 'coturn/coturn:4.6.3-alpine',
-      '-n', '--log-file=stdout', '--lt-cred-mech', '--user=lume:lume-e2e-relay', '--realm=lume.test',
-      '--min-port=49160', '--max-port=49240', '--no-tls', '--no-dtls', '--no-cli',
+      'run',
+      '-d',
+      '--rm',
+      '--name',
+      relayName,
+      '--label',
+      'owner=lume-e2e',
+      '--memory',
+      '128m',
+      '-p',
+      `127.0.0.1:${port}:3478/udp`,
+      'coturn/coturn:4.6.3-alpine',
+      '-n',
+      '--log-file=stdout',
+      '--lt-cred-mech',
+      '--user=lume:lume-e2e-relay',
+      '--realm=lume.test',
+      '--min-port=49160',
+      '--max-port=49240',
+      '--no-tls',
+      '--no-dtls',
+      '--no-cli',
     ]);
     cleanups.push(() => execFileSync('docker', ['rm', '-f', relayName], { stdio: 'ignore' }));
     turn.TURN_URL = `turn:127.0.0.1:${port}`;
@@ -222,9 +246,13 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
   };
   await run('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], { cwd: apiDir, env: shared });
   cleanups.push(async () => {
-    const dropping = run('pnpm', ['exec', 'prisma', 'db', 'execute', '--url', adminUrl, '--stdin'], {
-      cwd: apiDir,
-    });
+    const dropping = run(
+      'pnpm',
+      ['exec', 'prisma', 'db', 'execute', '--url', adminUrl, '--stdin'],
+      {
+        cwd: apiDir,
+      },
+    );
     dropping.child.stdin.end(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
     await dropping;
   });

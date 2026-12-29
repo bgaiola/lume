@@ -5,13 +5,23 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
-import { customer, enterSharing, launch, openSession, pictureMoves, technician } from './actors.mjs';
+import {
+  customer,
+  enterSharing,
+  launch,
+  openSession,
+  pictureMoves,
+  technician,
+} from './actors.mjs';
 import { startStack } from './stack.mjs';
 
 let stack, browser;
-before(async () => {
-  [stack, browser] = await Promise.all([startStack(), launch()]);
-}, { timeout: 120_000 });
+before(
+  async () => {
+    [stack, browser] = await Promise.all([startStack(), launch()]);
+  },
+  { timeout: 120_000 },
+);
 after(async () => {
   await browser?.close();
   await stack?.stop();
@@ -48,7 +58,11 @@ async function holder(company) {
   await first('PATCH', '/users/me', { name: 'Marta Ruiz' });
   assert.equal((await first('POST', '/organizations', { name: company })).status, 201);
   const session = await stack.signIn(email);
-  return { email, api: as(session.accessToken), ...(await technician(browser, stack, { session })) };
+  return {
+    email,
+    api: as(session.accessToken),
+    ...(await technician(browser, stack, { session })),
+  };
 }
 
 test('signing in leads to the page they were going to, with the code or with the link', async () => {
@@ -119,7 +133,11 @@ test('the history is searched, filtered, corrected and found again on the way ba
   const { body: me } = await api('GET', '/auth/me');
   const row = (i, name, outcome, days) => `INSERT INTO "Session"
     ("id","code","status","hostUserId","organizationId","clientName","startedAt","endedAt","expiresAt","createdAt","updatedAt","outcome")
-    SELECT 'c${me.id.slice(1, 15)}${String(i).padStart(8, '0')}', '${'ABCDEFGHJK'[i]}${me.id.slice(-9).toUpperCase().replace(/[^2-9A-HJ-NP-TU-Z]/g, 'Z').slice(0, 4)}',
+    SELECT 'c${me.id.slice(1, 15)}${String(i).padStart(8, '0')}', '${'ABCDEFGHJK'[i]}${me.id
+      .slice(-9)
+      .toUpperCase()
+      .replace(/[^2-9A-HJ-NP-TU-Z]/g, 'Z')
+      .slice(0, 4)}',
       'ENDED','${me.id}','${me.organizationId}','${name}', d, d + interval '10 minutes', d + interval '4 hours', d, now(), ${outcome ? `'${outcome}'` : 'NULL'}
     FROM (SELECT now() - interval '${days} days' AS d) AS t;`;
   await stack.sql(

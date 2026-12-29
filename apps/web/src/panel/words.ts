@@ -124,7 +124,7 @@ export function problemWords(error: unknown): string {
   }
   // The only ones the API writes for people: what is in the way, and how to go on.
   if (error.statusCode === 409) {
-    return error.message;
+    return t(error.message);
   }
   if (error.statusCode === 403) {
     return t('Tu cuenta no tiene permiso para hacer esto.');

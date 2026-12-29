@@ -1,5 +1,5 @@
 import { type DesktopPlatform } from '@lume/protocol';
-import { t } from '@lume/ui';
+import { LanguageChoice, t } from '@lume/ui';
 import { useEffect, useState } from 'react';
 
 import { CodeEntry } from './code-entry';
@@ -54,7 +54,10 @@ export function DesktopHome(): JSX.Element {
             </OutsideLink>
           </p>
         )}
-        <p className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink-secondary">
+        <p className="mt-8">
+          <LanguageChoice />
+        </p>
+        <p className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink-secondary">
           {version && <span>{t('Versión {version}', { version })}</span>}
           <OutsideLink to="/seguridad">{t('Seguridad y abusos')}</OutsideLink>
           <OutsideLink to="/privacidad">{t('Privacidad')}</OutsideLink>

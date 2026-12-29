@@ -29,10 +29,7 @@ export const encargadoTratamiento: LegalDocument = {
               'Para qué',
               'Unir los dos equipos, y guardar el registro de las sesiones y las cuentas del equipo.',
             ],
-            [
-              'De quién',
-              'Las personas que dan soporte y las que lo reciben.',
-            ],
+            ['De quién', 'Las personas que dan soporte y las que lo reciben.'],
             [
               'Qué datos',
               'De quien da soporte: nombre, correo, función y accesos. De quien lo recibe: el nombre con el que se le apunta, su tipo de equipo, qué permitió y cuándo, su valoración y las notas que escriba el técnico.',

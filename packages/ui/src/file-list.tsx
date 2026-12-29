@@ -99,7 +99,9 @@ export function FileList({
                     {keepLabel}
                   </button>
                 )}
-                {(state === 'moving' || state === 'queued' || (!incoming && state === 'asking')) && (
+                {(state === 'moving' ||
+                  state === 'queued' ||
+                  (!incoming && state === 'asking')) && (
                   <button
                     type="button"
                     className="action-secondary"

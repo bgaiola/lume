@@ -8,10 +8,18 @@ import { Fragment, type ReactNode } from 'react';
 export const languages = { es: 'Español', pt: 'Português', en: 'English' } as const;
 export type Language = keyof typeof languages;
 export type Texts = Readonly<Record<string, string>>;
+/** What each language adds, brought only when somebody speaks it. */
+export type Dictionaries = Readonly<
+  Record<Exclude<Language, 'es'>, () => Promise<{ default: Texts }>>
+>;
 type Values = Readonly<Record<string, string | number>>;
 
 const locales: Record<Language, string> = { es: 'es-ES', pt: 'pt-BR', en: 'en-GB' };
 const memoryKey = 'lume-language';
+const shared: Dictionaries = {
+  pt: () => import('./texts/pt.json'),
+  en: () => import('./texts/en.json'),
+};
 
 let current: Language = 'es';
 let texts: Texts = {};
@@ -22,17 +30,44 @@ export const locale = (): string => locales[current];
 const isLanguage = (value: unknown): value is Language =>
   typeof value === 'string' && value in languages;
 
-/** The one this person chose, or the first of their browser's that exists. */
-export function preferredLanguage(): Language {
+/** The one this person chose in this browser. */
+export function chosenLanguage(): Language | null {
   try {
     const chosen = localStorage.getItem(memoryKey);
-    if (isLanguage(chosen)) {
-      return chosen;
-    }
+    return isLanguage(chosen) ? chosen : null;
   } catch {
     // Storage may be forbidden, for example inside another page.
+    return null;
   }
-  return navigator.languages.map((tag) => tag.slice(0, 2).toLowerCase()).find(isLanguage) ?? 'es';
+}
+
+/** The one the address asks for: `?lang=pt`. */
+export function askedLanguage(): Language | null {
+  const asked = new URLSearchParams(window.location.search).get('lang');
+  return isLanguage(asked) ? asked : null;
+}
+
+/** The one asked for, the one chosen, or the first of the browser's that exists. */
+export function preferredLanguage(): Language {
+  return (
+    askedLanguage() ??
+    chosenLanguage() ??
+    navigator.languages.map((tag) => tag.slice(0, 2).toLowerCase()).find(isLanguage) ??
+    'es'
+  );
+}
+
+/** Before the first screen, so that nothing changes language in front of anybody. */
+export async function speak(next: Language, own: Dictionaries): Promise<void> {
+  if (next === 'es') {
+    return;
+  }
+  try {
+    const [common, specific] = await Promise.all([shared[next](), own[next]()]);
+    setTexts(next, { ...common.default, ...specific.default });
+  } catch {
+    // Without its dictionary the page is still of use, in Spanish.
+  }
 }
 
 export function setTexts(next: Language, dictionary: Texts): void {
@@ -46,10 +81,20 @@ export function chooseLanguage(next: Language): void {
   try {
     localStorage.setItem(memoryKey, next);
   } catch {
-    return;
+    // Then it lasts as long as this address.
   }
+  const address = new URL(window.location.href);
+  if (chosenLanguage() === next) {
+    address.searchParams.delete('lang');
+  } else {
+    address.searchParams.set('lang', next);
+  }
+  window.history.replaceState(window.history.state, '', address);
   window.location.reload();
 }
+
+/** A sentence written where nothing is on screen yet. It goes through `t` when it is shown. */
+export const later = (spanish: string): string => spanish;
 
 /** `t('Sesión {code}', { code })` */
 export function t(spanish: string, values?: Values): string {

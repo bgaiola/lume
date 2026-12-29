@@ -80,7 +80,7 @@ export function SourcePicker({
       {state === 'failed' && (
         <p role="alert" className="text-danger">
           {t(
-            'No se han podido ver las pantallas de este equipo. En un Mac, activa Lume en Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y audio del sistema. En Linux hace falta una sesión X11.',
+            'No se han podido ver las pantallas de este equipo. En un Mac, activa Lume en Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y del audio del sistema. En Linux hace falta una sesión X11.',
           )}
         </p>
       )}

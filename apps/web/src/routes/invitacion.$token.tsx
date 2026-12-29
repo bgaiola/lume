@@ -44,7 +44,9 @@ function InvitationPage(): JSX.Element {
         <>
           <h1 className="page-title">{t('Esta invitación ya no sirve')}</h1>
           <p className="max-w-xl text-ink-secondary">
-            {t('Puede que ya se haya usado, que la hayan retirado o que hayan pasado los 7 días que dura. Pide que te envíen otra.')}
+            {t(
+              'Puede que ya se haya usado, que la hayan retirado o que hayan pasado los 7 días que dura. Pide que te envíen otra.',
+            )}
           </p>
           <Link to="/" className="action-secondary">
             {t('Ir al panel')}
@@ -56,9 +58,12 @@ function InvitationPage(): JSX.Element {
         <>
           <h1 className="page-title">{data.organizationName}</h1>
           <p className="max-w-xl text-lg">
-            {rich('{who} te invita a formar parte de su equipo en Lume, el programa con el que atienden a sus clientes a distancia.', {
-              who: <strong>{data.invitedBy}</strong>,
-            })}
+            {rich(
+              '{who} te invita a formar parte de su equipo en Lume, el programa con el que atienden a sus clientes a distancia.',
+              {
+                who: <strong>{data.invitedBy}</strong>,
+              },
+            )}
           </p>
           {here === data.email ? (
             <button

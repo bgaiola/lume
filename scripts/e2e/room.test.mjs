@@ -24,9 +24,12 @@ import {
 import { startStack } from './stack.mjs';
 
 let stack, browser;
-before(async () => {
-  [stack, browser] = await Promise.all([startStack(), launch()]);
-}, { timeout: 120_000 });
+before(
+  async () => {
+    [stack, browser] = await Promise.all([startStack(), launch()]);
+  },
+  { timeout: 120_000 },
+);
 after(async () => {
   await browser?.close();
   await stack?.stop();
@@ -118,7 +121,11 @@ test('from a phone, the technician taps, drags, scrolls, writes and looks closer
 });
 
 test('the technician looks at real size, reaches the edges and uses the whole screen', async () => {
-  const s = await meet({ desktop: true, name: 'Ana Prieto', tech: { viewport: { width: 1000, height: 640 } } });
+  const s = await meet({
+    desktop: true,
+    name: 'Ana Prieto',
+    tech: { viewport: { width: 1000, height: 640 } },
+  });
   const { panel } = s;
   const placed = () =>
     panel.locator('video').evaluate((video) => {
@@ -203,7 +210,10 @@ test('a phone shows a machine with its camera, and sees where to look', async ()
   ]);
   const { joinUrl } = await openSession(tech.page, stack, 'Nave dos');
   await client.page.goto(joinUrl);
-  assert.equal(await client.page.getByRole('button', { name: 'Entrar y compartir pantalla' }).count(), 0);
+  assert.equal(
+    await client.page.getByRole('button', { name: 'Entrar y compartir pantalla' }).count(),
+    0,
+  );
   await client.page.getByLabel('He pedido yo esta ayuda').check();
   await client.page.getByRole('button', { name: 'Entrar y enseñar con la cámara' }).tap();
   await pictureMoves(tech.page, 'the camera');
@@ -346,11 +356,15 @@ test('the invitation is copied, and the notes are kept until the summary', async
 
   await page.getByRole('button', { name: /^Notas/ }).click();
   const notes = page.getByLabel('Notas del técnico');
-  await notes.fill('No imprimía desde el jueves. Era el controlador antiguo. Queda instalado el nuevo.');
+  await notes.fill(
+    'No imprimía desde el jueves. Era el controlador antiguo. Queda instalado el nuevo.',
+  );
   await page.getByText('Guardado.').waitFor();
   await page.reload();
   await page.getByRole('button', { name: /^Notas/ }).click();
-  await until('the notes are back', async () => (await notes.inputValue()).startsWith('No imprimía'));
+  await until('the notes are back', async () =>
+    (await notes.inputValue()).startsWith('No imprimía'),
+  );
 
   // The last words count, even without waiting for them to be saved.
   await notes.press('Control+End');

@@ -13,7 +13,9 @@ function NewSessionPage(): JSX.Element {
     <AppShell>
       <h1 className="page-title">{t('Nueva sesión')}</h1>
       <p className="mt-3 max-w-xl text-ink-secondary">
-        {t('Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.')}
+        {t(
+          'Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.',
+        )}
       </p>
       <NewSession autoFocus />
     </AppShell>

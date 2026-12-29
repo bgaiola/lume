@@ -2,6 +2,7 @@ export * from './text';
 export { BrokenPage, reloadWhenOutdated, Safe } from './broken-page';
 export { ChatPanel } from './chat-panel';
 export { FileList } from './file-list';
+export { LanguageChoice } from './language-choice';
 export { LumeMark, Wordmark } from './lume-mark';
 export { ReceivedFiles } from './received-files';
 export { saveFile } from './save-file';

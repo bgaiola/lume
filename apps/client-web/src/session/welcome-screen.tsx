@@ -1,5 +1,5 @@
 import { type SessionInfoResponse } from '@lume/protocol';
-import { rich, t } from '@lume/ui';
+import { LanguageChoice, rich, t } from '@lume/ui';
 import { Camera, Monitor } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 
@@ -177,6 +177,9 @@ export function WelcomeScreen({
           <OutsideLink to="/privacidad#s2">{t('Qué se guarda de la sesión')}</OutsideLink>
         </p>
         {!isDesktop && <Elsewhere device={device} code={info.code} />}
+        <p className="mt-8">
+          <LanguageChoice />
+        </p>
       </main>
     </Page>
   );

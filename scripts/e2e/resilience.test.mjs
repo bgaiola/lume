@@ -19,9 +19,12 @@ import {
 import { startStack } from './stack.mjs';
 
 let stack, browser;
-before(async () => {
-  [stack, browser] = await Promise.all([startStack({ relay: true }), launch()]);
-}, { timeout: 120_000 });
+before(
+  async () => {
+    [stack, browser] = await Promise.all([startStack({ relay: true }), launch()]);
+  },
+  { timeout: 120_000 },
+);
 after(async () => {
   await browser?.close();
   await stack?.stop();
@@ -49,7 +52,10 @@ test('the session survives a short cut of the signaling service', async () => {
   stack.restoreSignaling();
   await pictureMoves(s.panel, 'after the cut');
   await say(s.client, s.panel, 'Después del corte');
-  assert.ok(await s.panel.getByText('Antes del corte', { exact: true }).isVisible(), 'the chat keeps its history');
+  assert.ok(
+    await s.panel.getByText('Antes del corte', { exact: true }).isVisible(),
+    'the chat keeps its history',
+  );
   await s.close();
 });
 

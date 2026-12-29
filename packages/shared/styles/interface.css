@@ -156,6 +156,18 @@
   .field::placeholder {
     color: #5b6860;
   }
+  .language-choice {
+    display: inline-flex;
+    gap: 0.6rem;
+    align-items: center;
+    font-size: 0.9375rem;
+  }
+  .language-choice > .field {
+    width: auto;
+    min-height: 2.75rem;
+    padding-block: 0.4rem;
+    font-size: inherit;
+  }
   .text-link {
     display: inline-flex;
     align-items: center;

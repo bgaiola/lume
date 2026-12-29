@@ -1,4 +1,4 @@
-import { Wordmark } from '@lume/ui';
+import { language, t, Wordmark } from '@lume/ui';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, type ReactNode } from 'react';
 
@@ -17,12 +17,12 @@ import { COMPANY } from '@/lib/company';
 
 export const documents: Readonly<Record<LegalSlug, LegalDocument>> = {
   'aviso-legal': avisoLegal,
-  'privacidad': privacidad,
-  'cookies': cookies,
-  'condiciones': condiciones,
+  privacidad: privacidad,
+  cookies: cookies,
+  condiciones: condiciones,
   'encargado-tratamiento': encargadoTratamiento,
   'cambiar-de-proveedor': cambiarDeProveedor,
-  'seguridad': seguridad,
+  seguridad: seguridad,
 };
 
 export default function LegalPage({ slug }: { slug: LegalSlug }): JSX.Element {
@@ -36,15 +36,20 @@ export default function LegalPage({ slug }: { slug: LegalSlug }): JSX.Element {
     <>
       <header className="masthead">
         <div className="frame masthead-inner">
-          <a href="/" aria-label="Lume, inicio">
+          <a href="/" aria-label={t('Lume, inicio')}>
             <Wordmark />
           </a>
           <a href="/" className="text-link">
-            <ArrowLeft size={16} aria-hidden /> Inicio
+            <ArrowLeft size={16} aria-hidden /> {t('Inicio')}
           </a>
         </div>
       </header>
-      <main className="frame legal">
+      {language() !== 'es' && (
+        <p className="frame legal-note">
+          {t('Este texto solo existe en español, que es la versión que vale.')}
+        </p>
+      )}
+      <main className="frame legal" lang="es">
         <h1 className="page-title">{title}</h1>
         <p className="legal-intro">{intro}</p>
         <p className="text-ink-secondary">Última revisión: {COMPANY.lastUpdated}.</p>

@@ -79,14 +79,14 @@ export function troubleWords(error: unknown): Trouble | null {
   if (has('App control permission required')) {
     return {
       text: t(
-        'Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Anulación de las protecciones del sistema y las apps, activa Lume y elige «Anular protecciones del sistema». Después, dile al técnico que vuelva a pedirlo.',
+        'Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Anulación de las protecciones del sistema y las apps, activa Lume y elige «Eludir las protecciones del sistema». Después, dile al técnico que vuelva a pedirlo.',
       ),
     };
   }
   if (has('Accessibility permission required')) {
     return {
       text: t(
-        'Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Accesibilidad (en macOS 27, Control del dispositivo y acceso a los datos) y activa Lume. Después, dile al técnico que vuelva a pedirlo.',
+        'Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Accesibilidad (en macOS 27.0 a 27.2, Control del dispositivo y acceso a los datos) y activa Lume. Después, dile al técnico que vuelva a pedirlo.',
       ),
     };
   }
@@ -100,7 +100,7 @@ export function troubleWords(error: unknown): Trouble | null {
   if (has('Screen recording permission required')) {
     return {
       text: t(
-        'Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y audio del sistema y activa Lume. Después, vuelve a abrirlo.',
+        'Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y del audio del sistema y activa Lume. Después, vuelve a abrirlo.',
       ),
     };
   }

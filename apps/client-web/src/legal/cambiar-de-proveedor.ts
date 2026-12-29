@@ -32,15 +32,15 @@ export const cambiarDeProveedor: LegalDocument = {
           type: 'table',
           head: ['Datos', 'Qué contiene'],
           rows: [
-            ['Empresa y equipo', 'Nombre de la empresa, personas, funciones e invitaciones pendientes.'],
+            [
+              'Empresa y equipo',
+              'Nombre de la empresa, personas, funciones e invitaciones pendientes.',
+            ],
             [
               'Sesiones',
               'Código, fechas, quién atendió, a quién, tipo de equipo, resultado, resumen, notas, valoración y la referencia de tu programa.',
             ],
-            [
-              'Registro de cada sesión',
-              'Qué se pidió, qué se respondió y a qué hora.',
-            ],
+            ['Registro de cada sesión', 'Qué se pidió, qué se respondió y a qué hora.'],
             [
               'Claves de otros programas',
               'Nombre, fecha y último uso. La clave no, porque no la guardamos.',

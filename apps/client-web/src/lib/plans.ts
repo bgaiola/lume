@@ -1,3 +1,5 @@
+import { later } from '@lume/ui';
+
 export interface Plan {
   name: string;
   price: string;
@@ -10,34 +12,34 @@ export const plans: readonly Plan[] = [
   {
     name: 'Free',
     price: '0 €',
-    unit: 'siempre',
+    unit: later('siempre'),
     includes: [
-      'Una persona',
-      '5 sesiones al mes',
-      'Pantalla, cámara, chat, voz y archivos',
-      'Ratón y teclado con la aplicación',
+      later('Una persona'),
+      later('5 sesiones al mes'),
+      later('Pantalla, cámara, chat, voz y archivos'),
+      later('Ratón y teclado con la aplicación'),
     ],
   },
   {
     name: 'Pro',
     price: '9 €',
-    unit: 'por persona y mes',
+    unit: later('por persona y mes'),
     includes: [
-      'Todo lo de Free',
-      'Sesiones sin límite',
-      'Capturas y grabación en vídeo',
-      'Historial e informes',
+      later('Todo lo de Free'),
+      later('Sesiones sin límite'),
+      later('Capturas y grabación en vídeo'),
+      later('Historial e informes'),
     ],
   },
   {
     name: 'Team',
     price: '19 €',
-    unit: 'por persona y mes',
+    unit: later('por persona y mes'),
     includes: [
-      'Todo lo de Pro',
-      'Equipo con funciones e invitaciones',
-      'Historial común de la empresa',
-      'Conexión con otros programas',
+      later('Todo lo de Pro'),
+      later('Equipo con funciones e invitaciones'),
+      later('Historial común de la empresa'),
+      later('Conexión con otros programas'),
     ],
   },
 ];

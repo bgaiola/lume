@@ -98,7 +98,9 @@ export function ChatPanel({
       >
         {entries.length === 0 && (
           <li className="chat-empty">
-            {t('Aquí podéis escribiros durante la sesión. Los mensajes no pasan por el servidor.')}
+            {t(
+              'Aquí podéis escribiros durante la sesión. Los mensajes van cifrados y Lume no los guarda.',
+            )}
           </li>
         )}
         {entries.map((entry) => (

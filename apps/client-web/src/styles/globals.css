@@ -242,6 +242,9 @@
   font-size: 0.9375rem;
   line-height: 1.6;
 }
+.site-footer .language-choice {
+  margin-top: 1.25rem;
+}
 .site-footer nav {
   display: grid;
   align-content: start;

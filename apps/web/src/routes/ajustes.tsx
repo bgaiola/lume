@@ -6,7 +6,7 @@ import {
   type LoginDevice,
   type LoginDevicesResponse,
 } from '@lume/protocol';
-import { formatDate, t } from '@lume/ui';
+import { formatDate, LanguageChoice, t } from '@lume/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute } from '@tanstack/react-router';
 import { useId, useState } from 'react';
@@ -30,6 +30,9 @@ function SettingsPage(): JSX.Element {
       {user && (
         <>
           <Name user={user} />
+          <p className="mt-6">
+            <LanguageChoice />
+          </p>
           <Devices />
           {(user.role === 'OWNER' || user.role === 'ADMIN') && <Keys />}
           <Data user={user} />
@@ -253,7 +256,11 @@ function Secret({ secret, name }: { secret: string; name: string }): JSX.Element
   return (
     <div role="status" className="secret">
       <p className="font-semibold">{t('Clave para {name}', { name })}</p>
-      <p>{t('Cópiala ahora: no se vuelve a enseñar. Quien la tenga puede abrir sesiones en nombre de la empresa.')}</p>
+      <p>
+        {t(
+          'Cópiala ahora: no se vuelve a enseñar. Quien la tenga puede abrir sesiones en nombre de la empresa.',
+        )}
+      </p>
       <code>{secret}</code>
       <button
         type="button"
@@ -309,7 +316,7 @@ function Data({ user }: { user: AuthenticatedUser }): JSX.Element {
       </h2>
       <p className="mt-2 max-w-2xl text-ink-secondary">
         {t(
-          'Lume guarda tu cuenta y el registro de tus sesiones. Lo que se ve, se escribe o se envía en una sesión va directo entre los dos equipos y no se guarda en el servicio.',
+          'Lume guarda tu cuenta y el registro de tus sesiones. Lo que se ve, se escribe o se envía en una sesión va cifrado entre los dos equipos, y Lume no lo guarda.',
         )}
       </p>
       <div className="mt-5 flex flex-wrap gap-2">

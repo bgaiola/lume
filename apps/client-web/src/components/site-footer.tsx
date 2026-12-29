@@ -1,7 +1,17 @@
-import { LumeMark } from '@lume/ui';
+import { LanguageChoice, later, LumeMark, rich, t } from '@lume/ui';
 
-import { LEGAL_LINKS } from '@/legal/links';
+import { legalSlugs, type LegalSlug } from '@/legal/links';
 import { COMPANY, formattedAddress } from '@/lib/company';
+
+const names: Readonly<Record<LegalSlug, string>> = {
+  'aviso-legal': later('Aviso legal'),
+  privacidad: later('Privacidad'),
+  cookies: later('Cookies'),
+  condiciones: later('Condiciones de contratación'),
+  'encargado-tratamiento': later('Encargo del tratamiento'),
+  'cambiar-de-proveedor': later('Cambiar de proveedor'),
+  seguridad: later('Seguridad y abusos'),
+};
 
 /** Who is behind the service, on every page, as the law asks. */
 export function SiteFooter(): JSX.Element {
@@ -14,11 +24,15 @@ export function SiteFooter(): JSX.Element {
             Lume
           </span>
           <p>
-            Un servicio de{' '}
-            <a className="underline" href={COMPANY.website}>
-              {COMPANY.legalName}
-            </a>{' '}
-            ({COMPANY.tradeName}), NIF {COMPANY.taxId}.
+            {rich('Un servicio de {company} ({brand}), NIF {number}.', {
+              company: (
+                <a className="underline" href={COMPANY.website}>
+                  {COMPANY.legalName}
+                </a>
+              ),
+              brand: COMPANY.tradeName,
+              number: COMPANY.taxId,
+            })}
             <br />
             {formattedAddress()}.
             <br />
@@ -26,11 +40,12 @@ export function SiteFooter(): JSX.Element {
               {COMPANY.email}
             </a>
           </p>
+          <LanguageChoice />
         </div>
-        <nav aria-label="Información legal y seguridad">
-          {LEGAL_LINKS.map(({ slug, label }) => (
+        <nav aria-label={t('Información legal y seguridad')}>
+          {legalSlugs.map((slug) => (
             <a key={slug} href={`/${slug}`}>
-              {label}
+              {t(names[slug])}
             </a>
           ))}
         </nav>

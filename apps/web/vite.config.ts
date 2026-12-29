@@ -4,9 +4,10 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 import { siteHtml } from '../../scripts/site/html.mjs';
+import { licenses } from '../../scripts/site/licenses.mjs';
 
 export default defineConfig({
-  plugins: [react(), siteHtml('lume-panel')],
+  plugins: [react(), siteHtml('lume-panel'), licenses()],
   envDir: path.resolve(__dirname, '../../'),
   resolve: {
     alias: {

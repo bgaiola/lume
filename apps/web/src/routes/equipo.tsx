@@ -81,7 +81,11 @@ function CreateCompany(): JSX.Element {
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <button type="submit" className="action-primary justify-self-start" disabled={create.isPending}>
+        <button
+          type="submit"
+          className="action-primary justify-self-start"
+          disabled={create.isPending}
+        >
           {create.isPending ? t('Creando…') : t('Crear empresa')}
         </button>
         {create.error && (

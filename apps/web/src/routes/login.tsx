@@ -1,11 +1,13 @@
-import {
-  emailSchema,
-  type AuthSession,
-  type RequestMagicLinkRequest,
-} from '@lume/protocol';
-import { rich, t, Wordmark } from '@lume/ui';
+import { emailSchema, type AuthSession, type RequestMagicLinkRequest } from '@lume/protocol';
+import { LanguageChoice, rich, t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
-import { createRoute, redirect, useRouter, useRouterState, useSearch } from '@tanstack/react-router';
+import {
+  createRoute,
+  redirect,
+  useRouter,
+  useRouterState,
+  useSearch,
+} from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
 import { z } from 'zod';
 
@@ -73,10 +75,15 @@ function LoginPage(): JSX.Element {
         {send.error && (
           <p role="alert" className="mt-4 max-w-md text-danger">
             {send.error instanceof ApiClientError && send.error.statusCode === 429
-              ? t('Ya has pedido varios mensajes. Usa el último que te llegó, o espera unos minutos.')
+              ? t(
+                  'Ya has pedido varios mensajes. Usa el último que te llegó, o espera unos minutos.',
+                )
               : problemWords(send.error)}
           </p>
         )}
+        <p className="mt-12">
+          <LanguageChoice />
+        </p>
       </main>
     </>
   );
@@ -199,9 +206,12 @@ function EnterCode({
       }}
     >
       <p role="status">
-        {rich('Hemos enviado un mensaje a {email}. Escribe aquí su código, o pulsa su enlace. Caducan en 15 minutos.', {
-          email: <strong className="[overflow-wrap:anywhere]">{email}</strong>,
-        })}
+        {rich(
+          'Hemos enviado un mensaje a {email}. Escribe aquí su código, o pulsa su enlace. Caducan en 15 minutos.',
+          {
+            email: <strong className="[overflow-wrap:anywhere]">{email}</strong>,
+          },
+        )}
       </p>
       <label htmlFor={id} className="mt-2 font-semibold">
         {t('Código de 6 cifras')}

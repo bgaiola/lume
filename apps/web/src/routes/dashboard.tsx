@@ -24,7 +24,10 @@ import { useAuthStore } from '@/stores/auth-store';
 const searchSchema = z.object({
   q: z.string().max(120).optional().catch(undefined),
   resultado: sessionOutcomeSchema.or(z.literal('UNUSED')).optional().catch(undefined),
-  dias: z.union([z.literal(7), z.literal(30), z.literal(365)]).optional().catch(undefined),
+  dias: z
+    .union([z.literal(7), z.literal(30), z.literal(365)])
+    .optional()
+    .catch(undefined),
   mias: z.literal(true).optional().catch(undefined),
 });
 export type Search = z.infer<typeof searchSchema>;
@@ -184,7 +187,9 @@ function PastSession({
       </span>
       <span className="past-when">
         <time dateTime={session.createdAt}>{formatDate(session.createdAt)}</time>
-        <span>{[team && session.hostName, durationOf(startedAt, endedAt)].filter(Boolean).join(' · ')}</span>
+        <span>
+          {[team && session.hostName, durationOf(startedAt, endedAt)].filter(Boolean).join(' · ')}
+        </span>
       </span>
       <span className="past-outcome" data-outcome={outcome ?? undefined}>
         {outcome

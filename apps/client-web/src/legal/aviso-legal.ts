@@ -60,7 +60,7 @@ export const avisoLegal: LegalDocument = {
       title: 'Propiedad intelectual',
       blocks: [
         `El programa, el diseño, los textos y la marca Lume son de ${COMPANY.legalName} o se usan con permiso de sus autores. No se pueden copiar, modificar ni distribuir sin autorización por escrito, salvo lo que la ley permite.`,
-        'Lume incluye componentes de terceros con licencias libres. Cada uno conserva la suya, y la lista completa va con cada aplicación.',
+        'Lume incluye componentes de terceros con licencias libres. Cada uno conserva la suya, y la [lista completa](/licencias.txt) va también dentro de cada aplicación.',
       ],
     },
     {

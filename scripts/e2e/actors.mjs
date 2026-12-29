@@ -91,11 +91,17 @@ export function fakeDesktop() {
     c.fillText(machine.text || 'Escribe aquí', 160, 270);
     c.fillText(`Clics: ${machine.clicks}`, 160, 330);
     // `toBlob` waits for an idle moment, which can take longer than any real capture.
-    return Uint8Array.from(atob(canvas.toDataURL('image/jpeg', 0.8).split(',')[1]), (c) => c.charCodeAt(0));
+    return Uint8Array.from(atob(canvas.toDataURL('image/jpeg', 0.8).split(',')[1]), (c) =>
+      c.charCodeAt(0),
+    );
   };
   const allowed = new Set();
   const answers = {
-    device_info: () => ({ platform: window.testPlatform ?? 'windows', version: '0.4.0', elevated: false }),
+    device_info: () => ({
+      platform: window.testPlatform ?? 'windows',
+      version: '0.4.0',
+      elevated: false,
+    }),
     share_displays: () => displays,
     share_windows: () => [{ id: 11, title: 'Presupuesto cocina', app: 'Hoja de cálculo' }],
     begin_display_share: ({ displayId }) => {
@@ -125,7 +131,8 @@ export function fakeDesktop() {
       if ('x' in event) machine.pointer = [event.x, event.y];
       if (event.kind === 'down') machine.clicks += 1;
       if (event.kind === 'text') machine.text += event.text;
-      if (event.kind === 'press' && event.key === 'Backspace') machine.text = machine.text.slice(0, -1);
+      if (event.kind === 'press' && event.key === 'Backspace')
+        machine.text = machine.text.slice(0, -1);
       if (event.kind === 'press' && event.key === 'v' && event.modifiers.length > 0) {
         machine.text += machine.clipboard;
       }
@@ -189,7 +196,10 @@ function watch(page, who) {
   page.on('pageerror', (error) => page.problems.push(`${who}: ${error.message}`));
   page.on('console', (message) => {
     // A cut network logs failed requests. Those are the point of some tests.
-    if (message.type() === 'error' && !/net::ERR_|WebSocket|Failed to load resource/.test(message.text())) {
+    if (
+      message.type() === 'error' &&
+      !/net::ERR_|WebSocket|Failed to load resource/.test(message.text())
+    ) {
       page.problems.push(`${who}: ${message.text()}`);
     }
   });
@@ -229,9 +239,16 @@ export async function enterSharingDesktop(client, stack, code) {
  * The technician and the customer in one session, with its picture already in
  * front of the technician.
  */
-export async function meet(browser, stack, { desktop = false, name, tech: techOptions, client: clientOptions } = {}) {
+export async function meet(
+  browser,
+  stack,
+  { desktop = false, name, tech: techOptions, client: clientOptions } = {},
+) {
   const [tech, client] = await Promise.all([
-    technician(browser, stack, { permissions: ['clipboard-read', 'clipboard-write'], ...techOptions }),
+    technician(browser, stack, {
+      permissions: ['clipboard-read', 'clipboard-write'],
+      ...techOptions,
+    }),
     customer(browser, stack, { desktop, ...clientOptions }),
   ]);
   const { joinUrl, session } = await openSession(tech.page, stack, name);
@@ -253,7 +270,9 @@ export async function meet(browser, stack, { desktop = false, name, tech: techOp
     /** What the application was told to do on the customer's computer. */
     actions: () =>
       client.page.evaluate(() =>
-        window.testCalls.filter(({ command }) => command === 'manual_input').map(({ event }) => event),
+        window.testCalls
+          .filter(({ command }) => command === 'manual_input')
+          .map(({ event }) => event),
       ),
     async close() {
       const problems = [...tech.page.problems, ...client.page.problems];
@@ -352,7 +371,9 @@ export async function allow(client, question) {
 export async function say(from, to, text) {
   for (const page of [from, to]) {
     const chat = page.getByRole('button', { name: /^Chat/ });
-    const open = await chat.evaluate(({ ariaPressed, ariaExpanded }) => ariaPressed ?? ariaExpanded);
+    const open = await chat.evaluate(
+      ({ ariaPressed, ariaExpanded }) => ariaPressed ?? ariaExpanded,
+    );
     if (open === 'false') await chat.click();
   }
   await from.getByLabel('Mensaje', { exact: true }).fill(text);

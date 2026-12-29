@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type LegalDocument } from '@/legal/document';
 import { documents } from '@/legal/legal-page';
-import { LEGAL_LINKS, legalSlug } from '@/legal/links';
+import { legalSlug, legalSlugs } from '@/legal/links';
 import { providers } from '@/legal/providers';
 import { plans } from '@/lib/plans';
 
@@ -42,8 +42,8 @@ function sources(folder: string): string[] {
 
 describe('the legal texts', () => {
   it('lists every document once, and each address opens its own', () => {
-    expect(LEGAL_LINKS.map(({ slug }) => slug).sort()).toEqual(Object.keys(documents).sort());
-    for (const { slug } of LEGAL_LINKS) {
+    expect([...legalSlugs].sort()).toEqual(Object.keys(documents).sort());
+    for (const slug of legalSlugs) {
       expect(legalSlug(`/${slug}`)).toBe(slug);
       expect(legalSlug(`/${slug.toUpperCase()}/`)).toBe(slug);
     }
@@ -53,34 +53,49 @@ describe('the legal texts', () => {
     expect(legalSlug('/')).toBeNull();
     expect(legalSlug('/ABC23')).toBeNull();
     // Five characters of the alphabet of codes would open a session.
-    for (const { slug } of LEGAL_LINKS) {
+    for (const slug of legalSlugs) {
       expect(slug).not.toMatch(/^[a-z0-9]{5}$/);
     }
   });
 
   it('only links to pages that exist', () => {
-    const places = ['/#descargas', '/#precios', ...LEGAL_LINKS.map(({ slug }) => `/${slug}`)];
+    const places = [
+      '/#descargas',
+      '/#precios',
+      '/licencias.txt',
+      ...legalSlugs.map((slug) => `/${slug}`),
+    ];
     for (const { slug, words } of all) {
       const links = words.flatMap((text) => [...text.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]));
       for (const link of links) {
-        const known = /^(mailto:\S+@\S+|https:\/\/\S+)$/.test(link ?? '') || places.includes(link ?? '');
+        const known =
+          /^(mailto:\S+@\S+|https:\/\/\S+)$/.test(link ?? '') || places.includes(link ?? '');
         expect(known, `${slug} links to ${link}`).toBe(true);
       }
     }
   });
 
   it('names everything that is kept in a browser', () => {
-    const folders = ['apps/web/src', 'apps/client-web/src', 'packages/ui/src', 'packages/webrtc/src'];
+    const folders = [
+      'apps/web/src',
+      'apps/client-web/src',
+      'packages/ui/src',
+      'packages/webrtc/src',
+    ];
     const names = new Set(
       folders
         .flatMap((folder) => sources(path.join(root, folder)))
         .filter((file) => !file.includes('/legal/'))
         .map((file) => readFileSync(file, 'utf8'))
         .filter((code) => /localStorage|sessionStorage|getDirectory\(/.test(code))
-        .flatMap((code) => [...code.matchAll(/['"`](lume-[a-z]+-?)/g)].map((match) => match[1] ?? '')),
+        .flatMap((code) =>
+          [...code.matchAll(/['"`](lume-[a-z]+-?)/g)].map((match) => match[1] ?? ''),
+        ),
     );
     expect(names.size).toBeGreaterThan(5);
-    const missing = [...names].filter((name) => !textOf('cookies').includes(name.replace(/-$/, '')));
+    const missing = [...names].filter(
+      (name) => !textOf('cookies').includes(name.replace(/-$/, '')),
+    );
     expect(missing).toEqual([]);
   });
 
@@ -96,7 +111,10 @@ describe('the legal texts', () => {
 
   it('has none of the dashes that people do not type', () => {
     for (const { slug, words } of all) {
-      expect(words.filter((text) => /[—–]/.test(text)), slug).toEqual([]);
+      expect(
+        words.filter((text) => /[—–]/.test(text)),
+        slug,
+      ).toEqual([]);
     }
   });
 });

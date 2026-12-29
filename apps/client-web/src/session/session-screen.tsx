@@ -123,7 +123,11 @@ export function SessionScreen({
                 disabled={talking === 'asking'}
                 onClick={() => (talking === 'on' ? microphone.hush() : void microphone.talk())}
               >
-                {talking === 'on' ? <Mic size={17} aria-hidden /> : <MicOff size={17} aria-hidden />}
+                {talking === 'on' ? (
+                  <Mic size={17} aria-hidden />
+                ) : (
+                  <MicOff size={17} aria-hidden />
+                )}
                 {talking === 'on' ? t('Cerrar el micrófono') : t('Hablar')}
               </button>
               <span className="text-sm text-ink-secondary" role="status">
@@ -175,7 +179,9 @@ export function SessionScreen({
 const frameWords = {
   paused: () => t('Esa ventana está tapada o minimizada. Ponla delante para que se vea.'),
   secure: () =>
-    t('Tu equipo te está preguntando algo en su pantalla protegida. Contesta tú: a distancia no se puede.'),
+    t(
+      'Tu equipo te está preguntando algo en su pantalla protegida. Contesta tú: a distancia no se puede.',
+    ),
   recovering: () => t('Recuperando la imagen…'),
 };
 
@@ -217,10 +223,10 @@ function Sharing({
       {shown ? (
         <>
           <p className="[overflow-wrap:anywhere]">
-            {rich(
-              link === 'connected' ? '{technician} está viendo: {what}' : 'Compartes: {what}',
-              { technician, what: <strong>{shown.title}</strong> },
-            )}
+            {rich(link === 'connected' ? '{technician} está viendo: {what}' : 'Compartes: {what}', {
+              technician,
+              what: <strong>{shown.title}</strong>,
+            })}
           </p>
           {frame && frame !== 'visible' && (
             <p role="status" className="font-medium">
@@ -236,9 +242,7 @@ function Sharing({
             : t('Ahora mismo no compartes nada.')}
         </p>
       )}
-      {choosing && (
-        <SourcePicker value={choice} onChange={setChoice} />
-      )}
+      {choosing && <SourcePicker value={choice} onChange={setChoice} />}
       <div className="flex flex-wrap gap-2">
         {shown && !choosing && (
           <button type="button" className="action-stop" onClick={() => session.stopShowing()}>

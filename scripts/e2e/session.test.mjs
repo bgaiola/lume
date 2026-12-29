@@ -24,9 +24,12 @@ import {
 import { startStack } from './stack.mjs';
 
 let stack, browser;
-before(async () => {
-  [stack, browser] = await Promise.all([startStack(), launch()]);
-}, { timeout: 120_000 });
+before(
+  async () => {
+    [stack, browser] = await Promise.all([startStack(), launch()]);
+  },
+  { timeout: 120_000 },
+);
 after(async () => {
   await browser?.close();
   await stack?.stop();
@@ -50,7 +53,10 @@ test('files reach the other side whole, in both directions', async () => {
   await s.panel.getByRole('button', { name: /^Archivos/ }).click();
   const [arrived] = await Promise.all([
     s.panel.waitForEvent('download'),
-    s.panel.getByRole('list', { name: 'Archivos de la sesión' }).getByRole('button', { name: 'Guardar' }).click(),
+    s.panel
+      .getByRole('list', { name: 'Archivos de la sesión' })
+      .getByRole('button', { name: 'Guardar' })
+      .click(),
   ]);
   assert.equal(arrived.suggestedFilename(), 'plano cocina.pdf');
   assert.ok(plan.equals(await readFile(await arrived.path())), 'the same bytes');
@@ -114,7 +120,7 @@ test('a capture and a recording need permission, and end up in the downloads', a
   await s.close();
 });
 
-test('the technician works on the customer\'s computer', async () => {
+test("the technician works on the customer's computer", async () => {
   const s = await meet({ desktop: true, name: 'Ana Prieto' });
   const events = s.actions;
   await s.panel.getByRole('button', { name: 'Controlar' }).click();
@@ -124,8 +130,13 @@ test('the technician works on the customer\'s computer', async () => {
 
   // A click lands where the technician sees it, whatever the size of their window.
   await s.panel.mouse.click(...(await placeOf(s.panel, 0.25, 0.25)));
-  const down = await until('the click', async () => (await events()).find(({ kind }) => kind === 'down'));
-  assert.ok(Math.abs(down.x - 0.25) < 0.004 && Math.abs(down.y - 0.25) < 0.004, JSON.stringify(down));
+  const down = await until('the click', async () =>
+    (await events()).find(({ kind }) => kind === 'down'),
+  );
+  assert.ok(
+    Math.abs(down.x - 0.25) < 0.004 && Math.abs(down.y - 0.25) < 0.004,
+    JSON.stringify(down),
+  );
 
   await s.panel.keyboard.type('Cocina señora Muñoz, 3.450 €');
   await until('the text', () =>
@@ -135,11 +146,14 @@ test('the technician works on the customer\'s computer', async () => {
   await until('the wheel', async () => (await events()).some(({ kind }) => kind === 'wheel'));
   await s.panel.keyboard.press('Control+a');
   await until('a shortcut', async () =>
-    (await events()).some(({ kind, key, modifiers }) => kind === 'press' && key === 'a' && modifiers.includes('control')),
+    (await events()).some(
+      ({ kind, key, modifiers }) =>
+        kind === 'press' && key === 'a' && modifiers.includes('control'),
+    ),
   );
   await s.panel.getByRole('button', { name: 'Teclas' }).click();
   await s.panel.getByRole('menuitem', { name: /Administrador de tareas/ }).click();
-  await until('a combination the technician\'s computer would keep', async () =>
+  await until("a combination the technician's computer would keep", async () =>
     (await events()).some(({ key, modifiers }) => key === 'Escape' && modifiers?.length === 2),
   );
 
@@ -214,7 +228,14 @@ test('the end is for both, with a rating and a record of what was allowed', asyn
   assert.equal(detail.session.rating, 5);
   assert.equal(detail.ratingComment, 'Rápido y claro.');
   const kinds = detail.events.map(({ kind }) => kind);
-  for (const kind of ['SESSION_CREATED', 'CUSTOMER_JOINED', 'SHARE_STARTED', 'RECORD_DENIED', 'SHARE_STOPPED', 'SESSION_ENDED']) {
+  for (const kind of [
+    'SESSION_CREATED',
+    'CUSTOMER_JOINED',
+    'SHARE_STARTED',
+    'RECORD_DENIED',
+    'SHARE_STOPPED',
+    'SESSION_ENDED',
+  ]) {
     assert.ok(kinds.includes(kind), `${kind} is in the record: ${kinds}`);
   }
   // The code is spent.
@@ -227,7 +248,10 @@ test('the customer can leave, come back and reload without asking for another co
   const s = await meet({ name: 'Ana Prieto' });
   await s.client.getByRole('button', { name: 'Salir' }).click();
   await s.client.getByText('Has salido de la sesión').waitFor();
-  await s.panel.getByText(/ha salido|Esperando/).first().waitFor();
+  await s.panel
+    .getByText(/ha salido|Esperando/)
+    .first()
+    .waitFor();
   await s.client.getByRole('button', { name: 'Volver a entrar' }).click();
   await s.client.getByText('Conectado con', { exact: false }).waitFor();
   await say(s.client, s.panel, 'Ya estoy otra vez');
@@ -275,8 +299,13 @@ test('a link to another session never takes the customer out of this one by itse
   await open();
   await s.client.getByRole('button', { name: 'Ir a la otra' }).click();
   await s.client.getByLabel('He pedido yo esta ayuda').waitFor();
-  assert.ok(await s.client.evaluate(() => window.testCalls.some(({ command }) => command === 'end_share')));
-  await s.panel.getByText(/ha salido|Esperando/).first().waitFor();
+  assert.ok(
+    await s.client.evaluate(() => window.testCalls.some(({ command }) => command === 'end_share')),
+  );
+  await s.panel
+    .getByText(/ha salido|Esperando/)
+    .first()
+    .waitFor();
   await other.context.close();
   await s.close();
 });
@@ -311,9 +340,54 @@ test('the customer gets help without leaving FABBRO, and no other site can frame
   await tech.page.getByRole('button', { name: 'Grabar' }).click();
   const yes = inside.getByRole('button', { name: 'Permitir', exact: true });
   await yes.waitFor();
-  assert.ok(await inSight(inside.getByText('grabe en vídeo')) && (await inSight(yes)));
+  assert.ok((await inSight(inside.getByText('grabe en vídeo'))) && (await inSight(yes)));
   await yes.click();
   await tech.page.getByRole('button', { name: 'Parar la grabación' }).waitFor();
   assert.deepEqual([...tech.page.problems, ...client.page.problems], []);
   await Promise.all([tech.context.close(), client.context.close()]);
+});
+
+test('each person reads the session in their own language', async () => {
+  const [tech, client] = await Promise.all([
+    technician(browser, stack),
+    customer(browser, stack, { locale: 'pt-BR' }),
+  ]);
+  const { joinUrl } = await openSession(tech.page, stack, 'João Almeida');
+  await client.page.goto(joinUrl);
+  await client.page.getByRole('heading', { name: 'Receber ajuda' }).waitFor();
+  assert.equal(await client.page.locator('html').getAttribute('lang'), 'pt-BR');
+  await client.page.getByLabel('Idioma').selectOption('en');
+  await client.page.getByRole('heading', { name: 'Get help' }).waitFor();
+  await client.page.getByLabel('I asked for this help').check();
+  await client.page.getByRole('button', { name: 'Join and share screen' }).click();
+  await pictureMoves(tech.page, 'between two languages');
+  await tech.page.getByRole('button', { name: 'Capturar' }).click();
+  await client.page.getByText('save pictures of what you share?').waitFor();
+  await client.page.getByRole('button', { name: 'Allow', exact: true }).click();
+  await client.page.getByText('Can save pictures').waitFor();
+  await tech.page.getByText('Captura guardada en tus descargas.').waitFor();
+  assert.deepEqual([...tech.page.problems, ...client.page.problems], []);
+  await Promise.all([tech.context.close(), client.context.close()]);
+});
+
+test('the public page has an address for each language, and Spanish is the plain one', async () => {
+  // Whoever comes to index it has a browser in English.
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  const front = `${stack.urls.client}/`;
+  await page.goto(front);
+  await page.getByRole('heading', { name: 'Recibir asistencia' }).waitFor();
+  assert.equal(await page.title(), 'Lume · Asistencia remota');
+  await page.goto(`${front}?lang=en`);
+  await page.getByRole('heading', { name: 'Get support' }).waitFor();
+  assert.equal(await page.title(), 'Lume · Remote support');
+  // What is chosen by hand is remembered, and the address goes back to the plain one.
+  await page.getByLabel('Language').selectOption('pt');
+  await page.getByRole('heading', { name: 'Receber assistência' }).waitFor();
+  assert.equal(page.url(), front);
+  // The legal texts are in the language that counts, and say so.
+  await page.getByRole('link', { name: 'Privacidade' }).click();
+  await page.getByText('Este texto só existe em espanhol').waitFor();
+  assert.equal(await page.locator('main').getAttribute('lang'), 'es');
+  await context.close();
 });

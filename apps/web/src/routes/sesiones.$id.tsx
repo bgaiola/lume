@@ -122,9 +122,17 @@ function Report({ detail }: { detail: SessionDetailResponse }): JSX.Element {
     [t('Fecha'), formatDate(session.startedAt ?? session.createdAt)],
     [t('Duración'), durationOf(session.startedAt, session.endedAt)],
     [t('Atiende'), [session.hostName, company?.name].filter(Boolean).join(', ')],
-    [t('Estado'), isOpen(session) || session.status === 'CANCELLED' ? statuses[session.status]() : ''],
+    [
+      t('Estado'),
+      isOpen(session) || session.status === 'CANCELLED' ? statuses[session.status]() : '',
+    ],
     [t('Equipo del cliente'), deviceWords(session.metadata)],
-    [t('Código'), <span key="code" className="session-code">{session.code}</span>],
+    [
+      t('Código'),
+      <span key="code" className="session-code">
+        {session.code}
+      </span>,
+    ],
     [t('Referencia'), session.externalRef],
     [
       t('Valoración'),

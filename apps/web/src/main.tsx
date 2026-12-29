@@ -1,6 +1,6 @@
 import './styles/globals.css';
 
-import { reloadWhenOutdated, Safe } from '@lume/ui';
+import { preferredLanguage, reloadWhenOutdated, Safe, speak, t } from '@lume/ui';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import React from 'react';
@@ -23,6 +23,11 @@ if (window.top !== window.self) {
 
 reloadWhenOutdated();
 keepSignedIn();
+await speak(preferredLanguage(), {
+  pt: () => import('./texts/pt.json'),
+  en: () => import('./texts/en.json'),
+});
+document.title = `Lume · ${t('Panel del técnico')}`;
 
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
