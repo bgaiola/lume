@@ -59,15 +59,16 @@ describe('the customer’s seat', () => {
     expect(rooms.take({ ...customer, socketId: 'sock-8' }).ok).toBe(true);
   });
 
-  it('passes to a new visit once its owner has gone', () => {
+  it('is kept while its owner is away, and passes to another once it is empty', () => {
     const taken = rooms.take(customer);
-    if (taken.ok) {
-      taken.seat.away = true;
+    if (!taken.ok) {
+      throw new Error('should have been seated');
     }
-    expect(rooms.take({ ...customer, owner: 'visit-b', socketId: 'sock-8' })).toMatchObject({
-      ok: true,
-      displaced: null,
-    });
+    const other = { ...customer, owner: 'visit-b', socketId: 'sock-8' };
+    taken.seat.away = true;
+    expect(rooms.take(other)).toEqual({ ok: false });
+    rooms.vacate(taken.room, taken.seat);
+    expect(rooms.take(other)).toMatchObject({ ok: true, displaced: null });
   });
 });
 

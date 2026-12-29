@@ -46,6 +46,8 @@ export const peerJoinedEventSchema = z.object({
   sessionId: cuidSchema,
   /** The other end's running copy. Absent when it is an older application. */
   instance: z.string().optional(),
+  /** Stays the same while it is the same person, whatever device or page they use. */
+  visit: z.string().optional(),
 });
 export type PeerJoinedEvent = z.infer<typeof peerJoinedEventSchema>;
 
@@ -135,6 +137,8 @@ export const SIGNALING_EVENTS = {
   sessionEnded: 'session:ended',
   sdp: 'webrtc:sdp',
   ice: 'webrtc:ice',
+  /** Asks the service to answer, to find out whether the connection still works. */
+  check: 'lume:check',
   error: 'lume:error',
 } as const;
 export type SignalingEventName = (typeof SIGNALING_EVENTS)[keyof typeof SIGNALING_EVENTS];

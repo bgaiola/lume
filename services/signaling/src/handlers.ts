@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   iceCandidateMessageSchema,
   sdpMessageSchema,
@@ -152,6 +154,12 @@ export class SessionPresence {
       return other;
     };
 
+    socket.on(SIGNALING_EVENTS.check, (answer: unknown) => {
+      if (withinBudget() && typeof answer === 'function') {
+        (answer as () => void)();
+      }
+    });
+
     socket.on(SIGNALING_EVENTS.sdp, (raw: unknown) => {
       if (!withinBudget()) {
         return;
@@ -258,6 +266,11 @@ export class SessionPresence {
       socketId: who.socketId,
       sessionId: room.sessionId,
       ...(who.instance ? { instance: who.instance } : {}),
+      // Tells the same person coming back from somebody new, and nothing else.
+      visit: createHash('sha256')
+        .update(`${room.sessionId}:${who.owner}`)
+        .digest('hex')
+        .slice(0, 16),
     };
     this.io.to(to.socketId).emit(SIGNALING_EVENTS.peerJoined, event);
   }

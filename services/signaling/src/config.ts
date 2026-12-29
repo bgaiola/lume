@@ -53,13 +53,17 @@ export function loadConfig(): SignalingConfig {
     throw new Error(`Invalid signaling environment configuration:\n${issues}`);
   }
   const env = parsed.data;
-  if (
-    env.NODE_ENV === 'production' &&
-    (env.SIGNALING_WEBHOOK_SECRET === developmentSecret || /^(replace|change)_?me/i.test(env.JWT_SECRET))
-  ) {
-    throw new Error(
-      'Invalid signaling environment configuration:\n  - SIGNALING_WEBHOOK_SECRET, JWT_SECRET: set real values in production',
+  if (env.NODE_ENV === 'production') {
+    // Anybody can read the example values in this repository. A service that
+    // started with them would accept tokens signed by anybody.
+    const unset = (['JWT_SECRET', 'SIGNALING_WEBHOOK_SECRET'] as const).filter(
+      (name) => env[name] === developmentSecret || /(replace|change)[_-]?me|^dev[_-]/i.test(env[name]),
     );
+    if (unset.length > 0) {
+      throw new Error(
+        `Invalid signaling environment configuration:\n  - ${unset.join(', ')}: still an example value`,
+      );
+    }
   }
   return {
     nodeEnv: env.NODE_ENV,

@@ -137,11 +137,11 @@ it('introduces the two people to each other and to nobody else', async () => {
     socketId: customer.socket.id,
     sessionId: session,
     instance: 'client-copy-1',
+    visit: expect.stringMatching(/^[0-9a-f]{16}$/) as string,
   });
-  expect(await customer.next(SIGNALING_EVENTS.peerJoined)).toMatchObject({
-    role: 'host',
-    socketId: technician.socket.id,
-  });
+  const host = await customer.next(SIGNALING_EVENTS.peerJoined);
+  expect(host).toMatchObject({ role: 'host', socketId: technician.socket.id });
+  expect(JSON.stringify(host)).not.toContain(technicianId);
 });
 
 it('relays negotiation only across the table and stamps who sent it', async () => {
@@ -167,11 +167,11 @@ it('relays negotiation only across the table and stamps who sent it', async () =
 it('keeps the seat of somebody whose connection drops, and announces the return', async () => {
   const technician = join('host');
   const customer = join('client');
-  await technician.next(SIGNALING_EVENTS.peerJoined);
+  const { visit } = await technician.next(SIGNALING_EVENTS.peerJoined);
   cut(customer);
   expect(await technician.next(SIGNALING_EVENTS.peerAway)).toMatchObject({ role: 'client' });
   const back = await technician.next(SIGNALING_EVENTS.peerJoined);
-  expect(back).toMatchObject({ instance: 'client-copy-1', socketId: customer.socket.id });
+  expect(back).toMatchObject({ instance: 'client-copy-1', socketId: customer.socket.id, visit });
   await wait(graceMs * 1.5);
   expect(technician.heard.map((h) => h.event)).not.toContain(SIGNALING_EVENTS.peerLeft);
   expect(reportEnded).not.toHaveBeenCalled();
@@ -233,18 +233,22 @@ it('closes the session when both have vanished for long enough', async () => {
   expect(await late.next('connect_error')).toEqual({ code: 'SESSION_ENDED' });
 });
 
-it('refuses a second customer while the first is there, and lets them in afterwards', async () => {
+it('keeps strangers out, also while the customer is away, and lets them in afterwards', async () => {
+  const technician = join('host');
   const customer = join('client', { reconnection: false });
-  await connected(customer);
-  const other = token('client', { participant: 'participant-two' });
-  const second = join('client', { as: other, instance: 'client-copy-2' });
-  expect(await second.next(SIGNALING_EVENTS.error)).toMatchObject({ code: 'SESSION_FULL' });
+  const first = await technician.next(SIGNALING_EVENTS.peerJoined);
+  const as = token('client', { participant: 'participant-two' });
+  const present = join('client', { as, instance: 'client-copy-2' });
+  expect(await present.next(SIGNALING_EVENTS.error)).toMatchObject({ code: 'SESSION_FULL' });
   cut(customer);
-  await wait(60);
-  const third = join('client', { as: other, instance: 'client-copy-3' });
-  await connected(third);
-  await wait(80);
-  expect(third.heard).toEqual([]);
+  await technician.next(SIGNALING_EVENTS.peerAway);
+  const absent = join('client', { as, instance: 'client-copy-3' });
+  expect(await absent.next(SIGNALING_EVENTS.error)).toMatchObject({ code: 'SESSION_FULL' });
+  await technician.next(SIGNALING_EVENTS.peerLeft);
+  join('client', { as, instance: 'client-copy-4' });
+  const second = await technician.next(SIGNALING_EVENTS.peerJoined);
+  // The technician is told that this is not the person who was here before.
+  expect(second.visit).not.toBe(first.visit);
 });
 
 it('lets the same customer in again even if the server has not noticed the drop', async () => {
@@ -318,6 +322,14 @@ it('cuts off somebody who floods the relay', async () => {
   }
   await customer.next('disconnect');
   expect(technician.heard.filter((h) => h.event === SIGNALING_EVENTS.ice).length).toBeLessThanOrEqual(400);
+});
+
+it('answers when a client asks whether the connection is alive', async () => {
+  const technician = join('host');
+  await connected(technician);
+  await technician.socket.timeout(500).emitWithAck(SIGNALING_EVENTS.check);
+  technician.socket.emit(SIGNALING_EVENTS.check, 'not a function');
+  await technician.socket.timeout(500).emitWithAck(SIGNALING_EVENTS.check);
 });
 
 it('answers the health check and nothing else', async () => {

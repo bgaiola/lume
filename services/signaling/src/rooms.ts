@@ -52,15 +52,14 @@ export class RoomRegistry {
   /**
    * Sit somebody down, or refuse when the seat is somebody else's.
    *
-   * The technician's seat is reserved for whoever owns the session. A
-   * customer's can pass to a new visitor only while its owner is away: that is
-   * the same person opening the link again after closing the browser.
+   * A seat being kept is as taken as an occupied one. Otherwise, whoever knows
+   * the code could sit in for a customer whose Wi-Fi has just dropped.
    */
   take(arrival: Arrival): SeatResult {
     const { role, sessionId, owner, instance, socketId } = arrival;
     let room = this.rooms.get(sessionId);
     const current = room?.[role] ?? null;
-    if (current && current.owner !== owner && (role === 'host' || !current.away)) {
+    if (current && current.owner !== owner) {
       return { ok: false };
     }
     if (!room) {

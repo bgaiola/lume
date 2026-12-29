@@ -6,7 +6,7 @@ import { z } from 'zod';
  * The person who receives always decides. Nothing is written before they say
  * yes, and the sender only ever picks files by hand. One file travels at a
  * time per direction: control messages are JSON, everything binary on the
- * channel is the next piece of the file that was accepted last.
+ * channel is the next piece of the file that was started last.
  */
 export const filesChannel = 'lume.files.v1';
 
@@ -35,6 +35,8 @@ export const fileMessage = z.discriminatedUnion('type', [
     mark: z.string().max(80),
   }),
   z.object({ type: z.literal('file-accept'), id, offset: bytes }),
+  /** Everything binary after this belongs to this file, and nothing before it does. */
+  z.object({ type: z.literal('file-start'), id, offset: bytes }),
   z.object({ type: z.literal('file-reject'), id }),
   z.object({ type: z.literal('file-ack'), id, received: bytes }),
   z.object({ type: z.literal('file-end'), id }),

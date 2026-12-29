@@ -58,7 +58,11 @@ const features = z
   )
   .optional();
 
-const captureFrameState = z.enum(['visible', 'paused', 'recovering']);
+/**
+ * `paused`: the chosen window is covered. `recovering`: the picture stopped.
+ * `secure`: the system is asking the customer something on a protected screen.
+ */
+const captureFrameState = z.enum(['visible', 'paused', 'recovering', 'secure']);
 export type CaptureFrameState = z.infer<typeof captureFrameState>;
 
 /** What the customer is showing. */
