@@ -32,6 +32,8 @@ type RefusalCode = SignalingErrorEvent['code'];
 type SignalingLinkEvents = {
   /** Connected, for the first time or again. */
   up: undefined;
+  /** The place in the session is theirs. */
+  seated: undefined;
   /** The connection dropped. It is already being made again. */
   down: undefined;
   joined: PeerJoinedEvent;
@@ -105,7 +107,11 @@ export class SignalingLink extends TypedEmitter<SignalingLinkEvents> {
     });
     this.socket = socket;
 
-    socket.on('connect', () => this.emit('up', undefined));
+    socket.on('connect', () => {
+      this.emit('up', undefined);
+      // The service only answers to whoever it has let in.
+      socket.emit(SIGNALING_EVENTS.check, () => this.emit('seated', undefined));
+    });
     socket.on('disconnect', (reason) => {
       socket.sendBuffer = [];
       this.emit('down', undefined);

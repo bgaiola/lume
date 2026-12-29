@@ -38,7 +38,7 @@ export class AuthService {
    * goes through the same steps and only the message is missing, so the
    * answer does not tell who is here.
    */
-  async requestAccess({ email }: RequestMagicLinkRequest): Promise<void> {
+  async requestAccess({ email, language }: RequestMagicLinkRequest): Promise<void> {
     const byInvitation = this.config.get('signupMode', { infer: true }) === 'invite';
     const welcome = !byInvitation || (await this.isExpected(this.prisma, email));
 
@@ -63,7 +63,7 @@ export class AuthService {
     url.searchParams.set('token', token);
     const minutes = Math.round((link.expiresAt.getTime() - Date.now()) / 60_000);
     const delivery = this.email
-      .sendAccess({ to: email, url: url.toString(), code, minutes })
+      .sendAccess({ to: email, language, url: url.toString(), code, minutes })
       .catch(async (error: unknown) => {
         // What never arrived does not count against asking again.
         await this.prisma.emailLoginCode.deleteMany({ where: { digest: link.digest } });

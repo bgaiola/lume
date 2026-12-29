@@ -53,7 +53,7 @@ export class InvitationsService {
    */
   async create(
     user: AuthenticatedUser,
-    { email, role }: CreateInvitationRequest,
+    { email, role, language }: CreateInvitationRequest,
   ): Promise<Invitation> {
     const token = newSecret();
     const { invitation, organizationName } = await this.team.change(
@@ -68,7 +68,7 @@ export class InvitationsService {
         });
         if ((await tx.invitation.count({ where: { organizationId } })) >= mostWaiting) {
           throw new ConflictException(
-            `Ya tienes ${mostWaiting} invitaciones sin responder. Retira alguna antes de enviar otra.`,
+            'Hay demasiadas invitaciones sin responder. Retira alguna antes de enviar otra.',
           );
         }
         const { organization, ...created } = await tx.invitation.create({
@@ -90,9 +90,10 @@ export class InvitationsService {
       const panel = this.config.get('lumePublicUrl', { infer: true }).replace(/\/$/, '');
       await this.email.sendInvitation({
         to: email,
+        language,
         url: `${panel}/invitacion/${token}`,
-        organizationName,
-        invitedBy: nameOf(user),
+        company: organizationName,
+        inviter: nameOf(user),
         days: validDays,
       });
     } catch (error) {

@@ -61,6 +61,27 @@ export class SessionAccessService {
     return session;
   }
 
+  /**
+   * To say what the technician did in it: whoever gives it, or gave it until a
+   * moment ago. What they were doing when they handed it over ends then.
+   */
+  async toReport(who: Attendant, key: SessionKey): Promise<{ id: string; until?: Date }> {
+    const session = await this.toRead(who, key);
+    const handedOver =
+      who.kind === 'person' &&
+      !gives(who, session) &&
+      (await this.prisma.sessionEvent.findFirst({
+        where: {
+          sessionId: session.id,
+          kind: 'HANDED_OVER',
+          detail: { path: ['from'], equals: who.user.id },
+          at: { gt: new Date(Date.now() - lateReportMs) },
+        },
+        orderBy: { seq: 'desc' },
+      }));
+    return handedOver ? { id: session.id, until: handedOver.at } : this.toHost(who, key);
+  }
+
   /** To be in it and speak for the technician: only whoever gives it. */
   async toHost(who: Attendant, key: SessionKey): Promise<SessionRow> {
     const session = await this.toRead(who, key);
@@ -70,6 +91,9 @@ export class SessionAccessService {
     return session;
   }
 }
+
+/** How long after handing a session over its last moments can still arrive. */
+const lateReportMs = 10 * 60_000;
 
 const gives = (who: Attendant, { hostUserId }: Session): boolean =>
   hostUserId === (who.kind === 'link' ? who.hostUserId : who.user.id);

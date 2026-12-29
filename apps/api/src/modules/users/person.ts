@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { type AuthenticatedUser } from '@lume/protocol';
+import { erasedAccountName, type AuthenticatedUser } from '@lume/protocol';
 import { type User } from '@prisma/client';
 
 /**
@@ -29,7 +29,7 @@ export function nameOf(user: Pick<User, 'name' | 'email'>): string {
 }
 
 /** In place of somebody who has erased their account. */
-export const nobody = { name: 'Cuenta eliminada', email: '' };
+export const nobody = { name: erasedAccountName, email: '' };
 
 /** An address that cannot exist, for the row that sessions given for a company still need. */
 export const addressOfNobody = (id: string): string => `deleted-${id}@lume.invalid`;

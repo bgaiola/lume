@@ -78,7 +78,8 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
   private presence: LumePresence = 'absent';
   /** Who that is about. Somebody else may be there after a cut. */
   private visit: string | null = null;
-  private reached = false;
+  /** Whether the service has ever let this end in. */
+  private seated = false;
   private steps: Promise<void> = Promise.resolve();
   private held: RTCIceCandidateInit[] = [];
 
@@ -93,8 +94,9 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
       token: options.token,
       sessionCode: options.sessionCode,
     });
-    this.link.on('up', () => {
-      this.reached = true;
+    this.link.on('up', () => this.refresh());
+    this.link.on('seated', () => {
+      this.seated = true;
       this.refresh();
     });
     this.link.on('down', () => this.refresh());
@@ -246,7 +248,7 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
     if (this.flowing) {
       return 'connected';
     }
-    if (!this.reached) {
+    if (!this.seated) {
       return 'signaling-connecting';
     }
     if (this.presence === 'absent' || this.presence === 'changing') {
@@ -256,6 +258,8 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
   }
 
   private setPresence(presence: LumePresence): void {
+    // The service only talks about the other person to whoever is in.
+    this.seated = true;
     const visit = this.other?.visit ?? null;
     if (this.presence !== presence || this.visit !== visit) {
       this.presence = presence;

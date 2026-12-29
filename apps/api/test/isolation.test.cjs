@@ -76,6 +76,14 @@ const routes = {
     foreign: 404,
   },
   'POST /v1/sessions/:key/end': { by: ['person', 'technician'], names: 'session', foreign: 404 },
+  // A link is for being in the session. Deciding who attends it takes an account.
+  'GET /v1/sessions/:key/hand-over': { by: ['person'], names: 'session', foreign: 404 },
+  'POST /v1/sessions/:key/hand-over': {
+    by: ['person'],
+    names: 'session',
+    foreign: 404,
+    body: { userId: 'clh1234567890abcdefghijkl' },
+  },
   'POST /v1/sessions/:key/events': {
     by: ['person', 'technician', 'customer'],
     names: 'session',

@@ -17,7 +17,7 @@ import { AppShell } from '@/components/layout/app-shell';
 import { NewSession } from '@/components/new-session';
 import { accountRequest, requireAccount } from '@/lib/account';
 import { Problem } from '@/panel/problem';
-import { durationOf, minutesWords, outcomes, statuses } from '@/panel/words';
+import { durationOf, minutesWords, outcomes, personWords, statuses } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
 /** What is being looked for is in the address, so going back finds it as it was. */
@@ -75,7 +75,9 @@ function OpenSessions(): JSX.Element | null {
                 <span className={session.status === 'ACTIVE' ? 'font-semibold text-primary' : ''}>
                   {statuses[session.status]()}
                 </span>
-                {isMine(session) ? '' : ` · ${t('Atiende {name}', { name: session.hostName })}`}
+                {isMine(session)
+                  ? ''
+                  : ` · ${t('Atiende {name}', { name: personWords(session.hostName) })}`}
               </p>
             </div>
             <span className="session-code">{session.code}</span>
@@ -188,7 +190,9 @@ function PastSession({
       <span className="past-when">
         <time dateTime={session.createdAt}>{formatDate(session.createdAt)}</time>
         <span>
-          {[team && session.hostName, durationOf(startedAt, endedAt)].filter(Boolean).join(' · ')}
+          {[team && personWords(session.hostName), durationOf(startedAt, endedAt)]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
       </span>
       <span className="past-outcome" data-outcome={outcome ?? undefined}>

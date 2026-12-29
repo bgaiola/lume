@@ -1,4 +1,4 @@
-import { type SessionEndedEvent } from '@lume/protocol';
+import { type SessionEndedEvent, type SessionHandedOver } from '@lume/protocol';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -20,17 +20,30 @@ export class SignalingService {
    * Cuts whoever is still in a session. It never fails: the session is over
    * in the history already, and nobody can enter it again.
    */
-  async end(sessionId: string, reason: SessionEndedEvent['reason']): Promise<void> {
+  end(sessionId: string, reason: SessionEndedEvent['reason']): Promise<void> {
+    return this.tell(sessionId, 'end', { reason });
+  }
+
+  /**
+   * Takes the seat of whoever attended a session, for somebody else. It never
+   * fails either: whoever attends it now enters with a later token, and that
+   * says the same.
+   */
+  handOver(sessionId: string, change: SessionHandedOver): Promise<void> {
+    return this.tell(sessionId, 'hand-over', change);
+  }
+
+  private async tell(sessionId: string, order: 'end' | 'hand-over', body: object): Promise<void> {
     let failure: unknown;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
-        const response = await fetch(this.url(`/internal/sessions/${sessionId}/end`), {
+        const response = await fetch(this.url(`/internal/sessions/${sessionId}/${order}`), {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
             'x-lume-signaling-secret': this.config.get('signalingWebhookSecret', { infer: true }),
           },
-          body: JSON.stringify({ reason }),
+          body: JSON.stringify(body),
           signal: AbortSignal.timeout(attemptLimitMs),
         });
         await response.body?.cancel();
@@ -45,7 +58,7 @@ export class SignalingService {
         failure = String(error);
       }
     }
-    this.log.error({ sessionId, failure }, 'signaling was not told that a session ended');
+    this.log.error({ sessionId, order, failure }, 'signaling was not told about a session');
   }
 
   async isUp(): Promise<boolean> {

@@ -1,14 +1,6 @@
-/** What a message says, once. Both of its versions are written from here. */
-export interface Message {
-  subject: string;
-  title: string;
-  paragraphs: string[];
-  /** Something to copy by hand, shown large. */
-  code?: string;
-  button: { label: string; url: string };
-  /** Small print. */
-  note: string;
-}
+import { type Language } from '@lume/protocol';
+
+import { type Message } from './messages';
 
 const font = 'font-family: Arial, Helvetica, sans-serif; color: #1a1c1b;';
 const table = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
@@ -17,11 +9,14 @@ const table = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
  * The one look of every message we send. Tables and inline styles, because
  * Outlook draws with Word and understands little else.
  */
-export function renderHtml({ title, paragraphs, code, button, note }: Message): string {
+export function renderHtml(
+  { title, paragraphs, code, button, note }: Message,
+  language: Language,
+): string {
   const row = (style: string, content: string): string =>
     `<tr><td style="${font} ${style}">${content}</td></tr>`;
   return `<!doctype html>
-<html lang="es">
+<html lang="${language}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width">

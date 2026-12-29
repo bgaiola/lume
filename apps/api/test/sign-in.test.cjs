@@ -244,13 +244,13 @@ test('everybody sees where they are signed in and can close any of it', async ()
   });
   const list = await devices(here.token);
   assert.deepEqual(list.map(({ description, current }) => [description, current]).sort(), [
-    ['Chrome en Windows', true],
-    ['Firefox en Mac', false],
-    ['Lume en Windows', false],
+    ['Chrome · Windows', true],
+    ['Firefox · Mac', false],
+    ['Lume · Windows', false],
   ]);
 
   const stranger = await api.signIn();
-  const mac = list.find(({ description }) => description === 'Firefox en Mac');
+  const mac = list.find(({ description }) => description === 'Firefox · Mac');
   await api.delete(`/auth/devices/${mac.id}`, { token: stranger.token, status: 404 });
   await me(there.token);
   await api.delete(`/auth/devices/${mac.id}`, { token: here.token, status: 204 });

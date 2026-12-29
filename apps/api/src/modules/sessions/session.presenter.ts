@@ -7,7 +7,7 @@ import {
 } from '@lume/protocol';
 import { type Prisma } from '@prisma/client';
 
-import { nameOf } from '../users/person';
+import { nameOf, nobody } from '../users/person';
 
 /** What has to be read with a session to be able to show it. */
 export const withHost = { hostUser: { select: { name: true, email: true } } } as const;
@@ -53,7 +53,28 @@ export function toSession(row: SessionRow): Session {
   };
 }
 
-export function toSessionDetail(row: SessionTimelineRow): SessionDetailResponse {
+/** Who a session passed from, to and through. Its record keeps their ids. */
+const roles = ['from', 'to', 'by'] as const;
+export type Handover = { from: string; to: string; by?: string };
+
+export function whoIsNamedIn(rows: SessionTimelineRow[]): string[] {
+  const named = rows
+    .flatMap(({ events }) => events)
+    .filter(({ kind }) => kind === 'HANDED_OVER')
+    .flatMap(({ detail }) => roles.map((role) => (detail as Handover)[role]));
+  return [...new Set(named)].filter((id) => id !== undefined);
+}
+
+function withNames(detail: Handover, names: ReadonlyMap<string, string>): SessionEventDetail {
+  return Object.fromEntries(
+    Object.entries(detail).map(([role, id]) => [role, names.get(id) ?? nobody.name]),
+  );
+}
+
+export function toSessionDetail(
+  row: SessionTimelineRow,
+  names: ReadonlyMap<string, string>,
+): SessionDetailResponse {
   return {
     session: toSession(row),
     notes: row.notes,
@@ -63,7 +84,10 @@ export function toSessionDetail(row: SessionTimelineRow): SessionDetailResponse 
       at: at.toISOString(),
       actor,
       kind,
-      detail: detail as SessionEventDetail | null,
+      detail:
+        kind === 'HANDED_OVER'
+          ? withNames(detail as Handover, names)
+          : (detail as SessionEventDetail | null),
     })),
   };
 }

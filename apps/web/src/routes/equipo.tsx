@@ -7,7 +7,7 @@ import {
   type Member,
   type OrganizationRole,
 } from '@lume/protocol';
-import { formatDate, rich, t } from '@lume/ui';
+import { formatDate, language, rich, t } from '@lume/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute } from '@tanstack/react-router';
 import { useId, useState } from 'react';
@@ -20,7 +20,7 @@ import { Ask } from '@/panel/ask';
 import { DownloadData } from '@/panel/download-data';
 import { refreshMe } from '@/panel/me';
 import { Problem } from '@/panel/problem';
-import { membersKey, useMembers } from '@/panel/team';
+import { membersKey, useApiKeys, useMembers } from '@/panel/team';
 import { useCompany } from '@/panel/use-company';
 import { problemWords, roles } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
@@ -253,10 +253,27 @@ function Person({
                 'Dejará de tener acceso ahora mismo, y se cerrarán las sesiones que tenga abiertas. Lo que ha atendido se queda en el historial de la empresa.',
               )}
             </p>
+            <KeysLeft by={member.id} />
           </Ask>
         )
       )}
     </li>
+  );
+}
+
+/** A key goes on working without whoever made it, and they may have kept it. */
+function KeysLeft({ by }: { by: string }): JSX.Element | null {
+  const theirs = useApiKeys().data?.apiKeys.filter(({ createdById }) => createdById === by) ?? [];
+  if (theirs.length === 0) {
+    return null;
+  }
+  return (
+    <p className="text-ink">
+      {t(
+        'Creó claves para otros programas, y seguirán funcionando: {names}. Si puede conocerlas, elimínalas en Ajustes y crea otras.',
+        { names: theirs.map(({ name }) => name).join(', ') },
+      )}
+    </p>
   );
 }
 
@@ -326,7 +343,11 @@ function Invitations(): JSX.Element {
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          const parsed = createInvitationRequestSchema.safeParse({ email, role });
+          const parsed = createInvitationRequestSchema.safeParse({
+            email,
+            role,
+            language: language(),
+          });
           setWrong(!parsed.success);
           if (parsed.success && !invite.isPending) {
             invite.mutate(parsed.data);

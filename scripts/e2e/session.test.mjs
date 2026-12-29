@@ -301,11 +301,21 @@ test('after turning the computer off and on, the session is one click away', asy
 test('nobody else gets into a session in use', async () => {
   const s = await meet({ name: 'Ana Prieto' });
   const stranger = await customer(browser, stack);
+  let [asked, tried] = [0, 0];
+  stranger.page.on('request', (request) => {
+    asked += Number(request.method() === 'POST' && request.url().endsWith('/join'));
+  });
+  stranger.page.on('websocket', () => (tried += 1));
   await stranger.page.goto(`${stack.urls.client}/${s.code}`);
   await stranger.page.getByLabel('He pedido yo esta ayuda').check();
   await stranger.page.getByRole('button', { name: 'Entrar sin compartir' }).click();
-  await stranger.page.getByText('ya está abierta en otro sitio').waitFor();
+  const taken = stranger.page.getByText('ya está abierta en otro sitio');
+  await taken.waitFor();
   await pictureMoves(s.panel, 'with a stranger at the door');
+  // It goes on looking, with the place it was given: the service allows few entries a minute.
+  await until('a second look', () => tried >= 3, 15_000);
+  assert.equal(asked, 1);
+  assert.ok(await taken.isVisible());
   // When the first one leaves, the other gets in by itself.
   await s.client.getByRole('button', { name: 'Salir' }).click();
   await stranger.page.getByText('Conectado con', { exact: false }).waitFor();

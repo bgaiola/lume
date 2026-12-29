@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { cuidSchema, sessionCodeSchema } from './common';
+import { cuidSchema, isoDateStringSchema, sessionCodeSchema } from './common';
 
 /**
  * Wire-level contracts for the Socket.io signaling service.
@@ -80,8 +80,8 @@ export const sessionEndedEventSchema = z.object({
 });
 export type SessionEndedEvent = z.infer<typeof sessionEndedEventSchema>;
 
-/** What the API tells the service when somebody else attends a session from now on. */
-export const sessionHandedOverSchema = z.object({ to: cuidSchema });
+/** What the API tells the service when somebody else attends a session, and since when. */
+export const sessionHandedOverSchema = z.object({ to: cuidSchema, at: isoDateStringSchema });
 export type SessionHandedOver = z.infer<typeof sessionHandedOverSchema>;
 
 export const signalingErrorEventSchema = z.object({

@@ -149,6 +149,7 @@ describe('the customer’s end', () => {
     client.on('stateChange', ({ state }) => states.push(state));
     client.connect();
     link.hear('up');
+    link.hear('seated');
     link.hear('joined', other('host', 'panel-1'));
     await flush();
     answer(link);
@@ -314,6 +315,8 @@ describe('the customer’s end', () => {
     client.on('disconnect', ends);
     client.connect();
     FakeLink.last.hear('up');
+    expect(client.currentState, 'nobody has let them in yet').toBe('signaling-connecting');
+    FakeLink.last.hear('seated');
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(ends).not.toHaveBeenCalled();
     expect(client.currentState).toBe('awaiting-peer');

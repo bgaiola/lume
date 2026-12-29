@@ -11,6 +11,10 @@ export const cuidSchema = z
 /** Email address (lowercased on parse for normalization). */
 export const emailSchema = z.string().trim().toLowerCase().email('expected a valid email address');
 
+/** The languages Lume speaks to people. */
+export const languageSchema = z.enum(['es', 'pt', 'en']);
+export type Language = z.infer<typeof languageSchema>;
+
 /** ISO-8601 date string (used for transport instead of Date). */
 export const isoDateStringSchema = z
   .string()

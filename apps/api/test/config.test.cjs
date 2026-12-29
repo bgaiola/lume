@@ -112,7 +112,7 @@ test('signaling is reached at its public address unless told otherwise', () => {
 
 test('messages leave with our name unless told otherwise', () => {
   const { emailFrom, emailReplyTo } = load(production());
-  assert.deepEqual([emailFrom, emailReplyTo], ['Lume <acceso@lumeapp.es>', 'soporte@lumeapp.es']);
+  assert.deepEqual([emailFrom, emailReplyTo], ['Lume <acceso@lumeapp.es>', 'info@prosolid3d.com']);
 });
 
 test('the process itself stops, and its log says why without saying the secret', async () => {

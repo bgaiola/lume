@@ -1,14 +1,14 @@
 import {
+  type HandOverPeopleResponse,
   type HandOverSessionRequest,
   type Session,
   type SessionDetailResponse,
 } from '@lume/protocol';
 import { t } from '@lume/ui';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserRoundCheck } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 
-import { useMembers } from './team';
 import { problemWords } from './words';
 
 import {
@@ -39,14 +39,17 @@ export function HandOver({
   const cache = useQueryClient();
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState<string | null>(null);
-  const { data } = useMembers({ enabled: session.organizationId !== null, staleTime: 60_000 });
+  const path = `/sessions/${session.id}/hand-over`;
+  const { data } = useQuery({
+    queryKey: ['sessions', 'hand-over', session.id, session.hostUserId],
+    queryFn: () => accountRequest<HandOverPeopleResponse>(path),
+    enabled: session.organizationId !== null,
+    staleTime: 60_000,
+  });
   const pass = useMutation({
     mutationFn: (userId: string) => {
       const body: HandOverSessionRequest = { userId };
-      return accountRequest<SessionDetailResponse>(`/sessions/${session.id}/hand-over`, {
-        method: 'POST',
-        body,
-      });
+      return accountRequest<SessionDetailResponse>(path, { method: 'POST', body });
     },
     onSuccess: async ({ session: { hostName } }) => {
       setOpen(false);
@@ -54,8 +57,8 @@ export function HandOver({
       await cache.invalidateQueries({ queryKey: ['sessions'] });
     },
   });
-  const others = data?.members.filter((member) => member.id !== session.hostUserId) ?? [];
-  if (session.organizationId === null || others.length === 0) {
+  const others = data?.people ?? [];
+  if (others.length === 0) {
     return null;
   }
   return (
@@ -103,8 +106,8 @@ export function HandOver({
                   onChange={() => setTo(userId)}
                 />
                 <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {name ?? email}
-                  {name && <span className="block text-sm text-ink-secondary">{email}</span>}
+                  {name}
+                  <span className="block text-sm text-ink-secondary">{email}</span>
                 </span>
               </label>
             ))}

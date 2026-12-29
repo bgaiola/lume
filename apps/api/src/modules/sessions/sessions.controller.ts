@@ -1,6 +1,7 @@
 import {
   createSessionRequestSchema,
   cuidSchema,
+  handOverSessionRequestSchema,
   joinSessionRequestSchema,
   listSessionsQuerySchema,
   rateSessionRequestSchema,
@@ -11,6 +12,8 @@ import {
   type AuthenticatedUser,
   type CreateSessionRequest,
   type CreateSessionResponse,
+  type HandOverPeopleResponse,
+  type HandOverSessionRequest,
   type HostTokenResponse,
   type JoinSessionRequest,
   type JoinSessionResponse,
@@ -56,6 +59,7 @@ import { TokensService } from '../auth/tokens.service';
 import { SessionAccessService } from './session-access.service';
 import { SessionEndingService } from './session-ending.service';
 import { SessionEventsService } from './session-events.service';
+import { SessionHandoverService } from './session-handover.service';
 import { SessionHistoryService } from './session-history.service';
 import { SessionKeyPipe, type SessionKey } from './session-key';
 import { toSession } from './session.presenter';
@@ -74,6 +78,7 @@ export class SessionsController {
     private readonly history: SessionHistoryService,
     private readonly events: SessionEventsService,
     private readonly ending: SessionEndingService,
+    private readonly handover: SessionHandoverService,
     private readonly tokens: TokensService,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
@@ -163,6 +168,28 @@ export class SessionsController {
     return this.sessions.enterAsHost(session);
   }
 
+  /** Who could go on with it. Deciding that takes an account: a link is only for being there. */
+  @Get(':key/hand-over')
+  @UseGuards(AuthGuard)
+  whoCanGoOn(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('key', SessionKeyPipe) key: SessionKey,
+  ): Promise<HandOverPeopleResponse> {
+    return this.handover.people(user, key);
+  }
+
+  @Post(':key/hand-over')
+  @UseGuards(AuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async handOver(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('key', SessionKeyPipe) key: SessionKey,
+    @Body(new ZodValidationPipe(handOverSessionRequestSchema)) { userId }: HandOverSessionRequest,
+  ): Promise<SessionDetailResponse> {
+    await this.handover.handOver(user, key, userId);
+    return this.history.detail({ kind: 'person', user, signInId: '' }, key);
+  }
+
   // Both ends report in bursts.
   @Post(':key/events')
   @ForWholeOffice()
@@ -178,8 +205,8 @@ export class SessionsController {
     if (caller.kind === 'customer') {
       return { accepted: await this.events.report(caller.sessionId, 'CUSTOMER', events) };
     }
-    const { id } = await this.access.toHost(caller, key);
-    return { accepted: await this.events.report(id, 'TECHNICIAN', events) };
+    const { id, until } = await this.access.toReport(caller, key);
+    return { accepted: await this.events.report(id, 'TECHNICIAN', events, until) };
   }
 
   /* ---------------------------- Internal ---------------------------------- */

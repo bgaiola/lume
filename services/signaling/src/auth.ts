@@ -20,6 +20,8 @@ export interface AuthenticatedPeer {
   owner: string;
   /** This running copy of the app, or null when it is an older version. */
   instance: string | null;
+  /** When the API gave them this token, in seconds of its own clock. */
+  issuedAt: number;
 }
 
 export class SignalingAuthError extends Error {
@@ -58,7 +60,7 @@ export function authenticatePeer(rawAuth: unknown, jwtSecret: string): Authentic
   }
   const auth: SignalingAuth = parsedAuth.data;
 
-  let raw: unknown;
+  let raw: jwt.JwtPayload | string;
   try {
     raw = jwt.verify(auth.token, jwtSecret, { algorithms: ['HS256'] });
   } catch (e) {
@@ -67,6 +69,8 @@ export function authenticatePeer(rawAuth: unknown, jwtSecret: string): Authentic
       'INVALID_TOKEN',
     );
   }
+
+  const issuedAt = (typeof raw === 'object' && raw.iat) || 0;
 
   if (auth.role === 'host') {
     const parsed = sessionHostTokenPayloadSchema.safeParse(raw);
@@ -86,6 +90,7 @@ export function authenticatePeer(rawAuth: unknown, jwtSecret: string): Authentic
       sessionCode: payload.sessionCode,
       owner: payload.sub,
       instance: auth.instance ?? null,
+      issuedAt,
     };
   }
 
@@ -107,5 +112,6 @@ export function authenticatePeer(rawAuth: unknown, jwtSecret: string): Authentic
     // Without a participant in the token, each token is a visit of its own.
     owner: payload.participant ?? createHash('sha256').update(auth.token).digest('hex'),
     instance: auth.instance ?? null,
+    issuedAt,
   };
 }

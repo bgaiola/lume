@@ -54,7 +54,7 @@ export function sentencesOf(project, speaks = (name) => spoken.has(name)) {
       } else if (ts.isConditionalExpression(node)) {
         collect(node.whenTrue);
         collect(node.whenFalse);
-      } else if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) {
+      } else if (!ts.isIdentifier(node) && !ts.isAccessExpression(node)) {
         // A name stands for something that went through `later`. Anything else was put together here.
         loose.push(`${place(node)} ${node.getText()}`);
       }

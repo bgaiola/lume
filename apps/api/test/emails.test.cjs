@@ -17,7 +17,7 @@ before(async () => {
 after(() => api.stop());
 
 /** What every message has to respect. */
-function review(message, to) {
+function review(message, to, language = 'es') {
   assert.deepEqual([message.from, message.to], ['Lume <acceso@lumeapp.es>', to]);
   assert.equal(message.reply_to, 'soporte@lumeapp.es');
   const { html, text, subject } = message;
@@ -30,7 +30,7 @@ function review(message, to) {
   for (const colour of ['#f6f5f3', '#ffffff', '#d9d7d2', '#1a1c1b', '#b9ff66']) {
     assert.ok(html.includes(colour), `the colour ${colour} of the brand`);
   }
-  assert.match(html, /<html lang="es"/);
+  assert.ok(html.includes(`<html lang="${language}"`));
   assert.match(html, />\s*Lume\s*</);
   const tables = html.match(/<table[^>]*>/g);
   assert.ok(tables.length > 1 && tables.every((table) => table.includes('role="presentation"')));
@@ -68,6 +68,56 @@ test('the access message', async () => {
   assert.match(message.text, new RegExp(`código de acceso es ${code}`));
   assert.match(message.text, /15 minutos/);
   assert.doesNotMatch(message.text, /<|&amp;/, 'the text version is only text');
+});
+
+test('each message in the language of whoever asks for it', async () => {
+  const owner = await api.company('Ruiz');
+  const words = {
+    pt: [/^Seu código e link/, /código de acesso é \d{6}.*15 minutos/s, /equipe no Lume/, /7 dias/],
+    en: [/^Your code and link/, /code is \d{6}.*15 minutes/s, /its team on Lume/, /7 days/],
+  };
+  for (const [language, [subject, text, invited, valid]] of Object.entries(words)) {
+    const email = newEmail();
+    await api.post('/auth/magic-link', {
+      body: { email, language },
+      schema: requestMagicLinkResponseSchema,
+    });
+    await api.post('/organizations/me/invitations', {
+      token: owner.token,
+      body: { email, language },
+      status: 201,
+      schema: invitationSchema,
+    });
+    const [access, invitation] = api.mail.to(email);
+    for (const message of [access, invitation]) {
+      review(message, email, language);
+      assert.doesNotMatch(message.text, /\b(correo|enlace|caduca\w*|invitación|botón para)\b/);
+    }
+    assert.match(access.subject, subject);
+    assert.match(access.text, text);
+    assert.match(invitation.subject, invited);
+    assert.match(invitation.text, valid);
+  }
+  await api.post('/auth/magic-link', {
+    body: { email: newEmail(), language: 'constructor' },
+    status: 400,
+  });
+});
+
+test('a message that cannot leave is said so, and nobody reads the address in the log', async (t) => {
+  const written = t.mock.method(Logger.prototype, 'error', () => undefined).mock;
+  const email = newEmail();
+  api.mail.failing = true;
+  t.after(() => (api.mail.failing = false));
+  await api.post('/auth/magic-link', { body: { email }, status: 503 });
+  const [{ reason }] = written.calls.map(({ arguments: [entry] }) => entry);
+  assert.match(reason, /500/);
+  assert.match(reason, /mail to \[address\] is down/);
+  assert.ok(!JSON.stringify(written.calls.map((call) => call.arguments)).includes(email));
+
+  // What never arrived does not count against asking again.
+  api.mail.failing = false;
+  await api.askToEnter(email);
 });
 
 test('the invitation, whatever people call themselves', async () => {

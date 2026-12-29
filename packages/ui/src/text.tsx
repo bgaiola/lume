@@ -1,3 +1,4 @@
+import { type Language } from '@lume/protocol';
 import { Fragment, type ReactNode } from 'react';
 
 /**
@@ -5,8 +6,12 @@ import { Fragment, type ReactNode } from 'react';
  * other language is a dictionary from those sentences, and a missing one shows
  * the Spanish. The language is chosen before the first screen is drawn.
  */
-export const languages = { es: 'Español', pt: 'Português', en: 'English' } as const;
-export type Language = keyof typeof languages;
+export const languages: Readonly<Record<Language, string>> = {
+  es: 'Español',
+  pt: 'Português',
+  en: 'English',
+};
+export type { Language };
 export type Texts = Readonly<Record<string, string>>;
 /** What each language adds, brought only when somebody speaks it. */
 export type Dictionaries = Readonly<

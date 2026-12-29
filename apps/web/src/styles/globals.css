@@ -716,6 +716,14 @@ kbd {
   .room-bar .action-stop {
     padding-inline: 0.7rem;
   }
+  /* Its name is still there for whoever hears the page. */
+  .room-bar .hand-over {
+    min-width: 2.75rem;
+    padding-inline: 0;
+  }
+  .room-bar .hand-over > span {
+    display: none;
+  }
   /* It takes two lines here, and notices come from below. */
   .stage-keyboard-note {
     top: 0;

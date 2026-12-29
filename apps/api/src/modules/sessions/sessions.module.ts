@@ -7,6 +7,7 @@ import { IceServersService } from './ice-servers.service';
 import { SessionAccessService } from './session-access.service';
 import { SessionEndingService } from './session-ending.service';
 import { SessionEventsService } from './session-events.service';
+import { SessionHandoverService } from './session-handover.service';
 import { SessionHistoryService } from './session-history.service';
 import { SessionSweeper } from './session-sweeper.service';
 import { SessionTokensService } from './session-tokens.service';
@@ -21,6 +22,7 @@ import { SessionsService } from './sessions.service';
     SessionAccessService,
     SessionEndingService,
     SessionEventsService,
+    SessionHandoverService,
     SessionHistoryService,
     SessionSweeper,
     SessionTokensService,

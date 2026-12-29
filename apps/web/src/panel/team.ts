@@ -1,18 +1,22 @@
-import { type MembersResponse } from '@lume/protocol';
-import { useQuery } from '@tanstack/react-query';
+import { type ApiKeysResponse, type MembersResponse } from '@lume/protocol';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
 import { accountRequest } from '@/lib/account';
-import { useAuthStore } from '@/stores/auth-store';
 
+/** Both are only for whoever runs the company. The API refuses anybody else. */
 export const membersKey = ['company', 'members'];
+export const apiKeysKey = ['company', 'api-keys'];
 
-/** Everybody in the company of whoever is signed in. */
-export function useMembers({ enabled = true, staleTime = 0 } = {}) {
-  const inCompany = useAuthStore((state) => Boolean(state.user?.organizationId));
+export function useMembers(): UseQueryResult<MembersResponse> {
   return useQuery({
     queryKey: membersKey,
     queryFn: () => accountRequest<MembersResponse>('/organizations/me/members'),
-    enabled: enabled && inCompany,
-    staleTime,
+  });
+}
+
+export function useApiKeys(): UseQueryResult<ApiKeysResponse> {
+  return useQuery({
+    queryKey: apiKeysKey,
+    queryFn: () => accountRequest<ApiKeysResponse>('/organizations/me/api-keys'),
   });
 }

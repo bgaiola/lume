@@ -1,6 +1,12 @@
 import { z } from 'zod';
 
-import { cuidSchema, emailSchema, isoDateStringSchema, organizationRoleSchema } from './common';
+import {
+  cuidSchema,
+  emailSchema,
+  isoDateStringSchema,
+  languageSchema,
+  organizationRoleSchema,
+} from './common';
 
 /* -------------------------------------------------------------------------- */
 /*  Magic link                                                                 */
@@ -8,7 +14,8 @@ import { cuidSchema, emailSchema, isoDateStringSchema, organizationRoleSchema } 
 
 export const requestMagicLinkRequestSchema = z.object({
   email: emailSchema,
-  redirectTo: z.string().url().optional(),
+  /** The one on the screen where they are waiting for the message. */
+  language: languageSchema.default('es'),
 });
 export type RequestMagicLinkRequest = z.infer<typeof requestMagicLinkRequestSchema>;
 
@@ -46,6 +53,9 @@ export const authenticatedUserSchema = z.object({
 });
 export type AuthenticatedUser = z.infer<typeof authenticatedUserSchema>;
 
+/** What the history calls somebody who has erased their account. */
+export const erasedAccountName = 'Cuenta eliminada';
+
 export const authSessionSchema = z.object({
   user: authenticatedUserSchema,
   accessToken: z.string(),
@@ -58,7 +68,7 @@ export const loginDeviceSchema = z.object({
   id: cuidSchema,
   /** The one making this request. */
   current: z.boolean(),
-  /** Browser and system in plain words, such as "Chrome en Windows". */
+  /** Browser and system by their names, such as "Chrome · Windows". Empty when neither is known. */
   description: z.string(),
   createdAt: isoDateStringSchema,
   lastUsedAt: isoDateStringSchema,

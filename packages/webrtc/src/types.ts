@@ -24,7 +24,7 @@ export type LumeDisconnectReason =
 /** The path between the two people, as the interface needs to tell it. */
 export type LumePeerState =
   | 'idle'
-  /** Reaching the service for the first time. */
+  /** Asking the service to come in, for the first time. */
   | 'signaling-connecting'
   /** In the session. The other person is not. */
   | 'awaiting-peer'

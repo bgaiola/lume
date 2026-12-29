@@ -57,6 +57,8 @@ The technician does not need an account. If there is none with that email it is 
 
 There are no calls back. Ask for the session when its page is opened, or every minute while it is active.
 
+If the technician belongs to the company, they or whoever runs it can hand the open session over to a colleague in Lume. From then on `technicianName` is the colleague's, the first link stops working and asking for another one answers 409: the colleague goes on from their own panel.
+
 ## Inside a page
 
 The customer's side can be shown in a frame by the sites named in `frame-ancestors` of `render.yaml` (today, FABBRO). It needs:

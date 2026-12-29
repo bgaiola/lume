@@ -23,7 +23,7 @@ The API decides who may enter and keeps the history. Signaling introduces the tw
 3. Both go to signaling with their token. The customer always makes the WebRTC offer.
 4. The first time both are in, signaling tells the API and the session becomes active. It lasts at most four hours.
 5. If somebody disappears, their seat waits for 90 seconds as "away" and the session goes on without them. A session with nobody in it closes after 10 minutes.
-6. The technician can hand it over to somebody else of their company (`POST /v1/sessions/:key/hand-over`), and so can whoever runs it. The API changes who attends and tells signaling, which frees the seat at once and no longer accepts the old token. The customer stays in, reads the new name, and every permission starts again.
+6. The technician can hand it over to somebody else of their company (`POST /v1/sessions/:key/hand-over`), and so can whoever runs it. The API changes who attends and tells signaling, which frees the seat at once and no longer accepts the old token. If that word gets lost, the seat goes to whoever arrives with the latest token, because the API only gives one to whoever attends. The customer stays in, reads the new name, and every permission starts again.
 7. Either the technician ends it, or both leave, or the time runs out. The API writes the end once, tells signaling, and signaling closes both sides.
 
 The room remembers what happened (`EventJournal` in the technician's browser, sent to `POST /v1/sessions/:key/events`) and the API adds what it knows. An event is never changed: a trigger in the database refuses it.
@@ -85,7 +85,7 @@ The panel is always today's. The application may be from last year. So:
 
 ## Companies
 
-A person belongs to one company at most, as owner, administrator or support. Support sees the sessions of the company and its own; the other two also look after people and keys. Every query on sessions goes through `visibleTo(user)`. Entering a company takes an invitation accepted by hand. Leaving, or being removed, closes every sign-in.
+A person belongs to one company at most, as owner, administrator or support. Support sees the sessions of the company and its own; the other two also look after people and keys. Every query on sessions goes through `visibleTo(user)`. Entering a company takes an invitation accepted by hand. Being removed closes every sign-in. Whoever leaves goes on signed in, on their own.
 
 What is kept and for how long is in the privacy page (`apps/client-web/src/legal/privacidad.ts`), and tests compare that text with the retention job and with the backup.
 

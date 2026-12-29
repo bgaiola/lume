@@ -1,6 +1,5 @@
 import {
   type ApiKey,
-  type ApiKeysResponse,
   type AuthenticatedUser,
   type CreateApiKeyResponse,
   type LoginDevice,
@@ -18,8 +17,9 @@ import { accountRequest, requireAccount, signOut } from '@/lib/account';
 import { Ask } from '@/panel/ask';
 import { DownloadData } from '@/panel/download-data';
 import { Problem } from '@/panel/problem';
+import { apiKeysKey, useApiKeys, useMembers } from '@/panel/team';
 import { useCompany } from '@/panel/use-company';
-import { problemWords } from '@/panel/words';
+import { personWords, problemWords } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
 function SettingsPage(): JSX.Element {
@@ -147,6 +147,7 @@ function Devices(): JSX.Element {
 
 function Device({ device }: { device: LoginDevice }): JSX.Element {
   const cache = useQueryClient();
+  const name = device.description || t('Dispositivo desconocido');
   const close = useMutation({
     mutationFn: () => accountRequest(`/auth/devices/${device.id}`, { method: 'DELETE' }),
     onSettled: () => cache.invalidateQueries({ queryKey: devicesKey }),
@@ -154,7 +155,7 @@ function Device({ device }: { device: LoginDevice }): JSX.Element {
   return (
     <li className="person-row">
       <div>
-        <p className="font-semibold">{device.description}</p>
+        <p className="font-semibold">{name}</p>
         <p className="text-sm text-ink-secondary">
           {device.current
             ? t('Es el que estás usando')
@@ -165,7 +166,7 @@ function Device({ device }: { device: LoginDevice }): JSX.Element {
         <button
           type="button"
           className="action-secondary"
-          aria-label={t('Cerrar en {device}', { device: device.description })}
+          aria-label={t('Cerrar en {device}', { device: name })}
           disabled={close.isPending}
           onClick={() => close.mutate()}
         >
@@ -176,17 +177,14 @@ function Device({ device }: { device: LoginDevice }): JSX.Element {
   );
 }
 
-const keysKey = ['company', 'api-keys'];
-
 /** What another program needs to open sessions for this company. */
 function Keys(): JSX.Element {
   const id = useId();
   const cache = useQueryClient();
   const [name, setName] = useState('');
-  const { data, error, isFetching, refetch } = useQuery({
-    queryKey: keysKey,
-    queryFn: () => accountRequest<ApiKeysResponse>('/organizations/me/api-keys'),
-  });
+  const { data, error, isFetching, refetch } = useApiKeys();
+  const team = useMembers().data?.members;
+  const managers = team?.filter(({ role }) => role !== 'TECHNICIAN').map((member) => member.id);
   const create = useMutation({
     mutationFn: () =>
       accountRequest<CreateApiKeyResponse>('/organizations/me/api-keys', {
@@ -195,7 +193,7 @@ function Keys(): JSX.Element {
       }),
     onSuccess: () => {
       setName('');
-      void cache.invalidateQueries({ queryKey: keysKey });
+      void cache.invalidateQueries({ queryKey: apiKeysKey });
     },
   });
   return (
@@ -212,7 +210,11 @@ function Keys(): JSX.Element {
       {data && data.apiKeys.length > 0 && (
         <ul className="rows mt-5">
           {data.apiKeys.map((key) => (
-            <Key key={key.id} apiKey={key} />
+            <Key
+              key={key.id}
+              apiKey={key}
+              forgotten={managers !== undefined && !managers.includes(key.createdById ?? '')}
+            />
           ))}
         </ul>
       )}
@@ -278,18 +280,33 @@ function Secret({ secret, name }: { secret: string; name: string }): JSX.Element
   );
 }
 
-function Key({ apiKey }: { apiKey: ApiKey }): JSX.Element {
+function Key({
+  apiKey,
+  forgotten,
+}: {
+  apiKey: ApiKey;
+  /** Whoever made it no longer runs the company, and may still know it. */
+  forgotten: boolean;
+}): JSX.Element {
   const cache = useQueryClient();
   return (
     <li className="person-row">
       <div className="min-w-0">
         <p className="font-semibold [overflow-wrap:anywhere]">{apiKey.name}</p>
         <p className="text-sm text-ink-secondary">
-          <code>{apiKey.prefix}…</code> · {t('La creó {name}', { name: apiKey.createdBy })} ·{' '}
+          <code>{apiKey.prefix}…</code> ·{' '}
+          {t('La creó {name}', { name: personWords(apiKey.createdBy) })} ·{' '}
           {apiKey.lastUsedAt
             ? t('Última vez: {when}', { when: formatDate(apiKey.lastUsedAt) })
             : t('Sin usar')}
         </p>
+        {forgotten && (
+          <p className="mt-1 text-sm font-semibold">
+            {t(
+              'Quien la creó ya no administra la empresa. Si puede conocer la clave, elimínala y crea otra.',
+            )}
+          </p>
+        )}
       </div>
       <Ask
         label={t('Eliminar')}
@@ -297,7 +314,7 @@ function Key({ apiKey }: { apiKey: ApiKey }): JSX.Element {
         confirm={t('Eliminar')}
         run={async () => {
           await accountRequest(`/organizations/me/api-keys/${apiKey.id}`, { method: 'DELETE' });
-          await cache.invalidateQueries({ queryKey: keysKey });
+          await cache.invalidateQueries({ queryKey: apiKeysKey });
         }}
       >
         <p>{t('Ese programa dejará de poder abrir sesiones ahora mismo.')}</p>

@@ -1,5 +1,5 @@
 import { emailSchema, type AuthSession, type RequestMagicLinkRequest } from '@lume/protocol';
-import { LanguageChoice, rich, t, Wordmark } from '@lume/ui';
+import { language, LanguageChoice, rich, t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
 import {
   createRoute,
@@ -29,9 +29,11 @@ function LoginPage(): JSX.Element {
   useEffect(() => rememberNext(next), [next]);
 
   const send = useMutation({
-    mutationFn: (body: RequestMagicLinkRequest) =>
-      apiRequest('/auth/magic-link', { method: 'POST', body }),
-    onSuccess: (_, body) => setSentTo(body.email),
+    mutationFn: (address: string) => {
+      const body: RequestMagicLinkRequest = { email: address, language: language() };
+      return apiRequest('/auth/magic-link', { method: 'POST', body });
+    },
+    onSuccess: (_, address) => setSentTo(address),
   });
 
   return (
@@ -52,7 +54,7 @@ function LoginPage(): JSX.Element {
           <EnterCode
             email={sentTo}
             sending={send.isPending}
-            sendAgain={() => send.mutate({ email: sentTo })}
+            sendAgain={() => send.mutate(sentTo)}
             changeEmail={() => {
               send.reset();
               setSentTo(null);
@@ -63,7 +65,7 @@ function LoginPage(): JSX.Element {
             email={email}
             onChange={setEmail}
             sending={send.isPending}
-            onSend={(address) => send.mutate({ email: address })}
+            onSend={send.mutate}
             onHaveCode={setSentTo}
           />
         )}

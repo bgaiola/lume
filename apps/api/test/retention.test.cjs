@@ -68,7 +68,7 @@ test('sign-ins leave after a year, and what was only a way in when it expires', 
   const signIn = (createdAt, digest) => ({
     userId: owner.user.id,
     digest: digest.repeat(64),
-    description: 'Chrome en Windows',
+    description: 'Chrome · Windows',
     createdAt,
     expiresAt: createdAt,
   });

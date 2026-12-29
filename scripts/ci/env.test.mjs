@@ -12,6 +12,7 @@ const elsewhere = {
   PORT: 'given by whoever hosts it',
   LUME_RELEASE: 'written in the image when it is built',
   RATE_LIMIT_FACTOR: 'only for tests',
+  RESEND_BASE_URL: 'only for tests',
   SIGNALING_INTERNAL_URL: 'only in the containers of production',
   CLOUDFLARE_TURN_TTL_SECONDS: 'has a value that nobody needs to change',
 };

@@ -22,7 +22,8 @@ async function startMail() {
   const mail = { sent: [], failing: false };
   mail.url = await listen(({ res, body }) => {
     if (mail.failing) {
-      json(res, 500, { name: 'application_error', message: 'mail is down', statusCode: 500 });
+      const message = `mail to ${body.to} is down`;
+      json(res, 500, { name: 'application_error', message, statusCode: 500 });
       return;
     }
     mail.sent.push(body);
@@ -36,14 +37,11 @@ async function startMail() {
 async function startSignaling() {
   const signaling = { calls: [], health: 0, mode: 'up' };
   signaling.url = await listen(({ req, res, body }) => {
-    const session = /^\/internal\/sessions\/([a-z0-9]+)\/end$/.exec(req.url)?.[1];
+    const [, session, order] =
+      /^\/internal\/sessions\/([a-z0-9]+)\/(end|hand-over)$/.exec(req.url) ?? [];
     if (session) {
-      signaling.calls.push({
-        session,
-        method: req.method,
-        secret: req.headers['x-lume-signaling-secret'],
-        reason: body?.reason,
-      });
+      const secret = req.headers['x-lume-signaling-secret'];
+      signaling.calls.push([order, { session, method: req.method, secret, ...body }]);
     } else if (req.url === '/health') {
       signaling.health += 1;
     }
@@ -56,7 +54,12 @@ async function startSignaling() {
     }
     json(res, 200, { status: 'ok' });
   });
-  signaling.ends = (session) => signaling.calls.filter((call) => call.session === session);
+  const told = (what) => (session) =>
+    signaling.calls
+      .filter(([order, call]) => order === what && call.session === session)
+      .map(([, call]) => call);
+  signaling.ends = told('end');
+  signaling.handovers = told('hand-over');
   return signaling;
 }
 

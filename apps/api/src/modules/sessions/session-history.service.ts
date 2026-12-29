@@ -11,10 +11,18 @@ import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { type Attendant } from '../auth/auth.guard';
+import { nameOf } from '../users/person';
 
 import { reachOf, visibleTo, type SessionScope } from './session-access.service';
 import { sessionNotFound, type SessionKey } from './session-key';
-import { toSessionDetail, withHost, withTimeline, type SessionRow } from './session.presenter';
+import {
+  toSessionDetail,
+  whoIsNamedIn,
+  withHost,
+  withTimeline,
+  type SessionRow,
+  type SessionTimelineRow,
+} from './session.presenter';
 
 export type SessionFilter = Omit<ListSessionsQuery, 'mine'> & { externalRef?: string };
 
@@ -99,7 +107,21 @@ export class SessionHistoryService {
     if (!session) {
       throw sessionNotFound();
     }
-    return toSessionDetail(session);
+    const [detail] = await this.present([session]);
+    return detail as SessionDetailResponse;
+  }
+
+  /** With the names of the people in their record, as they are called now. */
+  private async present(rows: SessionTimelineRow[]): Promise<SessionDetailResponse[]> {
+    const ids = whoIsNamedIn(rows);
+    const people = ids.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    const names = new Map(people.map((person) => [person.id, nameOf(person)]));
+    return rows.map((row) => toSessionDetail(row, names));
   }
 
   /**
@@ -126,7 +148,8 @@ export class SessionHistoryService {
           orderBy: newestFirst,
         });
         if (rows.length) {
-          yield separator + rows.map((row) => JSON.stringify(toSessionDetail(row))).join(',');
+          const details = await this.present(rows);
+          yield separator + details.map((detail) => JSON.stringify(detail)).join(',');
           separator = ',';
         }
       }

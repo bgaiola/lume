@@ -21,7 +21,14 @@ import { HandOver } from '@/panel/hand-over';
 import { OutcomeChoice } from '@/panel/outcome-choice';
 import { Problem } from '@/panel/problem';
 import { useCompany } from '@/panel/use-company';
-import { durationOf, eventWords, outcomes, problemWords, statuses } from '@/panel/words';
+import {
+  durationOf,
+  eventWords,
+  outcomes,
+  personWords,
+  problemWords,
+  statuses,
+} from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
 function SessionDetailPage(): JSX.Element {
@@ -123,7 +130,7 @@ function Report({ detail }: { detail: SessionDetailResponse }): JSX.Element {
   const facts: [string, ReactNode][] = [
     [t('Fecha'), formatDate(session.startedAt ?? session.createdAt)],
     [t('Duración'), durationOf(session.startedAt, session.endedAt)],
-    [t('Atiende'), [session.hostName, company?.name].filter(Boolean).join(', ')],
+    [t('Atiende'), [personWords(session.hostName), company?.name].filter(Boolean).join(', ')],
     [
       t('Estado'),
       isOpen(session) || session.status === 'CANCELLED' ? statuses[session.status]() : '',

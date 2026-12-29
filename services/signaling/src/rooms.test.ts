@@ -8,6 +8,7 @@ const technician: Arrival = {
   sessionId: SESSION,
   owner: 'user-a',
   instance: 'panel-1',
+  issuedAt: 1,
   socketId: 'sock-1',
 };
 const customer: Arrival = {
@@ -15,6 +16,7 @@ const customer: Arrival = {
   sessionId: SESSION,
   owner: 'visit-a',
   instance: 'app-1',
+  issuedAt: 1,
   socketId: 'sock-9',
 };
 

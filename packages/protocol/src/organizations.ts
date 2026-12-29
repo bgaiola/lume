@@ -4,6 +4,7 @@ import {
   cuidSchema,
   emailSchema,
   isoDateStringSchema,
+  languageSchema,
   organizationRoleSchema,
   planSchema,
   slugSchema,
@@ -65,6 +66,8 @@ export const createInvitationRequestSchema = z.object({
   email: emailSchema,
   /** The owner is whoever created the company. Nobody is invited as one. */
   role: z.enum(['ADMIN', 'TECHNICIAN']).default('TECHNICIAN'),
+  /** Of the message. Nobody knows theirs yet, so it is the one of whoever invites. */
+  language: languageSchema.default('es'),
 });
 export type CreateInvitationRequest = z.infer<typeof createInvitationRequestSchema>;
 

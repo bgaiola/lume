@@ -1,6 +1,6 @@
 import { type JoinSessionResponse, type SessionInfoResponse } from '@lume/protocol';
 import { someTechnician, t, useObservable } from '@lume/ui';
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CustomerSession } from './customer-session';
 import { describeDevice, describeSelf, type Device } from './device';
@@ -13,6 +13,7 @@ import { WelcomeScreen } from './welcome-screen';
 import { canRetry, fetchSessionInfo, joinSession, reportAs } from '@/lib/api';
 
 interface Inside {
+  /** The place that the service gave them. It lasts as long as the session. */
   joined: JoinSessionResponse;
   session: CustomerSession;
 }
@@ -24,9 +25,8 @@ interface Failure {
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : t('No se ha podido entrar. Vuelve a intentarlo.');
 
-/** How often to look whether the seat taken by another device is free, and for how long. */
+/** How often to look whether the seat taken by another device is free. */
 const busyRetryMs = 5_000;
-const busyRetries = 20;
 
 /** One customer with one code, from the first question to the goodbye. */
 export function Visit({
@@ -47,8 +47,6 @@ export function Visit({
   const current = useRef<CustomerSession | null>(null);
   /** This page is still about this code. */
   const here = useRef(false);
-  /** Times in a row that the seat was found taken. */
-  const taken = useRef(0);
 
   /** Another technician has come. Nobody is given the name of the one before. */
   const learnName = useCallback(async () => {
@@ -67,6 +65,19 @@ export function Visit({
     }
   }, [code]);
 
+  /** Goes to the place they have, also when it was taken a moment ago. */
+  const sit = useCallback(
+    (joined: JoinSessionResponse, self: Device): CustomerSession => {
+      const session = new CustomerSession(joined, self, reportAs(code, joined.joinToken));
+      session.on('relieved', () => void learnName());
+      current.current = session;
+      session.enter();
+      setInside({ joined, session });
+      return session;
+    },
+    [code, learnName],
+  );
+
   const enter = useCallback(
     async (self: Device): Promise<CustomerSession | null> => {
       setEntering(true);
@@ -79,13 +90,8 @@ export function Visit({
         if (!here.current) {
           return null;
         }
-        const session = new CustomerSession(joined, self, reportAs(code, joined.joinToken));
-        session.on('relieved', () => void learnName());
-        current.current = session;
         setInfo((known) => known && { ...known, hostName: joined.session.hostName });
-        session.enter();
-        setInside({ joined, session });
-        return session;
+        return sit(joined, self);
       } catch (problem) {
         setInside(null);
         if (canRetry(problem)) {
@@ -99,7 +105,7 @@ export function Visit({
         setEntering(false);
       }
     },
-    [code, learnName],
+    [code, sit],
   );
 
   useEffect(() => {
@@ -187,9 +193,9 @@ export function Visit({
       device={device}
       entering={entering}
       error={error}
-      taken={taken}
       onInside={onInside}
       onReturn={() => enter(device)}
+      onRetry={() => sit(inside.joined, device)}
     />
   );
 }
@@ -201,37 +207,41 @@ function Room({
   device,
   entering,
   error,
-  taken,
   onInside,
   onReturn,
+  onRetry,
 }: Inside & {
   info: SessionInfoResponse;
   device: Device;
   entering: boolean;
   error: string | null;
-  taken: MutableRefObject<number>;
   onInside?: (inside: boolean) => void;
   onReturn: () => Promise<unknown>;
+  onRetry: () => void;
 }) {
-  const { link, ended } = useObservable(session);
+  const { link, ended: over } = useObservable(session);
   const [moved, setMoved] = useState(false);
   const seated = link !== 'idle' && link !== 'signaling-connecting' && link !== 'closed';
+  // Somebody else has their place. Each new try goes unnoticed until it is theirs.
+  const [waiting, setWaiting] = useState(false);
+  const ended = over ?? (waiting && !seated ? 'busy' : null);
   useEffect(() => {
     onInside?.(!ended);
     return () => onInside?.(false);
   }, [ended, onInside]);
-  const latestReturn = useRef(onReturn);
-  latestReturn.current = onReturn;
+  const retry = useRef(onRetry);
+  retry.current = onRetry;
   useEffect(() => {
     if (seated) {
-      taken.current = 0;
-    } else if (ended === 'busy' && taken.current < busyRetries) {
-      taken.current += 1;
-      const timer = setTimeout(() => void latestReturn.current(), busyRetryMs);
-      return () => clearTimeout(timer);
+      setWaiting(false);
     }
-    return undefined;
-  }, [seated, ended, taken]);
+    if (over !== 'busy') {
+      return undefined;
+    }
+    setWaiting(true);
+    const timer = setTimeout(() => retry.current(), busyRetryMs);
+    return () => clearTimeout(timer);
+  }, [seated, over]);
 
   return ended ? (
     <EndedScreen
@@ -242,10 +252,7 @@ function Room({
       met={session.met}
       returning={entering}
       error={error}
-      onReturn={() => {
-        taken.current = 0;
-        void onReturn();
-      }}
+      onReturn={() => void onReturn()}
     />
   ) : (
     <SessionScreen

@@ -60,7 +60,7 @@ export class ApiKeysService {
     const created = await this.team.change(user, async (tx, organizationId) => {
       if ((await tx.apiKey.count({ where: { organizationId } })) >= mostKeys) {
         throw new ConflictException(
-          `Ya tienes ${mostKeys} claves. Elimina alguna que no uses antes de crear otra.`,
+          'La empresa ya tiene todas las claves que puede tener. Elimina alguna que no uses antes de crear otra.',
         );
       }
       return tx.apiKey.create({

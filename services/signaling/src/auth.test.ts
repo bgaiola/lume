@@ -46,13 +46,18 @@ function accessToken(): string {
 
 describe('authenticatePeer, host role', () => {
   it('accepts a session-host token whose code matches the handshake', () => {
-    const peer = authenticatePeer({ role: 'host', token: hostToken(), sessionCode: CODE }, SECRET);
+    const issuedAt = Math.floor(Date.now() / 1000) - 60;
+    const peer = authenticatePeer(
+      { role: 'host', token: hostToken({ iat: issuedAt }), sessionCode: CODE },
+      SECRET,
+    );
     expect(peer).toEqual({
       role: 'host',
       sessionCode: CODE,
       sessionId: SESSION_ID,
       owner: USER_ID,
       instance: null,
+      issuedAt,
     });
   });
 
@@ -133,6 +138,7 @@ describe('authenticatePeer, client role', () => {
       sessionCode: CODE,
       owner: 'visit-one',
       instance: 'running-copy-1',
+      issuedAt: expect.any(Number) as number,
     });
   });
 

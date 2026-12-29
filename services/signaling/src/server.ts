@@ -94,7 +94,8 @@ export function createSignalingServer(
     if (sessionId.success && what === 'end' && ended.success) {
       presence.end(sessionId.data, ended.data.reason);
     } else if (sessionId.success && what === 'hand-over' && handedOver.success) {
-      presence.handOver(sessionId.data, handedOver.data.to);
+      const { to, at } = handedOver.data;
+      presence.handOver(sessionId.data, to, Math.floor(Date.parse(at) / 1000));
     } else {
       return [400];
     }

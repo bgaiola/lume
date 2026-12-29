@@ -13,6 +13,8 @@ export interface Seat {
   readonly owner: string;
   /** This running copy of the app. Older versions do not name themselves. */
   readonly instance: string | null;
+  /** When the API gave them their token, in seconds. */
+  readonly issuedAt: number;
   socketId: string;
   /** Set while the connection is down and the seat is being kept. */
   away: boolean;
@@ -35,13 +37,9 @@ export interface Farewell {
   readonly reason: NonNullable<PeerLeftEvent['reason']>;
 }
 
-export interface Arrival {
-  role: SignalingRole;
+export type Arrival = Pick<Seat, 'role' | 'owner' | 'instance' | 'issuedAt' | 'socketId'> & {
   sessionId: string;
-  owner: string;
-  instance: string | null;
-  socketId: string;
-}
+};
 
 export type SeatResult =
   | {
@@ -63,7 +61,8 @@ export class RoomRegistry {
    * the code could sit in for a customer whose Wi-Fi has just dropped.
    */
   take(arrival: Arrival): SeatResult {
-    const { role, sessionId, owner, instance, socketId } = arrival;
+    const { sessionId, ...person } = arrival;
+    const { role, owner } = person;
     let room = this.rooms.get(sessionId);
     const current = room?.[role] ?? null;
     if (current && current.owner !== owner) {
@@ -77,7 +76,7 @@ export class RoomRegistry {
     if (current) {
       cancel(current);
     }
-    const seat: Seat = { role, owner, instance, socketId, away: false, timer: null };
+    const seat: Seat = { ...person, away: false, timer: null };
     room[role] = seat;
     room.used ||= role === 'client';
     return { ok: true, room, seat, displaced: current && !current.away ? current : null };

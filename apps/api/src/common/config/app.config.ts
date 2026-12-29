@@ -53,8 +53,9 @@ const envSchema = z
     SIGNUP_MODE: z.enum(['open', 'invite']).default('open'),
 
     RESEND_API_KEY: z.string().default(''),
+    RESEND_BASE_URL: z.string().url().default('https://api.resend.com'),
     EMAIL_FROM: z.string().default('Lume <acceso@lumeapp.es>'),
-    EMAIL_REPLY_TO: z.string().default('soporte@lumeapp.es'),
+    EMAIL_REPLY_TO: z.string().default('info@prosolid3d.com'),
 
     TURN_URL: z.string().default('turn:localhost:3478'),
     TURN_USERNAME: z.string().default('lume'),
@@ -136,6 +137,7 @@ export interface AppConfig {
   signupMode: Env['SIGNUP_MODE'];
 
   resendApiKey: string;
+  resendBaseUrl: string;
   emailFrom: string;
   emailReplyTo: string;
 
@@ -206,6 +208,7 @@ export const appConfigLoader = (): AppConfig => {
     signupMode: env.SIGNUP_MODE,
 
     resendApiKey: env.RESEND_API_KEY,
+    resendBaseUrl: env.RESEND_BASE_URL,
     emailFrom: env.EMAIL_FROM,
     emailReplyTo: env.EMAIL_REPLY_TO,
 

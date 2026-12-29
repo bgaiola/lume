@@ -54,7 +54,7 @@ export const cambiarDeProveedor: LegalDocument = {
     {
       title: 'Desde otro programa',
       blocks: [
-        'La conexión con otros programas, incluida en el plan Team, permite leer las sesiones de tu empresa una a una, con su resultado y su registro, sin coste añadido.',
+        'La conexión con otros programas, incluida en el plan Team, permite leer las sesiones de tu empresa una a una, con su duración, su resultado y su valoración, sin coste añadido. El registro completo de cada sesión va en la descarga.',
       ],
     },
     {

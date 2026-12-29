@@ -22,12 +22,14 @@ export class SessionEventsService {
 
   /**
    * Records what one side says it did, and answers how much of it was new.
-   * Devices repeat what they are not sure has arrived.
+   * Devices repeat what they are not sure has arrived. Nothing is dated after
+   * `until`, for whoever was in it only until then.
    */
   async report(
     sessionId: string,
     actor: Extract<SessionActor, 'CUSTOMER' | 'TECHNICIAN'>,
     events: ReportedSessionEvent[],
+    until?: Date,
   ): Promise<number> {
     if (actor === 'TECHNICIAN' && events.some(({ kind }) => isPermission.test(kind))) {
       throw new ForbiddenException('Only the customer can say what they allowed');
@@ -60,6 +62,7 @@ export class SessionEventsService {
         0,
         mostEvents - (await tx.sessionEvent.count({ where: { sessionId } })),
       );
+      const latest = until?.getTime() ?? now + aheadMs;
       const fresh: Prisma.SessionEventCreateManyInput[] = [];
       for (const [index, { at, kind, detail }] of events.entries()) {
         const id = ids[index] as string;
@@ -68,7 +71,7 @@ export class SessionEventsService {
           fresh.push({
             sessionId,
             id,
-            at: new Date(clamp(Date.parse(at), session.createdAt.getTime(), now + aheadMs)),
+            at: new Date(clamp(Date.parse(at), session.createdAt.getTime(), latest)),
             actor,
             kind,
             detail,

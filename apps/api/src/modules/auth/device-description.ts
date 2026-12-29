@@ -21,14 +21,10 @@ const systems: [RegExp, string][] = [
   [/\bLinux\b/, 'Linux'],
 ];
 
-/** "Chrome en Windows": enough for somebody to recognise their own computer. */
+/** "Chrome · Windows": enough for somebody to recognise their own computer, in any language. */
 export function describeDevice(req: Pick<Request, 'headers'>): string {
   const agent = req.headers['user-agent'] ?? '';
   const nameIn = (known: [RegExp, string][]) => known.find(([mark]) => mark.test(agent))?.[1];
   const program = nativeAppOrigins.includes(req.headers.origin ?? '') ? 'Lume' : nameIn(browsers);
-  const system = nameIn(systems);
-  if (!system) {
-    return program ?? 'Dispositivo desconocido';
-  }
-  return `${program ?? 'Navegador'} en ${system}`;
+  return [program, nameIn(systems)].filter(Boolean).join(' · ');
 }

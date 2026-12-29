@@ -19,6 +19,7 @@ let port: number;
 let arrivals: Socket[];
 let link: SignalingLink;
 let log: string[];
+let seated: string[];
 
 async function listen(on = 0): Promise<void> {
   http = createServer();
@@ -34,6 +35,7 @@ async function listen(on = 0): Promise<void> {
 beforeEach(async () => {
   arrivals = [];
   log = [];
+  seated = [];
   await listen();
   link = new SignalingLink(
     {
@@ -46,6 +48,7 @@ beforeEach(async () => {
   );
   link.on('up', () => log.push('up'));
   link.on('down', () => log.push('down'));
+  link.on('seated', () => seated.push('yes'));
   link.on('refused', ({ code }) => log.push(code));
 });
 afterEach(async () => {
@@ -66,6 +69,7 @@ async function until(condition: () => boolean, limitMs = 6_000): Promise<void> {
 it('introduces itself with a name that survives a cut', async () => {
   link.open();
   await until(() => arrivals.length === 1);
+  await until(() => seated.length === 1);
   arrivals[0]!.conn.close();
   await until(() => arrivals.length === 2);
   const [first, second] = arrivals.map(({ handshake }) => handshake.auth);
@@ -108,6 +112,19 @@ it('gives up at once when the answer is final, and only then', async () => {
   expect(tries).toBe(after);
 });
 
+it('is only in once the service has given it the place', async () => {
+  io.on('connection', (socket) => {
+    // As the service does with whoever finds the place taken.
+    socket.removeAllListeners(SIGNALING_EVENTS.check);
+    socket.emit(SIGNALING_EVENTS.error, { code: 'SESSION_FULL', message: '' });
+    socket.disconnect(true);
+  });
+  link.open();
+  await until(() => log.includes('SESSION_FULL'));
+  expect(log).toEqual(['up', 'SESSION_FULL']);
+  expect(seated).toEqual([]);
+});
+
 it('does not come back after being replaced by another window', async () => {
   link.open();
   await until(() => arrivals.length === 1);
@@ -131,7 +148,9 @@ it('replaces a connection that looks alive and is not', async () => {
 
 it('forgets what was said while it was down', async () => {
   const heard: unknown[] = [];
-  io.on('connection', (socket) => socket.onAny((event) => heard.push(event)));
+  io.on('connection', (socket) =>
+    socket.onAny((event) => event !== SIGNALING_EVENTS.check && heard.push(event)),
+  );
   link.open();
   await until(() => log.includes('up'));
   arrivals[0]!.conn.close();

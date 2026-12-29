@@ -6,7 +6,7 @@ import {
   type ConnectSession,
   type ConnectSessionResponse,
 } from '@lume/protocol';
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { type Prisma, type User } from '@prisma/client';
 
@@ -110,6 +110,14 @@ export class ConnectService {
   }
 
   private async withTechnicianLink(session: SessionRow): Promise<ConnectCreateSessionResponse> {
+    // The program would give it to whoever it named, and somebody else attends it now.
+    if (
+      await this.prisma.sessionEvent.count({
+        where: { sessionId: session.id, kind: 'HANDED_OVER' },
+      })
+    ) {
+      throw new ConflictException('Esta sesión la sigue otra persona de la empresa, desde Lume.');
+    }
     const { token } = await this.tokens.forTechnician(session);
     const panel = this.config.get('lumePublicUrl', { infer: true }).replace(/\/$/, '');
     return {

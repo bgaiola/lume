@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { cuidSchema, isoDateStringSchema, sessionCodeSchema } from './common';
+import { cuidSchema, emailSchema, isoDateStringSchema, sessionCodeSchema } from './common';
 
 /* -------------------------------------------------------------------------- */
 /*  Enums                                                                      */
@@ -188,6 +188,12 @@ export type UpdateSessionRequest = z.infer<typeof updateSessionRequestSchema>;
 export const handOverSessionRequestSchema = z.object({ userId: cuidSchema });
 export type HandOverSessionRequest = z.infer<typeof handOverSessionRequestSchema>;
 
+/** Who can go on with a session. Nobody, when whoever attends it works alone. */
+export const handOverPeopleResponseSchema = z.object({
+  people: z.array(z.object({ id: cuidSchema, name: z.string(), email: emailSchema })),
+});
+export type HandOverPeopleResponse = z.infer<typeof handOverPeopleResponseSchema>;
+
 /* -------------------------------------------------------------------------- */
 /*  What happened in a session                                                 */
 /* -------------------------------------------------------------------------- */
@@ -234,9 +240,10 @@ export const sessionEventDetailSchema = z.object({
   fileSize: z.number().int().nonnegative().optional(),
   source: z.string().max(80).optional(),
   reason: z.string().max(80).optional(),
-  /** The names of who attended it and who attends it now. */
+  /** The names of who attended it, who attends it now, and who decided it if it was not the first. */
   from: z.string().max(200).optional(),
   to: z.string().max(200).optional(),
+  by: z.string().max(200).optional(),
 });
 export type SessionEventDetail = z.infer<typeof sessionEventDetailSchema>;
 

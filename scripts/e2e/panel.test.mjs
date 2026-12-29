@@ -66,6 +66,30 @@ async function holder(company) {
   };
 }
 
+/** Somebody else of the same company, in a browser of their own. */
+async function colleagueOf(boss, name, role = 'TECHNICIAN') {
+  const email = address('pedro');
+  const invited = await boss.api('POST', '/organizations/me/invitations', { email, role });
+  assert.equal(invited.status, 201);
+  const { url } = await stack.mail(email, '/invitacion/');
+  const api = as((await stack.signIn(email)).accessToken);
+  await api('PATCH', '/users/me', { name });
+  const accepted = await api('POST', `/invitations/${url.split('/').pop()}/accept`);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  return {
+    email,
+    api,
+    ...(await technician(browser, stack, { session: await stack.signIn(email) })),
+  };
+}
+
+/** Behind an open dialog nothing else can be found, so it has to be gone first. */
+async function confirm(page, name) {
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name }).click();
+  await dialog.waitFor({ state: 'detached' });
+}
+
 test('signing in leads to the page they were going to, with the code or with the link', async () => {
   const email = address('luis');
   const { context, page } = await visitor();
@@ -212,8 +236,8 @@ test('a team grows and shrinks, and whoever is out is out at once', async () => 
 
   const person = boss.page.getByRole('listitem').filter({ hasText: email });
   await person.getByRole('button', { name: 'Quitar' }).click();
-  await boss.page.getByRole('dialog').getByRole('button', { name: 'Quitar' }).click();
-  await person.waitFor({ state: 'detached' });
+  await confirm(boss.page, 'Quitar');
+  assert.equal(await person.count(), 0);
   await guest.page.goto(stack.urls.panel + '/dashboard');
   await guest.page.getByLabel('Tu correo').waitFor();
   assert.deepEqual(boss.page.problems, []);
@@ -222,18 +246,7 @@ test('a team grows and shrinks, and whoever is out is out at once', async () => 
 
 test('a session goes on with a colleague, and the customer knows who it is', async () => {
   const boss = await holder('Cocinas de Ejemplo');
-  const email = address('pedro');
-  const invited = await boss.api('POST', '/organizations/me/invitations', {
-    email,
-    role: 'TECHNICIAN',
-  });
-  assert.equal(invited.status, 201);
-  const { url } = await stack.mail(email, '/invitacion/');
-  const pedro = as((await stack.signIn(email)).accessToken);
-  await pedro('PATCH', '/users/me', { name: 'Pedro Gil' });
-  const accepted = await pedro('POST', `/invitations/${url.split('/').pop()}/accept`);
-  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
-  const colleague = await technician(browser, stack, { session: await stack.signIn(email) });
+  const colleague = await colleagueOf(boss, 'Pedro Gil');
   await colleague.page.goto(stack.urls.panel + '/dashboard');
 
   const { session } = await openSession(boss.page, stack, 'Ana Prieto');
@@ -241,7 +254,7 @@ test('a session goes on with a colleague, and the customer knows who it is', asy
   await enterSharingDesktop(client.page, stack, session.code);
   await pictureMoves(boss.page, 'with the first technician');
   await boss.page.getByRole('button', { name: 'Controlar' }).click();
-  await client.page.getByText('Marta Ruiz quiere usar tu ratón y tu teclado').waitFor();
+  await client.page.getByText('¿Dejas que Marta Ruiz use el ratón').waitFor();
   await client.page.getByRole('button', { name: 'Permitir', exact: true }).click();
   await boss.page.getByText('Ya puedes controlar el equipo.').waitFor();
 
@@ -259,8 +272,13 @@ test('a session goes on with a colleague, and the customer knows who it is', asy
   await client.page.getByText('Conectado con Pedro Gil').waitFor();
   await pictureMoves(colleague.page, 'with the second technician');
   await colleague.page.getByRole('button', { name: 'Controlar' }).click();
-  await client.page.getByText('Pedro Gil quiere usar tu ratón y tu teclado').waitFor();
+  await client.page.getByText('¿Dejas que Pedro Gil use el ratón').waitFor();
   await client.page.getByRole('button', { name: 'No permitir' }).click();
+
+  // They run nothing in the company, and can still give it back.
+  await colleague.page.getByRole('button', { name: 'Pasar a otra persona' }).click();
+  await colleague.page.getByRole('radio', { name: 'Marta Ruiz' }).waitFor();
+  await colleague.page.getByRole('button', { name: 'Cancelar' }).click();
 
   // Whoever handed it over does not get back in.
   await boss.page.goto(`${stack.urls.panel}/session/${session.code}`);
@@ -273,6 +291,49 @@ test('a session goes on with a colleague, and the customer knows who it is', asy
   await boss.page.getByText('Marta Ruiz pasa la sesión a Pedro Gil').waitFor();
   for (const { page } of [boss, colleague, client]) assert.deepEqual(page.problems, []);
   await Promise.all([boss, colleague, client].map(({ context }) => context.close()));
+});
+
+test('whoever leaves may know a key, and the panel says so until it is gone', async () => {
+  const boss = await holder('Cocinas de Ejemplo');
+  const colleague = await colleagueOf(boss, 'Pedro Gil', 'ADMIN');
+  const body = { name: 'Programa de gestión' };
+  const made = await colleague.api('POST', '/organizations/me/api-keys', body);
+  assert.equal(made.status, 201);
+  const warning = boss.page.getByText('Quien la creó ya no administra la empresa');
+
+  await boss.page.goto(stack.urls.panel + '/ajustes');
+  const key = boss.page.getByRole('listitem').filter({ hasText: body.name });
+  await key.getByText('La creó Pedro Gil').waitFor();
+  assert.equal(await warning.count(), 0);
+
+  await boss.page.goto(stack.urls.panel + '/equipo');
+  const person = boss.page.getByRole('listitem').filter({ hasText: colleague.email });
+  await person.getByRole('button', { name: 'Quitar' }).click();
+  const dialog = boss.page.getByRole('dialog');
+  await dialog.getByText('seguirán funcionando: Programa de gestión').waitFor();
+  await confirm(boss.page, 'Quitar');
+  assert.equal(await person.count(), 0);
+
+  await boss.page.goto(stack.urls.panel + '/ajustes');
+  await warning.waitFor();
+  assert.equal((await as(made.body.secret)('GET', '/connect/sessions')).status, 200);
+  await key.getByRole('button', { name: 'Eliminar' }).click();
+  await confirm(boss.page, 'Eliminar');
+  assert.equal(await key.count(), 0);
+  assert.equal((await as(made.body.secret)('GET', '/connect/sessions')).status, 401);
+  assert.deepEqual(boss.page.problems, []);
+  await Promise.all([boss.context.close(), colleague.context.close()]);
+});
+
+test('messages arrive in the language of the page', async () => {
+  const { context, page } = await visitor({ locale: 'pt-BR' });
+  const email = address('rafa');
+  await page.goto(stack.urls.panel + '/login');
+  await page.getByLabel('O seu e-mail').fill(email);
+  await page.getByRole('button', { name: 'Enviar código' }).click();
+  const { line } = await stack.mail(email, 'callback?token=');
+  assert.match(line, /would have sent: Seu código e link de acesso ao Lume/);
+  await context.close();
 });
 
 test('another program opens a session, and learns how it went', async () => {

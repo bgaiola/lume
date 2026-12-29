@@ -297,7 +297,7 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
         .replace(/\u001b\[\d+m/g, '')
         .split('\n')
         .filter((line) => line.includes(to) && line.includes(about))
-        .map((line) => JSON.parse(line.slice(line.indexOf('{'))))
+        .map((line) => ({ ...JSON.parse(line.slice(line.indexOf('{'))), line }))
         .at(-1);
       if (found) return found;
       await wait(50);

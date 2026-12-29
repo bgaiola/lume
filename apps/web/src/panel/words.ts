@@ -1,4 +1,5 @@
 import {
+  erasedAccountName,
   type OrganizationRole,
   type SessionEvent,
   type SessionEventKind,
@@ -75,12 +76,23 @@ const sources: Record<string, () => string> = {
 const reasons: Record<string, () => string> = {
   technician: () => t('la cierra el técnico'),
   expired: () => t('se acaba el tiempo'),
+  integration: () => t('la cierra el programa que la abrió'),
+  departure: () => t('quien la atendía deja la empresa'),
+  empty: () => t('no queda nadie dentro'),
 };
 
 /** One line of the session's record, in words anybody understands. */
 export function eventWords({ kind, actor, detail }: SessionEvent): string {
   if (kind === 'HANDED_OVER' && detail?.from && detail.to) {
-    return t('{from} pasa la sesión a {to}', { from: detail.from, to: detail.to });
+    const from = personWords(detail.from);
+    const to = personWords(detail.to);
+    const by = personWords(detail.by ?? detail.from);
+    if (by === from) {
+      return t('{from} pasa la sesión a {to}', { from, to });
+    }
+    return by === to
+      ? t('{to} sigue con la sesión de {from}', { from, to })
+      : t('{by} pasa la sesión de {from} a {to}', { by, from, to });
   }
   const words =
     kind === 'VOICE_STARTED' || kind === 'VOICE_ENDED'
@@ -99,6 +111,11 @@ export function eventWords({ kind, actor, detail }: SessionEvent): string {
     detail?.reason && reasons[detail.reason]?.(),
   ].filter(Boolean);
   return extra.length > 0 ? `${words}: ${extra.join(', ')}` : words;
+}
+
+/** The API has one name for whoever erased their account. The rest are people's own. */
+export function personWords(name: string): string {
+  return name === erasedAccountName ? t('Cuenta eliminada') : name;
 }
 
 /** Of a finished session, or of one that is still going on. */
