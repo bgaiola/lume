@@ -305,6 +305,7 @@ mod tests {
         let (outcome, asked) = after(&[Err(Silence::Busy)]);
         assert_eq!(outcome, Err(Refusal::Ignored));
         assert!(asked > 1);
-        assert!(began.elapsed() < PATIENCE + PAUSE);
+        // Each pause can last longer than what was asked for.
+        assert!(began.elapsed() < PATIENCE * 2);
     }
 }

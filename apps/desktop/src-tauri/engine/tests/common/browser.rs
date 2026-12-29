@@ -113,7 +113,15 @@ impl Browser {
     }
     #[track_caller]
     fn has(&self, viewer: &Viewer, expected: &str) {
-        until(expected, || self.title(viewer).starts_with(expected));
+        let limit = Instant::now() + Duration::from_secs(10);
+        loop {
+            let title = self.title(viewer);
+            if title.starts_with(expected) {
+                return;
+            }
+            assert!(Instant::now() < limit, "{title:?} and not {expected:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 impl Drop for Browser {
