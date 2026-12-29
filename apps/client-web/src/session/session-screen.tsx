@@ -24,7 +24,9 @@ function connectionWords({ link, presence }: CustomerState, technician: string):
     case 'awaiting-peer':
       return presence === 'away'
         ? t('{technician} se ha quedado sin conexión. Volverá enseguida.', { technician })
-        : t('Esperando a {technician}', { technician });
+        : presence === 'changing'
+          ? t('{technician} te pasa con otra persona. Espera un momento.', { technician })
+          : t('Esperando a {technician}', { technician });
     case 'negotiating':
       return t('Conectando con {technician}…', { technician });
     case 'connected':

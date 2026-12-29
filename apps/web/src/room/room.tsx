@@ -35,6 +35,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { HandOver } from '@/panel/hand-over';
 
 const panels = ['chat', 'files', 'notes', 'info'] as const;
 type Panel = (typeof panels)[number];
@@ -99,6 +100,7 @@ function LiveRoom({
   const [asking, setAsking] = useState(false);
   const [ending, setEnding] = useState<'busy' | 'failed' | null>(null);
   const [askedToShare, setAskedToShare] = useState(false);
+  const [handedTo, setHandedTo] = useState<string | null>(null);
 
   /* ---- Who is on the other side, and what is written about it ---- */
   const cache = useQueryClient();
@@ -335,15 +337,16 @@ function LiveRoom({
     }
   };
 
-  if (ended && ended !== 'user') {
+  if (handedTo || (ended && ended !== 'user')) {
     return (
       <EndedRoom
         room={room}
-        reason={ended}
+        reason={handedTo ? 'handed-over' : (ended ?? 'user')}
         detail={detail}
         notes={notes}
         save={save}
         external={access.scope === 'session'}
+        handedTo={handedTo}
       />
     );
   }
@@ -478,6 +481,20 @@ function LiveRoom({
             </span>
           </div>
         </div>
+        {access.scope === 'account' && (
+          <HandOver
+            session={entry.session}
+            onDone={(to) => {
+              setHandedTo(to);
+              room.leave();
+            }}
+          >
+            {recorded.status !== 'idle' && (
+              <p>{t('Si sales, la grabación se para y se guarda en tus descargas.')}</p>
+            )}
+            {moving && <p>{t('Si sales, se corta el archivo que se está enviando.')}</p>}
+          </HandOver>
+        )}
         <button
           type="button"
           className="action-stop"

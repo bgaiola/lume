@@ -8,7 +8,8 @@ export interface Picked {
 }
 
 const cancelled = (error: unknown) =>
-  error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError');
+  error instanceof DOMException &&
+  (error.name === 'NotAllowedError' || error.name === 'AbortError');
 
 /** Null when the person changes their mind. */
 export async function pickScreen(): Promise<Picked | null> {
@@ -18,7 +19,11 @@ export async function pickScreen(): Promise<Picked | null> {
       video: { displaySurface: 'monitor', frameRate: { ideal: 30 } },
       audio: false,
       // Seeing this same page inside itself helps nobody.
-      ...{ selfBrowserSurface: 'exclude', surfaceSwitching: 'include', monitorTypeSurfaces: 'include' },
+      ...{
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'include',
+        monitorTypeSurfaces: 'include',
+      },
     });
   } catch (error) {
     if (cancelled(error)) {

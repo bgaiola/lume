@@ -85,7 +85,7 @@ function OpenSessions(): JSX.Element | null {
                 to="/session/$code"
                 params={{ code: session.code }}
               >
-                {t('Volver a entrar')}
+                {t('Abrir')}
               </Link>
             ) : (
               <Link className="action-secondary" to="/sesiones/$id" params={{ id: session.id }}>

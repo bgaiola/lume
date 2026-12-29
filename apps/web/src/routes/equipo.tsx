@@ -5,7 +5,6 @@ import {
   type Invitation,
   type InvitationsResponse,
   type Member,
-  type MembersResponse,
   type OrganizationRole,
 } from '@lume/protocol';
 import { formatDate, rich, t } from '@lume/ui';
@@ -21,6 +20,7 @@ import { Ask } from '@/panel/ask';
 import { DownloadData } from '@/panel/download-data';
 import { refreshMe } from '@/panel/me';
 import { Problem } from '@/panel/problem';
+import { membersKey, useMembers } from '@/panel/team';
 import { useCompany } from '@/panel/use-company';
 import { problemWords, roles } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
@@ -133,15 +133,10 @@ function Company({ user, manages }: { user: AuthenticatedUser; manages: boolean 
   );
 }
 
-const membersKey = ['company', 'members'];
-
 function People({ me }: { me: AuthenticatedUser }): JSX.Element {
   const id = useId();
   const { company } = useCompany();
-  const { data, error, isFetching, refetch } = useQuery({
-    queryKey: membersKey,
-    queryFn: () => accountRequest<MembersResponse>('/organizations/me/members'),
-  });
+  const { data, error, isFetching, refetch } = useMembers();
   const members = data?.members;
   return (
     <section aria-labelledby={id} className="panel-section">

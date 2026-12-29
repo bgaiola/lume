@@ -17,6 +17,7 @@ import { Route as RootRoute } from './__root';
 import { AppShell } from '@/components/layout/app-shell';
 import { accountRequest, requireAccount } from '@/lib/account';
 import { Ask } from '@/panel/ask';
+import { HandOver } from '@/panel/hand-over';
 import { OutcomeChoice } from '@/panel/outcome-choice';
 import { Problem } from '@/panel/problem';
 import { useCompany } from '@/panel/use-company';
@@ -90,6 +91,7 @@ function Head({
             {t('Volver a entrar')}
           </Link>
         )}
+        {open && manages && <HandOver session={session} />}
         {open && manages && (
           <Ask
             className="action-stop"

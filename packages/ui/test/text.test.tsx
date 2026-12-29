@@ -8,6 +8,7 @@ import {
   rich,
   setTexts,
   someone,
+  someTechnician,
   t,
 } from '../src/text';
 
@@ -48,6 +49,12 @@ describe('the texts on screen', () => {
     });
     expect(say('El equipo de {peer}.')).toBe('O computador do cliente.');
     expect(say('Escribe a {peer}')).toBe('Escreva para o cliente');
+  });
+
+  it('calls a technician whose name is not known yet the same way', () => {
+    const say = (text: string) => t(text, { technician: someTechnician() });
+    expect(say('{technician} te está hablando.')).toBe('Tu técnico te está hablando.');
+    expect(say('Conectado con {technician}')).toBe('Conectado con tu técnico');
   });
 
   it('keeps a piece that is more than text as it is', () => {

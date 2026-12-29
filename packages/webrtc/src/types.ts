@@ -14,6 +14,8 @@ export type LumeDisconnectReason =
   | 'replaced'
   /** Somebody else is already in it. */
   | 'busy'
+  /** Another technician attends it now. */
+  | 'handed-over'
   /** The credentials are not valid for this session. */
   | 'refused'
   /** Nothing got through for too long. */
@@ -32,5 +34,8 @@ export type LumePeerState =
   | 'reconnecting'
   | 'closed';
 
-/** The other person, as the service sees them. */
-export type LumePresence = 'absent' | 'here' | 'away';
+/**
+ * The other person, as the service sees them. `changing` is for the moment
+ * between a technician who has handed the session over and the next one.
+ */
+export type LumePresence = 'absent' | 'changing' | 'here' | 'away';

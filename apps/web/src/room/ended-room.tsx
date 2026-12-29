@@ -22,6 +22,7 @@ export function EndedRoom({
   notes,
   save,
   external,
+  handedTo,
 }: {
   room: TechnicianRoom;
   reason: LumeDisconnectReason;
@@ -30,8 +31,11 @@ export function EndedRoom({
   save: SaveNotes;
   /** Opened from another program: there is no panel to go back to. */
   external: boolean;
+  /** Who goes on with it, when this person has chosen them. */
+  handedTo: string | null;
 }): JSX.Element {
   const over = reason === 'ended' || reason === 'expired';
+  const mine = reason !== 'handed-over';
   const { takes } = useObservable(room);
   const transfers = room.files
     .getState()
@@ -45,23 +49,27 @@ export function EndedRoom({
       </header>
       <main className="frame grid gap-10 py-8 md:grid-cols-[minmax(0,1fr)_20rem] md:py-12">
         <section>
-          <h1 className="page-title">{over ? t('Sesión finalizada') : t('Ya no estás en la sesión')}</h1>
+          <h1 className="page-title">
+            {over ? t('Sesión finalizada') : t('Ya no estás en la sesión')}
+          </h1>
           <p className="mt-3 text-ink-secondary" role="status">
-            {endings[reason]()}
+            {handedTo ? t('{name} sigue con la sesión.', { name: handedTo }) : endings[reason]()}
           </p>
           {over ? (
             <Outcome detail={detail} notes={notes} save={save} external={external} />
           ) : (
             <div className="mt-6 flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="action-primary"
-                onClick={() => window.location.reload()}
-              >
-                {t('Volver a entrar aquí')}
-              </button>
+              {mine && (
+                <button
+                  type="button"
+                  className="action-primary"
+                  onClick={() => window.location.reload()}
+                >
+                  {t('Volver a entrar aquí')}
+                </button>
+              )}
               {!external && (
-                <Link to="/dashboard" className="action-secondary">
+                <Link to="/dashboard" className={mine ? 'action-secondary' : 'action-primary'}>
                   {t('Ir a las sesiones')}
                 </Link>
               )}

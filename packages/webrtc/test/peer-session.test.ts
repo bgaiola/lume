@@ -67,7 +67,11 @@ class FakePeer {
   onconnectionstatechange: (() => void) | null = null;
   readonly candidates: unknown[] = [];
   readonly senders: FakeSender[] = [];
-  readonly transceivers: { sender: FakeSender; receiver: { track: { kind: string } }; direction: string }[] = [];
+  readonly transceivers: {
+    sender: FakeSender;
+    receiver: { track: { kind: string } };
+    direction: string;
+  }[] = [];
   constructor() {
     FakePeer.all.push(this);
   }
@@ -264,6 +268,36 @@ describe('the customer’s end', () => {
     expect(peer().candidates).toEqual([{ candidate: 'a' }]);
   });
 
+  it('waits for the next technician when the first one hands the session over', async () => {
+    const { client, link, ends, states } = await connected();
+    const seen: unknown[] = [];
+    client.on('presence', (event) => seen.push(event));
+    link.hear('left', { role: 'host', socketId: 's1', reason: 'handed-over' });
+    expect(peer().connectionState).toBe('closed');
+    expect(states.at(-1)).toBe('awaiting-peer');
+    link.hear('joined', { ...other('host', 'panel-2', 's2'), visit: 'w' });
+    expect(FakePeer.all).toHaveLength(2);
+    expect(seen).toEqual([
+      { presence: 'changing', visit: null },
+      { presence: 'here', visit: 'w' },
+    ]);
+    expect(ends).toEqual([]);
+  });
+
+  it('notices another technician even when it missed the change', async () => {
+    const { client, link } = await connected();
+    const seen: unknown[] = [];
+    client.on('presence', (event) => seen.push(event));
+    link.hear('down');
+    link.hear('up');
+    link.hear('joined', other('host', 'panel-1', 's2'));
+    expect(seen).toEqual([]);
+    link.hear('down');
+    link.hear('up');
+    link.hear('joined', { ...other('host', 'panel-9', 's3'), visit: 'w' });
+    expect(seen).toEqual([{ presence: 'here', visit: 'w' }]);
+  });
+
   it('waits ten minutes for a technician who vanished, and not forever', async () => {
     const { ends, link } = await connected();
     link.hear('left', { reason: 'timeout' });
@@ -346,6 +380,14 @@ describe('the technician’s end', () => {
     link.hear('joined', other('client', 'app-2'));
     expect(FakePeer.all).toHaveLength(2);
     expect(FakePeer.all[0]?.connectionState).toBe('closed');
+  });
+
+  it('is over for whoever has handed the session over', () => {
+    const { host, link } = setUp();
+    const ends: string[] = [];
+    host.on('disconnect', ({ reason }) => ends.push(reason));
+    link.hear('refused', { code: 'HANDED_OVER' });
+    expect(ends).toEqual(['handed-over']);
   });
 
   it('goes back to waiting when the customer leaves', () => {

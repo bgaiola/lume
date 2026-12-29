@@ -34,7 +34,7 @@ export interface PeerChannel {
 
 export type PeerSessionEvents = {
   stateChange: { state: LumePeerState };
-  presence: { presence: LumePresence };
+  presence: { presence: LumePresence; visit: string | null };
   /**
    * A new connection between the two brings new channels. The previous ones are
    * closed by then, and so is every permission given through them.
@@ -53,6 +53,7 @@ const reasonFor: Partial<Record<SignalingErrorEvent['code'], LumeDisconnectReaso
   SESSION_ENDED: 'ended',
   SESSION_FULL: 'busy',
   REPLACED: 'replaced',
+  HANDED_OVER: 'handed-over',
 };
 
 /**
@@ -75,6 +76,8 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
 
   private state: LumePeerState = 'idle';
   private presence: LumePresence = 'absent';
+  /** Who that is about. Somebody else may be there after a cut. */
+  private visit: string | null = null;
   private reached = false;
   private steps: Promise<void> = Promise.resolve();
   private held: RTCIceCandidateInit[] = [];
@@ -246,16 +249,18 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
     if (!this.reached) {
       return 'signaling-connecting';
     }
-    if (this.presence === 'absent') {
+    if (this.presence === 'absent' || this.presence === 'changing') {
       return this.link.connected ? 'awaiting-peer' : 'reconnecting';
     }
     return this.worked || !this.reachable ? 'reconnecting' : 'negotiating';
   }
 
   private setPresence(presence: LumePresence): void {
-    if (this.presence !== presence) {
+    const visit = this.other?.visit ?? null;
+    if (this.presence !== presence || this.visit !== visit) {
       this.presence = presence;
-      this.emit('presence', { presence });
+      this.visit = visit;
+      this.emit('presence', { presence, visit });
     }
     this.refresh();
   }
@@ -282,7 +287,7 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
     }
     // Otherwise the direct connection stays: it may still be working, and if
     // it is not, the same copy can pick it up when it comes back.
-    this.setPresence('absent');
+    this.setPresence(reason === 'handed-over' ? 'changing' : 'absent');
   }
 
   private receiveCandidate({ candidate }: IceCandidateMessage): void {

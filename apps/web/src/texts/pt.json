@@ -414,5 +414,15 @@
   "Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.": "Você terá um código curto para o seu cliente. Ele é escrito em lumeapp.es, ou se entra com o seu link.",
   "Salir de tu cuenta": "Sair da sua conta",
   "Herramientas y paneles": "Ferramentas e painéis",
-  "El control espera a que {peer} responda.": "O controle espera a resposta de {peer}."
+  "El control espera a que {peer} responda.": "O controle espera a resposta de {peer}.",
+  "Pasar a otra persona": "Passar para outra pessoa",
+  "¿Quién sigue con la sesión?": "Quem continua com a sessão?",
+  "El cliente se queda dentro y verá el nombre de quien le atiende. Los permisos se piden de nuevo.": "O cliente continua dentro e verá o nome de quem o atende. As permissões são pedidas de novo.",
+  "Personas de tu equipo": "Pessoas da sua equipe",
+  "Pasar la sesión": "Passar a sessão",
+  "Sigue con la sesión otra persona": "Outra pessoa continua com a sessão",
+  "{from} pasa la sesión a {to}": "{from} passa a sessão para {to}",
+  "Otra persona de tu empresa sigue con la sesión.": "Outra pessoa da sua empresa continua com a sessão.",
+  "{name} sigue con la sesión.": "{name} continua com a sessão.",
+  "Abrir": "Abrir"
 }

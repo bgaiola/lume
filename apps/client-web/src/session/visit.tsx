@@ -1,5 +1,5 @@
 import { type JoinSessionResponse, type SessionInfoResponse } from '@lume/protocol';
-import { t, useObservable } from '@lume/ui';
+import { someTechnician, t, useObservable } from '@lume/ui';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 
 import { CustomerSession } from './customer-session';
@@ -50,6 +50,23 @@ export function Visit({
   /** Times in a row that the seat was found taken. */
   const taken = useRef(0);
 
+  /** Another technician has come. Nobody is given the name of the one before. */
+  const learnName = useCallback(async () => {
+    const call = (hostName: string) => setInfo((known) => known && { ...known, hostName });
+    call(someTechnician());
+    for (let wait = 1_000; here.current; wait *= 2) {
+      try {
+        call((await fetchSessionInfo(code)).hostName);
+        return;
+      } catch (problem) {
+        if (!canRetry(problem)) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+  }, [code]);
+
   const enter = useCallback(
     async (self: Device): Promise<CustomerSession | null> => {
       setEntering(true);
@@ -63,7 +80,9 @@ export function Visit({
           return null;
         }
         const session = new CustomerSession(joined, self, reportAs(code, joined.joinToken));
+        session.on('relieved', () => void learnName());
         current.current = session;
+        setInfo((known) => known && { ...known, hostName: joined.session.hostName });
         session.enter();
         setInside({ joined, session });
         return session;
@@ -80,7 +99,7 @@ export function Visit({
         setEntering(false);
       }
     },
-    [code],
+    [code, learnName],
   );
 
   useEffect(() => {

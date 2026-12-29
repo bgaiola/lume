@@ -15,7 +15,12 @@ export function Problem({
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 py-4">
       <p>{problemWords(error)}</p>
-      <button type="button" className="action-secondary" disabled={busy} onClick={() => void retry()}>
+      <button
+        type="button"
+        className="action-secondary"
+        disabled={busy}
+        onClick={() => void retry()}
+      >
         {t('Reintentar')}
       </button>
     </div>

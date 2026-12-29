@@ -251,5 +251,6 @@
   "Se ha perdido la conexión": "The connection was lost",
   "Comprueba tu conexión a internet y vuelve a entrar.": "Check your internet connection and join again.",
   "Tienes una sesión abierta.": "You have a session open.",
-  "Volver a la sesión {code}": "Go back to session {code}"
+  "Volver a la sesión {code}": "Go back to session {code}",
+  "{technician} te pasa con otra persona. Espera un momento.": "{technician} is putting you through to someone else. One moment, please."
 }

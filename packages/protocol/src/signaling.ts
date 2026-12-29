@@ -54,8 +54,11 @@ export type PeerJoinedEvent = z.infer<typeof peerJoinedEventSchema>;
 export const peerLeftEventSchema = z.object({
   role: signalingRoleSchema,
   socketId: z.string(),
-  /** Left on purpose, or never came back after its connection dropped. */
-  reason: z.enum(['left', 'timeout']).optional(),
+  /**
+   * Left on purpose, never came back after its connection dropped, or is a
+   * technician who has handed the session over and has somebody else coming.
+   */
+  reason: z.enum(['left', 'timeout', 'handed-over']).optional(),
 });
 export type PeerLeftEvent = z.infer<typeof peerLeftEventSchema>;
 
@@ -77,6 +80,10 @@ export const sessionEndedEventSchema = z.object({
 });
 export type SessionEndedEvent = z.infer<typeof sessionEndedEventSchema>;
 
+/** What the API tells the service when somebody else attends a session from now on. */
+export const sessionHandedOverSchema = z.object({ to: cuidSchema });
+export type SessionHandedOver = z.infer<typeof sessionHandedOverSchema>;
+
 export const signalingErrorEventSchema = z.object({
   code: z.enum([
     'INVALID_TOKEN',
@@ -84,6 +91,7 @@ export const signalingErrorEventSchema = z.object({
     'SESSION_FULL',
     'SESSION_ENDED',
     'REPLACED',
+    'HANDED_OVER',
     'PEER_NOT_FOUND',
     'MALFORMED',
     'INTERNAL',

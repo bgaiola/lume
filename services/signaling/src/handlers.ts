@@ -14,7 +14,8 @@ import { type Logger } from 'pino';
 import { type DefaultEventsMap, type Server, type Socket } from 'socket.io';
 
 import { type AuthenticatedPeer } from './auth';
-import { across, type Room, type RoomRegistry, type Seat } from './rooms';
+import { Memory } from './memory';
+import { across, opposite, type Farewell, type Room, type RoomRegistry, type Seat } from './rooms';
 import { type SessionReporter } from './session-reporter';
 
 interface SocketData {
@@ -38,8 +39,6 @@ export interface PresenceTimings {
 /** A tampered client could otherwise use the relay as a megaphone. */
 const messagesPerWindow = 400;
 const windowMs = 10_000;
-/** Tokens outlive an ended session by at most this. */
-const endedMemoryMs = 24 * 60 * 60 * 1000;
 
 /**
  * Who is present, who is told about it, and what may be relayed to whom.
@@ -49,7 +48,9 @@ const endedMemoryMs = 24 * 60 * 60 * 1000;
  * own session or learn that they exist.
  */
 export class SessionPresence {
-  private readonly ended = new Map<string, number>();
+  private readonly ended = new Memory<true>();
+  /** Who attends the sessions that have changed hands. */
+  private readonly attending = new Memory<string>();
   private closing = false;
 
   constructor(
@@ -60,8 +61,13 @@ export class SessionPresence {
     private readonly timings: PresenceTimings,
   ) {}
 
-  hasEnded(sessionId: string): boolean {
-    return this.ended.has(sessionId);
+  /** Why somebody with a valid token does not come in, if there is a reason. */
+  refusalOf({ role, sessionId, owner }: AuthenticatedPeer): 'SESSION_ENDED' | 'HANDED_OVER' | null {
+    if (this.ended.of(sessionId)) {
+      return 'SESSION_ENDED';
+    }
+    const attends = this.attending.of(sessionId);
+    return role === 'host' && attends && attends !== owner ? 'HANDED_OVER' : null;
   }
 
   /** Seat a socket whose token has been verified, and relay for it. */
@@ -86,6 +92,8 @@ export class SessionPresence {
     this.log.info({ sessionId, role, socketId: socket.id }, 'joined');
 
     const other = across(room, role);
+    const unheard = room.unheard[role];
+    delete room.unheard[role];
     if (other) {
       this.introduce(room, seat, other);
       if (other.away) {
@@ -93,14 +101,34 @@ export class SessionPresence {
       } else {
         this.introduce(room, other, seat);
       }
+    } else if (unheard && instance) {
+      // An application from before resuming existed starts from nothing each time.
+      this.sayLeft(seat, unheard.who, unheard.reason);
     }
     this.relay(socket, room, seat);
     socket.on('disconnect', (reason) => this.dropped(room, seat, socket.id, reason));
   }
 
+  /**
+   * Somebody else attends this session from now on. The seat is theirs at
+   * once, and the former technician does not get it back with an old token.
+   */
+  handOver(sessionId: string, to: string): void {
+    this.attending.keep(sessionId, to);
+    const room = this.rooms.get(sessionId);
+    const seat = room?.host;
+    if (!room || !seat || seat.owner === to) {
+      return;
+    }
+    this.leave(room, seat, 'handed-over');
+    if (!seat.away) {
+      this.refuse(seat.socketId, 'HANDED_OVER', 'somebody else attends this session now');
+    }
+  }
+
   /** Close a session for everybody in it. Its tokens stop working. */
   end(sessionId: string, reason: SessionEndedEvent['reason']): void {
-    this.remember(sessionId);
+    this.ended.keep(sessionId, true);
     const room = this.rooms.get(sessionId);
     if (!room) {
       return;
@@ -213,16 +241,18 @@ export class SessionPresence {
     seat.timer = setTimeout(() => this.leave(room, seat, 'timeout'), this.timings.graceMs);
   }
 
-  private leave(room: Room, seat: Seat, reason: NonNullable<PeerLeftEvent['reason']>): void {
+  private leave(room: Room, seat: Seat, reason: Farewell['reason']): void {
     if (!this.rooms.vacate(room, seat)) {
       return;
     }
     this.log.info({ sessionId: room.sessionId, role: seat.role, reason }, 'left');
     const other = across(room, seat.role);
+    if (other && !other.away) {
+      this.sayLeft(other, seat, reason);
+      return;
+    }
+    room.unheard[opposite(seat.role)] = { who: seat, reason };
     if (other) {
-      if (!other.away) {
-        this.sayLeft(other, seat, reason);
-      }
       return;
     }
     if (!room.used) {
@@ -233,28 +263,17 @@ export class SessionPresence {
     }
     const close = () => {
       this.rooms.remove(room);
-      this.remember(room.sessionId);
+      this.ended.keep(room.sessionId, true);
       void this.reporter.reportEnded(room.sessionId);
     };
     if (reason === 'left') {
       close();
     } else {
       // Both vanished without saying goodbye, which is what a network failure
-      // on this side looks like. Their call may still be running directly.
+      // on this side looks like. Their call may still be running directly. Or
+      // somebody else is on their way to attend whoever comes back.
       room.timer = setTimeout(close, this.timings.emptyRoomMs);
     }
-  }
-
-  private remember(sessionId: string): void {
-    const now = Date.now();
-    for (const [id, until] of this.ended) {
-      if (until > now) {
-        break; // Oldest first: the rest are still fresh.
-      }
-      this.ended.delete(id);
-    }
-    this.ended.delete(sessionId);
-    this.ended.set(sessionId, now + endedMemoryMs);
   }
 
   private introduce(room: Room, who: Seat, to: Seat): void {
@@ -284,7 +303,7 @@ export class SessionPresence {
     this.io.to(to.socketId).emit(SIGNALING_EVENTS.peerAway, event);
   }
 
-  private sayLeft(to: Seat, who: Seat, reason: NonNullable<PeerLeftEvent['reason']>): void {
+  private sayLeft(to: Seat, who: Seat, reason: Farewell['reason']): void {
     const event: PeerLeftEvent = {
       role: who === to ? (to.role === 'host' ? 'client' : 'host') : who.role,
       socketId: who.socketId,

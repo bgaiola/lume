@@ -2,7 +2,12 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server as HttpServer } from 'node:http';
 import { type AddressInfo } from 'node:net';
 
-import { cuidSchema, sessionEndedEventSchema, type SignalingErrorEvent } from '@lume/protocol';
+import {
+  cuidSchema,
+  sessionEndedEventSchema,
+  sessionHandedOverSchema,
+  type SignalingErrorEvent,
+} from '@lume/protocol';
 import { type Logger } from 'pino';
 import { Server } from 'socket.io';
 
@@ -46,23 +51,14 @@ export function createSignalingServer(
       });
       return;
     }
-    const end = /^\/internal\/sessions\/([a-z0-9]+)\/end$/i.exec(req.url ?? '');
-    if (req.method === 'POST' && end) {
+    const order = /^\/internal\/sessions\/([a-z0-9]+)\/(end|hand-over)$/i.exec(req.url ?? '');
+    if (req.method === 'POST' && order) {
       if (!sameSecret(req.headers['x-lume-signaling-secret'], config.webhookSecret)) {
         answer(401);
         return;
       }
       void readJson(req).then(
-        (body) => {
-          const sessionId = cuidSchema.safeParse(end[1]);
-          const event = sessionEndedEventSchema.safeParse(body);
-          if (!sessionId.success || !event.success) {
-            answer(400);
-            return;
-          }
-          presence.end(sessionId.data, event.data.reason);
-          answer(200, { ok: true });
-        },
+        (body) => answer(...obey(order[1] ?? '', order[2] ?? '', body)),
         () => answer(400),
       );
       return;
@@ -90,11 +86,27 @@ export function createSignalingServer(
     config.timings,
   );
 
+  /** What the API orders about a session. Repeating an order changes nothing. */
+  function obey(id: string, what: string, body: unknown): [status: number, body?: unknown] {
+    const sessionId = cuidSchema.safeParse(id);
+    const ended = sessionEndedEventSchema.safeParse(body);
+    const handedOver = sessionHandedOverSchema.safeParse(body);
+    if (sessionId.success && what === 'end' && ended.success) {
+      presence.end(sessionId.data, ended.data.reason);
+    } else if (sessionId.success && what === 'hand-over' && handedOver.success) {
+      presence.handOver(sessionId.data, handedOver.data.to);
+    } else {
+      return [400];
+    }
+    return [200, { ok: true }];
+  }
+
   io.use((socket, next) => {
     try {
       const peer = authenticatePeer(socket.handshake.auth, config.jwtSecret);
-      if (presence.hasEnded(peer.sessionId)) {
-        next(refusal('SESSION_ENDED', 'this session has ended'));
+      const reason = presence.refusalOf(peer);
+      if (reason) {
+        next(refusal(reason, 'this session is over for whoever has this token'));
         return;
       }
       socket.data.peer = peer;

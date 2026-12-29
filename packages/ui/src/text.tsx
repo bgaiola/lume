@@ -100,6 +100,8 @@ export function later(spanish: string): string {
 
 /** What to call a customer whose name nobody wrote. It changes with its place in the sentence. */
 export const someone = (): string => t('el cliente');
+/** The same for a technician, until the service says who it is. */
+export const someTechnician = (): string => t('tu técnico');
 
 /** What a preposition and an article become when they meet. */
 const joined: Readonly<Record<string, string>> = {
@@ -129,7 +131,7 @@ export function t(spanish: string, values?: Values): string {
           if (value === undefined) {
             return whole;
           }
-          return value === someone()
+          return value === someone() || value === someTechnician()
             ? placed(before ?? '', value, !before && /(?:^|[.:] )$/.test(text.slice(0, at)))
             : `${before ?? ''}${value}`;
         },

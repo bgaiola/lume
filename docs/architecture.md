@@ -23,7 +23,8 @@ The API decides who may enter and keeps the history. Signaling introduces the tw
 3. Both go to signaling with their token. The customer always makes the WebRTC offer.
 4. The first time both are in, signaling tells the API and the session becomes active. It lasts at most four hours.
 5. If somebody disappears, their seat waits for 90 seconds as "away" and the session goes on without them. A session with nobody in it closes after 10 minutes.
-6. Either the technician ends it, or both leave, or the time runs out. The API writes the end once, tells signaling, and signaling closes both sides.
+6. The technician can hand it over to somebody else of their company (`POST /v1/sessions/:key/hand-over`), and so can whoever runs it. The API changes who attends and tells signaling, which frees the seat at once and no longer accepts the old token. The customer stays in, reads the new name, and every permission starts again.
+7. Either the technician ends it, or both leave, or the time runs out. The API writes the end once, tells signaling, and signaling closes both sides.
 
 The room remembers what happened (`EventJournal` in the technician's browser, sent to `POST /v1/sessions/:key/events`) and the API adds what it knows. An event is never changed: a trigger in the database refuses it.
 
@@ -43,7 +44,8 @@ The room remembers what happened (`EventJournal` in the technician's browser, se
 `packages/webrtc` has no screens. `LumeHost` is the technician, `LumeClient` the customer. Both rest on `SignalingLink`, which looks after the socket, and `PeerSession`, which looks after one `RTCPeerConnection`.
 
 - A cut is never the end. The link comes back by itself, checks that the server still knows it, and the customer makes a new offer. Each connection carries a `visit`, so a late message from the previous one is ignored.
-- Only an explicit reason ends a session: `user`, `ended`, `expired`, `host-left`, `replaced`, `busy`, `refused`.
+- Only an explicit reason ends a session: `user`, `ended`, `expired`, `host-left`, `replaced`, `busy`, `handed-over`, `refused`.
+- Whoever comes back from a cut hears what they missed: that the other one left, or that somebody else attends now.
 - Two data channels: `lume.assistance.v1` for permissions, chat and actions, `lume.files.v1` for files, so a large file does not delay a click.
 - The picture adapts its bitrate to the losses and the delay that the other side reports.
 

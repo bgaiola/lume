@@ -8,6 +8,7 @@ import { after, before, test } from 'node:test';
 import {
   customer,
   enterSharing,
+  enterSharingDesktop,
   launch,
   openSession,
   pictureMoves,
@@ -219,6 +220,61 @@ test('a team grows and shrinks, and whoever is out is out at once', async () => 
   await Promise.all([boss.context.close(), guest.context.close()]);
 });
 
+test('a session goes on with a colleague, and the customer knows who it is', async () => {
+  const boss = await holder('Cocinas de Ejemplo');
+  const email = address('pedro');
+  const invited = await boss.api('POST', '/organizations/me/invitations', {
+    email,
+    role: 'TECHNICIAN',
+  });
+  assert.equal(invited.status, 201);
+  const { url } = await stack.mail(email, '/invitacion/');
+  const pedro = as((await stack.signIn(email)).accessToken);
+  await pedro('PATCH', '/users/me', { name: 'Pedro Gil' });
+  const accepted = await pedro('POST', `/invitations/${url.split('/').pop()}/accept`);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const colleague = await technician(browser, stack, { session: await stack.signIn(email) });
+  await colleague.page.goto(stack.urls.panel + '/dashboard');
+
+  const { session } = await openSession(boss.page, stack, 'Ana Prieto');
+  const client = await customer(browser, stack, { desktop: true });
+  await enterSharingDesktop(client.page, stack, session.code);
+  await pictureMoves(boss.page, 'with the first technician');
+  await boss.page.getByRole('button', { name: 'Controlar' }).click();
+  await client.page.getByText('Marta Ruiz quiere usar tu ratón y tu teclado').waitFor();
+  await client.page.getByRole('button', { name: 'Permitir', exact: true }).click();
+  await boss.page.getByText('Ya puedes controlar el equipo.').waitFor();
+
+  await boss.page.getByRole('button', { name: 'Pasar a otra persona' }).click();
+  await boss.page.getByRole('radio', { name: 'Pedro Gil' }).check();
+  await boss.page.getByRole('button', { name: 'Pasar la sesión' }).click();
+  await boss.page.getByText('Pedro Gil sigue con la sesión.').waitFor();
+  await client.page.getByText('Marta Ruiz te pasa con otra persona').waitFor();
+  assert.equal(await client.page.getByRole('list', { name: 'Lo que has permitido' }).count(), 0);
+
+  // The next one finds it on the front page. Nothing that was allowed before counts for them.
+  const row = colleague.page.getByRole('listitem').filter({ hasText: 'Ana Prieto' });
+  await colleague.page.reload();
+  await row.getByRole('link', { name: 'Abrir' }).click();
+  await client.page.getByText('Conectado con Pedro Gil').waitFor();
+  await pictureMoves(colleague.page, 'with the second technician');
+  await colleague.page.getByRole('button', { name: 'Controlar' }).click();
+  await client.page.getByText('Pedro Gil quiere usar tu ratón y tu teclado').waitFor();
+  await client.page.getByRole('button', { name: 'No permitir' }).click();
+
+  // Whoever handed it over does not get back in.
+  await boss.page.goto(`${stack.urls.panel}/session/${session.code}`);
+  await boss.page.getByText('No tienes acceso a esta sesión').waitFor();
+
+  await colleague.page.getByRole('button', { name: 'Finalizar' }).click();
+  await colleague.page.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await client.page.getByText('La sesión ha terminado').waitFor();
+  await boss.page.goto(`${stack.urls.panel}/sesiones/${session.id}`);
+  await boss.page.getByText('Marta Ruiz pasa la sesión a Pedro Gil').waitFor();
+  for (const { page } of [boss, colleague, client]) assert.deepEqual(page.problems, []);
+  await Promise.all([boss, colleague, client].map(({ context }) => context.close()));
+});
+
 test('another program opens a session, and learns how it went', async () => {
   const { page, context } = await holder('Programa de Ejemplo');
   await page.goto(stack.urls.panel + '/ajustes');
@@ -276,7 +332,7 @@ test('an open session can be entered again from the front page', async () => {
   await tech.page.goto(stack.urls.panel + '/dashboard');
   const row = tech.page.getByRole('listitem').filter({ hasText: 'Nuria, compras' });
   await row.getByText(session.code).waitFor();
-  await row.getByRole('link', { name: 'Volver a entrar' }).click();
+  await row.getByRole('link', { name: 'Abrir' }).click();
   await tech.page.waitForURL('**/session/' + session.code);
   await tech.page.getByText(session.code).first().waitFor();
   assert.deepEqual(tech.page.problems, []);

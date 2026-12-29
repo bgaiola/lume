@@ -184,6 +184,10 @@ export const updateSessionRequestSchema = z.object({
 });
 export type UpdateSessionRequest = z.infer<typeof updateSessionRequestSchema>;
 
+/** Somebody else of the company attends it from now on. Permissions start again. */
+export const handOverSessionRequestSchema = z.object({ userId: cuidSchema });
+export type HandOverSessionRequest = z.infer<typeof handOverSessionRequestSchema>;
+
 /* -------------------------------------------------------------------------- */
 /*  What happened in a session                                                 */
 /* -------------------------------------------------------------------------- */
@@ -196,6 +200,7 @@ export const sessionEventKindSchema = z.enum([
   'SESSION_CREATED',
   'CUSTOMER_JOINED',
   'CUSTOMER_LEFT',
+  'HANDED_OVER',
   'SESSION_ENDED',
   'SHARE_STARTED',
   'SHARE_STOPPED',
@@ -229,6 +234,9 @@ export const sessionEventDetailSchema = z.object({
   fileSize: z.number().int().nonnegative().optional(),
   source: z.string().max(80).optional(),
   reason: z.string().max(80).optional(),
+  /** The names of who attended it and who attends it now. */
+  from: z.string().max(200).optional(),
+  to: z.string().max(200).optional(),
 });
 export type SessionEventDetail = z.infer<typeof sessionEventDetailSchema>;
 
@@ -236,6 +244,7 @@ export type SessionEventDetail = z.infer<typeof sessionEventDetailSchema>;
 export const systemEventKinds = [
   'SESSION_CREATED',
   'CUSTOMER_JOINED',
+  'HANDED_OVER',
   'SESSION_ENDED',
   'RATED',
 ] as const satisfies readonly SessionEventKind[];

@@ -37,6 +37,7 @@ export const endings: Record<LumeDisconnectReason, () => string> = {
   'host-left': () => t('Has salido de la sesión.'),
   replaced: () => t('Has abierto esta sesión en otra ventana. Sigue allí.'),
   busy: () => t('Esta sesión ya está abierta en otra ventana.'),
+  'handed-over': () => t('Otra persona de tu empresa sigue con la sesión.'),
   refused: () => t('El acceso a esta sesión ha caducado.'),
   'connection-lost': () => t('Se ha perdido la conexión.'),
 };

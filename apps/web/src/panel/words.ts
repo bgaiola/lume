@@ -41,6 +41,7 @@ const events: Record<SessionEventKind, () => string> = {
   SESSION_CREATED: () => t('Se crea la sesión'),
   CUSTOMER_JOINED: () => t('El cliente entra'),
   CUSTOMER_LEFT: () => t('El cliente sale'),
+  HANDED_OVER: () => t('Sigue con la sesión otra persona'),
   SESSION_ENDED: () => t('Finaliza la sesión'),
   SHARE_STARTED: () => t('El cliente empieza a compartir'),
   SHARE_STOPPED: () => t('El cliente deja de compartir'),
@@ -78,6 +79,9 @@ const reasons: Record<string, () => string> = {
 
 /** One line of the session's record, in words anybody understands. */
 export function eventWords({ kind, actor, detail }: SessionEvent): string {
+  if (kind === 'HANDED_OVER' && detail?.from && detail.to) {
+    return t('{from} pasa la sesión a {to}', { from: detail.from, to: detail.to });
+  }
   const words =
     kind === 'VOICE_STARTED' || kind === 'VOICE_ENDED'
       ? actor === 'CUSTOMER'

@@ -54,6 +54,7 @@ const finalRefusals = new Set<RefusalCode>([
   'SESSION_FULL',
   'SESSION_ENDED',
   'REPLACED',
+  'HANDED_OVER',
 ]);
 const usualWaits = {
   /** For an answer that proves the connection works. */

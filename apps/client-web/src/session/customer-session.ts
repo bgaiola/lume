@@ -54,8 +54,13 @@ export interface CustomerState {
   trouble: Trouble | null;
 }
 
+type CustomerHappenings = {
+  /** Another technician attends them now. */
+  relieved: undefined;
+};
+
 /** One visit of the customer to a session. */
-export class CustomerSession extends Observable<CustomerState> {
+export class CustomerSession extends Observable<CustomerState, CustomerHappenings> {
   readonly client: LumeClient;
   readonly desk: CustomerDesk;
   readonly chat: ChatLog;
@@ -279,7 +284,16 @@ export class CustomerSession extends Observable<CustomerState> {
       this.met ||= state === 'connected';
       this.update({ link: state });
     });
-    client.on('presence', ({ presence }) => this.update({ presence }));
+    let attending: string | null = null;
+    client.on('presence', ({ presence, visit }) => {
+      this.update({ presence });
+      if (presence === 'here') {
+        if (attending && visit !== attending) {
+          this.emit('relieved', undefined);
+        }
+        attending = visit;
+      }
+    });
     client.on('assistance', (peer) => {
       desk.attach(peer);
       chat.attach(peer);
@@ -358,4 +372,3 @@ const permissionEvents = [
 const recorded = new Set<string>(permissionEvents);
 
 const stopTracks = (stream: MediaStream) => stream.getTracks().forEach((track) => track.stop());
-

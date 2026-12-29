@@ -121,12 +121,14 @@ const connected = ({ socket }: Person): Promise<void> =>
 const cut = (person: Person): void => {
   person.socket.io.engine.close();
 };
-const end = (id: string, body: unknown, key = webhookSecret) =>
-  fetch(`${url}/internal/sessions/${id}/end`, {
+const tell = (id: string, what: string, body: unknown, key = webhookSecret) =>
+  fetch(`${url}/internal/sessions/${id}/${what}`, {
     method: 'POST',
     headers: { 'x-lume-signaling-secret': key },
     body: JSON.stringify(body),
   });
+const end = (id: string, body: unknown, key?: string) => tell(id, 'end', body, key);
+const handOver = (id: string, body: unknown, key?: string) => tell(id, 'hand-over', body, key);
 
 it('introduces the two people to each other and to nobody else', async () => {
   const technician = join('host');
@@ -297,6 +299,110 @@ it('ends a session for everybody when the API says so, and keeps it ended', asyn
   expect(reportEnded).not.toHaveBeenCalled();
 });
 
+it('tells whoever comes back from a cut that the other one left meanwhile', async () => {
+  for (const [stays, goes] of [
+    ['host', 'client'],
+    ['client', 'host'],
+  ] as const) {
+    session += goes;
+    const waiting = join(stays, { reconnection: false });
+    const leaving = join(goes);
+    await waiting.next(SIGNALING_EVENTS.peerJoined);
+    cut(waiting);
+    await leaving.next(SIGNALING_EVENTS.peerAway);
+    leaving.socket.disconnect();
+    await wait(50);
+    waiting.socket.connect();
+    expect(await waiting.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({
+      role: goes,
+      reason: 'left',
+    });
+    // Once is enough, and somebody new has nothing to hear about it.
+    cut(waiting);
+    waiting.socket.connect();
+    await wait(50);
+    expect(waiting.heard.map((h) => h.event)).not.toContain(SIGNALING_EVENTS.peerLeft);
+  }
+});
+
+it('says that both had vanished to whoever comes back first', async () => {
+  const technician = join('host', { reconnection: false });
+  const customer = join('client', { reconnection: false });
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  await customer.next(SIGNALING_EVENTS.peerJoined);
+  cut(technician);
+  cut(customer);
+  await wait(graceMs + 40);
+  technician.socket.connect();
+  // The picture may still be arriving directly: this is not a goodbye.
+  expect(await technician.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({
+    role: 'client',
+    reason: 'timeout',
+  });
+});
+
+it('gives the seat of the technician to a colleague, and not back to the former', async () => {
+  const colleagueId = 'clcolleague0000000000001';
+  const technician = join('host');
+  const customer = join('client');
+  const first = await customer.next(SIGNALING_EVENTS.peerJoined);
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  expect((await handOver(session, { to: colleagueId }, 'wrong secret')).status).toBe(401);
+  expect((await handOver(session, { to: 'nobody' })).status).toBe(400);
+  expect(technician.heard).toEqual([]);
+
+  expect((await handOver(session, { to: colleagueId })).status).toBe(200);
+  expect(await technician.next(SIGNALING_EVENTS.error)).toMatchObject({ code: 'HANDED_OVER' });
+  await technician.next('disconnect');
+  expect(await customer.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({
+    role: 'host',
+    reason: 'handed-over',
+  });
+  const back = join('host', { instance: 'host-copy-2' });
+  expect(await back.next('connect_error')).toEqual({ code: 'HANDED_OVER' });
+
+  join('host', { as: token('host', { sub: colleagueId }), instance: 'host-copy-3' });
+  const second = await customer.next(SIGNALING_EVENTS.peerJoined);
+  expect(second).toMatchObject({ role: 'host', instance: 'host-copy-3' });
+  expect(second.visit).not.toBe(first.visit);
+  expect(reportEnded).not.toHaveBeenCalled();
+});
+
+it('hands over a session whose technician or customer is away, or that nobody has opened', async () => {
+  const colleagueId = 'clcolleague0000000000001';
+  const colleague = () => join('host', { as: token('host', { sub: colleagueId }) });
+  expect((await handOver(session, { to: colleagueId })).status).toBe(200);
+  expect(await join('host').next('connect_error')).toEqual({ code: 'HANDED_OVER' });
+  await connected(colleague());
+
+  session += 'b';
+  const technician = join('host', { reconnection: false });
+  const customer = join('client', { reconnection: false });
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  cut(technician);
+  await customer.next(SIGNALING_EVENTS.peerAway);
+  cut(customer);
+  await wait(30);
+  await handOver(session, { to: colleagueId });
+  // Its seat is not kept for them any more, and the colleague does not have to wait.
+  const now = colleague();
+  await connected(now);
+  customer.socket.connect();
+  expect(await now.next(SIGNALING_EVENTS.peerJoined)).toMatchObject({ role: 'client' });
+  await wait(graceMs + 200);
+  expect(reportEnded).not.toHaveBeenCalled();
+});
+
+it('changes nothing when a session is handed over to whoever has it', async () => {
+  const technician = join('host');
+  const customer = join('client');
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  await customer.next(SIGNALING_EVENTS.peerJoined);
+  expect((await handOver(session, { to: technicianId })).status).toBe(200);
+  await wait(50);
+  expect([technician.heard, customer.heard]).toEqual([[], []]);
+});
+
 it('gets everybody back after a restart, without telling anyone that they left', async () => {
   const technician = join('host');
   const customer = join('client');
@@ -307,8 +413,12 @@ it('gets everybody back after a restart, without telling anyone that they left',
   await technician.next('disconnect');
   server = make();
   await server.listen(port);
-  expect(await technician.next(SIGNALING_EVENTS.peerJoined)).toMatchObject({ instance: 'client-copy-1' });
-  expect(await customer.next(SIGNALING_EVENTS.peerJoined)).toMatchObject({ instance: 'host-copy-1' });
+  expect(await technician.next(SIGNALING_EVENTS.peerJoined)).toMatchObject({
+    instance: 'client-copy-1',
+  });
+  expect(await customer.next(SIGNALING_EVENTS.peerJoined)).toMatchObject({
+    instance: 'host-copy-1',
+  });
   expect(technician.heard.map((h) => h.event)).not.toContain(SIGNALING_EVENTS.peerLeft);
   expect(reportEnded).not.toHaveBeenCalled();
 });
@@ -321,7 +431,9 @@ it('cuts off somebody who floods the relay', async () => {
     customer.socket.emit(SIGNALING_EVENTS.ice, { to: 'x', from: 'x', candidate: null });
   }
   await customer.next('disconnect');
-  expect(technician.heard.filter((h) => h.event === SIGNALING_EVENTS.ice).length).toBeLessThanOrEqual(400);
+  expect(
+    technician.heard.filter((h) => h.event === SIGNALING_EVENTS.ice).length,
+  ).toBeLessThanOrEqual(400);
 });
 
 it('answers when a client asks whether the connection is alive', async () => {

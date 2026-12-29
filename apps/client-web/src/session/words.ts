@@ -18,8 +18,7 @@ export const permissions: Record<
   control: {
     question: (technician) =>
       t('¿Dejas que {technician} use el ratón y el teclado de este equipo?', { technician }),
-    detail: () =>
-      t('Tú también podrás usarlos. Puedes quitarle el control en cualquier momento.'),
+    detail: () => t('Tú también podrás usarlos. Puedes quitarle el control en cualquier momento.'),
     active: () => t('Puede usar el ratón y el teclado'),
     stop: () => t('Quitar el control'),
   },
@@ -154,7 +153,16 @@ export const endings: Record<
   busy: {
     title: () => t('Esta sesión ya está abierta en otro sitio'),
     detail: () =>
-      t('Ciérrala en el otro dispositivo o ventana. Aquí se volverá a intentar cada pocos segundos.'),
+      t(
+        'Ciérrala en el otro dispositivo o ventana. Aquí se volverá a intentar cada pocos segundos.',
+      ),
+    comeBack: true,
+    rate: false,
+  },
+  // Only the technician's side ends like this.
+  'handed-over': {
+    title: () => t('Has salido de la sesión'),
+    detail: () => t('Ya no compartes nada. Si ha sido sin querer, puedes volver.'),
     comeBack: true,
     rate: false,
   },

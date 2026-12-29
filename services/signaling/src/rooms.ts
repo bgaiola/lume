@@ -1,4 +1,4 @@
-import { type SignalingRole } from '@lume/protocol';
+import { type PeerLeftEvent, type SignalingRole } from '@lume/protocol';
 
 /**
  * Who is in each session, in memory.
@@ -25,7 +25,14 @@ export interface Room {
   client: Seat | null;
   /** True once a customer has been here. A code nobody used stays usable. */
   used: boolean;
+  /** Who left while this role was not there to hear it. */
+  readonly unheard: Partial<Record<SignalingRole, Farewell>>;
   timer: NodeJS.Timeout | null;
+}
+
+export interface Farewell {
+  readonly who: Seat;
+  readonly reason: NonNullable<PeerLeftEvent['reason']>;
 }
 
 export interface Arrival {
@@ -63,7 +70,7 @@ export class RoomRegistry {
       return { ok: false };
     }
     if (!room) {
-      room = { sessionId, host: null, client: null, used: false, timer: null };
+      room = { sessionId, host: null, client: null, used: false, unheard: {}, timer: null };
       this.rooms.set(sessionId, room);
     }
     cancel(room);
@@ -113,8 +120,10 @@ export class RoomRegistry {
   }
 }
 
-export const across = (room: Room, role: SignalingRole): Seat | null =>
-  role === 'host' ? room.client : room.host;
+export const opposite = (role: SignalingRole): SignalingRole =>
+  role === 'host' ? 'client' : 'host';
+
+export const across = (room: Room, role: SignalingRole): Seat | null => room[opposite(role)];
 
 function cancel(item: { timer: NodeJS.Timeout | null }): void {
   if (item.timer) {

@@ -414,5 +414,15 @@
   "Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.": "You will get a short code for your customer. They type it at lumeapp.es, or join with your link.",
   "Salir de tu cuenta": "Sign out of your account",
   "Herramientas y paneles": "Tools and panels",
-  "El control espera a que {peer} responda.": "Control waits for {peer} to answer."
+  "El control espera a que {peer} responda.": "Control waits for {peer} to answer.",
+  "Pasar a otra persona": "Hand over to someone else",
+  "¿Quién sigue con la sesión?": "Who carries on with the session?",
+  "El cliente se queda dentro y verá el nombre de quien le atiende. Los permisos se piden de nuevo.": "The customer stays in and will see the name of whoever helps them. Permissions are asked for again.",
+  "Personas de tu equipo": "People in your team",
+  "Pasar la sesión": "Hand over the session",
+  "Sigue con la sesión otra persona": "Someone else carries on with the session",
+  "{from} pasa la sesión a {to}": "{from} hands the session over to {to}",
+  "Otra persona de tu empresa sigue con la sesión.": "Someone else from your company is carrying on with the session.",
+  "{name} sigue con la sesión.": "{name} is carrying on with the session.",
+  "Abrir": "Open"
 }
