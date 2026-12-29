@@ -391,8 +391,8 @@ export class FileExchange extends Observable<
 
   private receiveBytes(bytes: Uint8Array): void {
     const { incoming } = this;
-    if (!incoming?.started) {
-      return; // Left over from a file already cancelled.
+    if (!incoming?.started || incoming.ending) {
+      return; // Left over from a file already cancelled, or more than there was.
     }
     incoming.received += bytes.byteLength;
     if (incoming.received > incoming.size) {

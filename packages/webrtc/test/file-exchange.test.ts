@@ -353,11 +353,14 @@ describe('a file that is all there, on its way to its place', () => {
   }
 
   // Each of these would leave it in the folder without a trace in the record.
-  it.each(['file-cancel', 'file-failed', 'the connection', 'the button'])(
+  it.each(['file-cancel', 'file-failed', 'more bytes', 'the connection', 'the button'])(
     'is recorded as received, whatever happens meanwhile: %s',
     async (what) => {
       const { customer, a, into, say, place, finished, cancel } = await placing();
-      if (what === 'the connection') {
+      if (what === 'more bytes') {
+        say({ type: 'file-start' });
+        a.send(new ArrayBuffer(1));
+      } else if (what === 'the connection') {
         a.close();
       } else if (what === 'the button') {
         customer.cancel(into().id);
