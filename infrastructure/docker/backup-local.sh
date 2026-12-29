@@ -16,6 +16,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 exec 9>"$config/lock"
 flock -n 9 || exit 0
+# The ones made before each deployment stay on this machine, for as long at most.
+find "$config" -path '*/before/*' -name '*.dump*' -mtime +"$((keep_days - 1))" -delete
 export GIT_SSH_COMMAND="ssh -p 443 -o Hostname=ssh.github.com -o HostKeyAlias=github.com -i '$config/deploy' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$config/known_hosts' -o ConnectTimeout=12"
 git clone --quiet --depth 1 "$vault" "$work/vault"
 cd "$work/vault"

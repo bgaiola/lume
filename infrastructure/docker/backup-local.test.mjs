@@ -1,7 +1,16 @@
 // The daily copy, with a vault, a key and a database made up for the occasion.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
@@ -59,8 +68,18 @@ before(() => {
     mkdirSync(folder, { mode: 0o700 });
   }
   const gpg = (...args) =>
-    execFileSync('gpg', ['--homedir', keys, '--batch', '--quiet', ...args], { stdio: ['ignore', 'pipe', 'ignore'] });
-  gpg('--passphrase', '', '--quick-generate-key', 'backup@lume.invalid', 'rsa2048', 'encr', 'never');
+    execFileSync('gpg', ['--homedir', keys, '--batch', '--quiet', ...args], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  gpg(
+    '--passphrase',
+    '',
+    '--quick-generate-key',
+    'backup@lume.invalid',
+    'rsa2048',
+    'encr',
+    'never',
+  );
   writeFileSync(path.join(config, 'recipient.asc'), gpg('--armor', '--export'));
   // Docker, for the two containers this asks. `db` answers only when it is told to.
   writeFileSync(
@@ -100,10 +119,14 @@ test('the copy opens with the key, and only with the key', async () => {
     execFileSync('git', ['-C', vault, 'show', `main:daily/${dayAgo(0)}.dump.gpg`]),
   );
   assert.ok(!readFileSync(sealed).includes('database'));
-  const opened = execFileSync('gpg', ['--homedir', keys, '--batch', '--quiet', '--decrypt', sealed], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
+  const opened = execFileSync(
+    'gpg',
+    ['--homedir', keys, '--batch', '--quiet', '--decrypt', sealed],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    },
+  );
   assert.equal(opened, 'the whole database');
 });
 
@@ -128,6 +151,24 @@ test('one copy a day, and the first one in an empty vault', async () => {
   const first = git('-C', vault, 'rev-parse', 'main');
   await run();
   assert.equal(git('-C', vault, 'rev-parse', 'main'), first);
+});
+
+test('the copies made before a deployment do not outlive the daily ones', async () => {
+  await run();
+  const before = path.join(config, 'before');
+  mkdirSync(before);
+  for (const [name, days] of Object.entries({
+    'old.dump': 35.1,
+    'half.dump.part': 90,
+    'new.dump': 34,
+  })) {
+    writeFileSync(path.join(before, name), 'the whole database');
+    const at = new Date(Date.now() - days * 86_400_000);
+    utimesSync(path.join(before, name), at, at);
+  }
+  // Also when the copy of the day is made already.
+  await run();
+  assert.deepEqual(readdirSync(before), ['new.dump']);
 });
 
 test('the days are the ones the privacy page promises', () => {
