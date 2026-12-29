@@ -536,6 +536,7 @@ function LiveRoom({
               key={each}
               icon={panelWords[each].icon}
               label={panelWords[each].label}
+              kept="middle"
               aria-expanded={panel === each}
               aria-controls="room-panel"
               aria-label={

@@ -25,11 +25,14 @@ export function Menu({
   label,
   icon,
   items,
+  kept,
   className = 'tool',
 }: {
   label: string;
   icon?: ReactNode;
   items: readonly MenuItem[];
+  /** When its name gives way in a narrow window. See `Tool`. */
+  kept?: string;
   className?: string;
 }): JSX.Element {
   const id = useId();
@@ -104,6 +107,8 @@ export function Menu({
         ref={button}
         type="button"
         className={className}
+        title={label}
+        data-kept={kept}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}

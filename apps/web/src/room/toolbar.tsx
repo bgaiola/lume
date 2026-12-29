@@ -24,15 +24,29 @@ import { type RecordingState } from './recording';
 
 import { Menu, type MenuItem } from '@/components/ui/menu';
 
+/**
+ * When there is no room for every name: `first` keeps it to the end, because it
+ * says what is going on. `last` is the first one to become just a picture.
+ */
+export type NameKept = 'first' | 'middle' | 'last';
+
 interface ToolProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon: LucideIcon;
   label: string;
   on?: boolean;
+  kept?: NameKept;
 }
 
-export function Tool({ icon: Icon, label, on, ...props }: ToolProps): JSX.Element {
+export function Tool({ icon: Icon, label, on, kept, ...props }: ToolProps): JSX.Element {
   return (
-    <button type="button" className="tool" aria-pressed={on} title={label} {...props}>
+    <button
+      type="button"
+      className="tool"
+      aria-pressed={on}
+      title={label}
+      data-kept={kept}
+      {...props}
+    >
       <Icon size={17} aria-hidden />
       <span>{label}</span>
     </button>
@@ -46,6 +60,7 @@ function PermissionTool({
   label,
   onLabel,
   disabled,
+  kept,
   onAsk,
   onStop,
 }: {
@@ -54,6 +69,7 @@ function PermissionTool({
   label: string;
   onLabel: string;
   disabled: boolean;
+  kept?: NameKept;
   onAsk: () => void;
   onStop: () => void;
 }) {
@@ -63,6 +79,7 @@ function PermissionTool({
         icon={Hand}
         label={t('Esperando permiso')}
         data-asked
+        kept="first"
         title={t('Pulsa para retirar la petición')}
         onClick={onStop}
       />
@@ -75,6 +92,7 @@ function PermissionTool({
       label={on ? onLabel : label}
       on={on}
       disabled={disabled && !on}
+      kept={kept}
       onClick={on ? onStop : onAsk}
     />
   );
@@ -119,25 +137,53 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
         label={t('Controlar')}
         onLabel={t('Dejar el control')}
         disabled={!ready}
+        kept="first"
         onAsk={() => props.onControl(true)}
         onStop={() => props.onControl(false)}
       />
       {controlling && props.onScreenKeyboard && (
-        <Tool icon={Keyboard} label={t('Teclado')} onClick={props.onScreenKeyboard} />
+        <Tool
+          icon={Keyboard}
+          label={t('Teclado')}
+          kept="middle"
+          onClick={props.onScreenKeyboard}
+        />
       )}
       {controlling && keys.length > 0 && (
-        <Menu label={t('Teclas')} icon={<Keyboard size={17} aria-hidden />} items={keys} />
+        <Menu
+          label={t('Teclas')}
+          icon={<Keyboard size={17} aria-hidden />}
+          items={keys}
+          kept="middle"
+        />
       )}
       {monitors.length > 1 &&
         (permissions.display === 'asked' ? (
-          <Tool icon={Monitor} label={t('Esperando permiso')} data-asked disabled />
+          <Tool icon={Monitor} label={t('Esperando permiso')} data-asked kept="first" disabled />
         ) : (
-          <Menu label={t('Monitor')} icon={<Monitor size={17} aria-hidden />} items={monitors} />
+          <Menu
+            label={t('Monitor')}
+            icon={<Monitor size={17} aria-hidden />}
+            items={monitors}
+            kept="middle"
+          />
         ))}
       {permissions.capture === 'asked' ? (
-        <Tool icon={Hand} label={t('Esperando permiso')} data-asked onClick={props.onCapture} />
+        <Tool
+          icon={Hand}
+          label={t('Esperando permiso')}
+          data-asked
+          kept="first"
+          onClick={props.onCapture}
+        />
       ) : (
-        <Tool icon={Camera} label={t('Capturar')} disabled={!ready} onClick={props.onCapture} />
+        <Tool
+          icon={Camera}
+          label={t('Capturar')}
+          kept="last"
+          disabled={!ready}
+          onClick={props.onCapture}
+        />
       )}
       {recordable &&
         (recordingNow ? (
@@ -147,11 +193,13 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
               label={t('Parar {time}', { time: formatClock(recording.seconds) })}
               aria-label={t('Parar la grabación')}
               data-recording={recording.status}
+              kept="first"
               onClick={() => props.onRecord(false)}
             />
             <Tool
               icon={recording.status === 'paused' ? Play : Pause}
               label={recording.status === 'paused' ? t('Seguir') : t('Pausar')}
+              kept="last"
               onClick={() => props.onPause(recording.status !== 'paused')}
             />
           </>
@@ -162,6 +210,7 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
             label={t('Grabar')}
             onLabel={t('Preparando la grabación')}
             disabled={!ready || recording.status === 'saving'}
+            kept="middle"
             onAsk={() => props.onRecord(true)}
             onStop={() => props.onRecord(false)}
           />
@@ -173,6 +222,7 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
           label={t('Portapapeles')}
           onLabel={t('Portapapeles compartido')}
           disabled={!ready}
+          kept="last"
           onAsk={() => props.onClipboard(true)}
           onStop={() => props.onClipboard(false)}
         />
@@ -182,6 +232,7 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
           icon={microphone === 'on' ? Mic : MicOff}
           label={microphone === 'on' ? t('Silenciar') : t('Hablar')}
           on={microphone === 'on'}
+          kept="last"
           disabled={microphone === 'asking'}
           onClick={() => props.onMicrophone(microphone !== 'on')}
         />
@@ -190,6 +241,7 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
         <Menu
           label={t('Vista')}
           icon={<ZoomIn size={17} aria-hidden />}
+          kept="last"
           items={[
             {
               label: t('Pantalla entera'),
@@ -208,6 +260,7 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
         <Tool
           icon={props.fullscreen ? Minimize : Maximize}
           label={props.fullscreen ? t('Salir de pantalla completa') : t('Pantalla completa')}
+          kept="last"
           onClick={props.onFullscreen}
         />
       )}

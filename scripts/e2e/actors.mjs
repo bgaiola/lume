@@ -6,7 +6,13 @@ export function launch(options = {}) {
   return chromium.launch({
     executablePath: process.env.LUME_TEST_CHROME || undefined,
     headless: true,
-    args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+    args: [
+      '--autoplay-policy=no-user-gesture-required',
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+      // A page that says to be on the internet and has ours, which is on this machine, inside.
+      '--disable-features=LocalNetworkAccessChecks',
+    ],
     ...options,
   });
 }
@@ -26,6 +32,7 @@ async function forceRelay(context) {
 
 /** A moving picture in place of the operating system's screen picker. */
 export function fakeScreen() {
+  if (!navigator.mediaDevices) return; // The empty page before the real one.
   Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
     configurable: true,
     value: async () => {
@@ -69,7 +76,7 @@ export function fakeDesktop() {
   let sequence = 0;
   let generation = 1;
   const canvas = document.createElement('canvas');
-  const picture = async () => {
+  const picture = () => {
     canvas.width = display.width;
     canvas.height = display.height;
     const c = canvas.getContext('2d');
@@ -83,8 +90,8 @@ export function fakeDesktop() {
     c.font = '32px sans-serif';
     c.fillText(machine.text || 'Escribe aquí', 160, 270);
     c.fillText(`Clics: ${machine.clicks}`, 160, 330);
-    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.8));
-    return new Uint8Array(await blob.arrayBuffer());
+    // `toBlob` waits for an idle moment, which can take longer than any real capture.
+    return Uint8Array.from(atob(canvas.toDataURL('image/jpeg', 0.8).split(',')[1]), (c) => c.charCodeAt(0));
   };
   const allowed = new Set();
   const answers = {
@@ -100,7 +107,7 @@ export function fakeDesktop() {
     },
     async share_frame() {
       await new Promise((done) => setTimeout(done, 60));
-      const jpeg = await picture();
+      const jpeg = picture();
       const frame = new Uint8Array(17 + jpeg.length);
       const view = new DataView(frame.buffer);
       frame[0] = 1;
@@ -216,6 +223,20 @@ export async function enterSharingDesktop(client, stack, code) {
   await client.getByLabel('He pedido yo esta ayuda').check();
   await client.getByRole('button', { name: 'Entrar y compartir' }).click();
   await client.getByText('Conectado con', { exact: false }).waitFor();
+}
+
+/** Our page inside another program's, the way FABBRO has it. */
+export async function framedBy(site, page, stack, code) {
+  await page.context().route(`${site}/**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<body style="margin:0"><p>Otro programa</p><iframe
+        style="width:60vw;height:40dvh;border:1px solid #999" referrerpolicy="no-referrer"
+        allow="display-capture ${stack.urls.client}" src="${stack.urls.client}/${code}"></iframe>`,
+    }),
+  );
+  await page.goto(`${site}/`);
+  return page.frameLocator('iframe');
 }
 
 /** The customer says yes, once the question can be answered. */

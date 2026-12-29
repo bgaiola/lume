@@ -12,6 +12,7 @@ import {
   customer,
   enterSharing,
   enterSharingDesktop,
+  framedBy,
   launch,
   openSession,
   pictureMoves,
@@ -251,7 +252,7 @@ test('the end is for both, with a rating and a record of what was allowed', asyn
   await s.client.getByRole('button', { name: 'No permitir' }).click();
   await s.panel.getByRole('button', { name: 'Finalizar' }).click();
   await s.panel.getByRole('button', { name: 'Finalizar sesión' }).click();
-  await s.panel.getByText('Sesión terminada').waitFor();
+  await s.panel.getByText('Sesión finalizada').waitFor();
   await s.client.getByText('La sesión ha terminado').waitFor();
   await s.client.getByText('Muy bien').click();
   await s.client.getByLabel(/añadir algo/).fill('Rápido y claro.');
@@ -330,4 +331,41 @@ test('a link to another session never takes the customer out of this one by itse
   await s.panel.getByText(/ha salido|Esperando/).first().waitFor();
   await other.context.close();
   await s.close();
+});
+
+test('the customer gets help without leaving FABBRO, and no other site can frame the page', async () => {
+  const [tech, client] = await Promise.all([
+    technician(browser, stack),
+    customer(browser, stack, { viewport: { width: 1366, height: 768 } }),
+  ]);
+  const { session } = await openSession(tech.page, stack, 'Desde FABBRO');
+  const stranger = await framedBy('https://example.com', client.page, stack, session.code);
+  await client.page.waitForTimeout(500);
+  assert.equal(await stranger.getByText('Recibir ayuda').count(), 0);
+  // The browser says so aloud. That is what this test wants.
+  client.page.problems.length = 0;
+
+  const inside = await framedBy('https://fabbroapp.es', client.page, stack, session.code);
+  await inside.getByLabel('He pedido yo esta ayuda').check();
+  await inside.getByRole('button', { name: 'Entrar y compartir pantalla' }).click();
+  await pictureMoves(tech.page, 'inside another program');
+  // The room there is small. What matters has to be in sight without looking for it.
+  const inSight = (locator) =>
+    locator.evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      const header = document.querySelector('.masthead').getBoundingClientRect().bottom;
+      return top >= header && bottom <= window.innerHeight;
+    });
+  assert.ok(await inSight(inside.getByText('Conectado con')));
+  // That program does not lend the microphone, so nobody is offered to talk.
+  assert.equal(await inside.getByRole('button', { name: 'Hablar' }).count(), 0);
+  await inside.getByRole('button', { name: 'Archivos' }).scrollIntoViewIfNeeded();
+  await tech.page.getByRole('button', { name: 'Grabar' }).click();
+  const yes = inside.getByRole('button', { name: 'Permitir', exact: true });
+  await yes.waitFor();
+  assert.ok(await inSight(inside.getByText('grabe en vídeo')) && (await inSight(yes)));
+  await yes.click();
+  await tech.page.getByRole('button', { name: 'Parar la grabación' }).waitFor();
+  assert.deepEqual([...tech.page.problems, ...client.page.problems], []);
+  await Promise.all([tech.context.close(), client.context.close()]);
 });

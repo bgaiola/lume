@@ -406,8 +406,13 @@
   display: flex;
   flex: none;
 }
+/* The tools scroll under them, so that the chat is never out of sight. */
 .room-tabs {
+  position: sticky;
+  right: 0;
+  z-index: 1;
   border-left: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
 }
 .tool {
   position: relative;
@@ -446,6 +451,26 @@
 .tool[data-recording] {
   color: hsl(var(--danger));
   font-variant-numeric: tabular-nums;
+}
+/* Names give way to the pictures as the window gets narrower. They can still be
+   heard with a screen reader and seen by resting the pointer. */
+@media (max-width: 93rem) {
+  .tool[data-kept='last'] > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 68rem) {
+  .tool[data-kept='middle'] > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .tool[data-badge]::after {
   display: grid;
@@ -686,9 +711,57 @@ kbd {
   height: 1.15rem;
   accent-color: hsl(var(--primary));
 }
+/* A phone held upright: the panels with their names, under the tools. */
 @media (max-width: 40rem) {
   .room-bar .action-stop {
     padding-inline: 0.7rem;
+  }
+  /* It takes two lines here, and notices come from below. */
+  .stage-keyboard-note {
+    top: 0;
+    bottom: auto;
+  }
+  .room-status [data-quality='good'] {
+    display: none;
+  }
+  .room-row {
+    display: grid;
+    overflow-x: visible;
+  }
+  .room-tools {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .room-tabs {
+    border-top: 1px solid hsl(var(--border));
+    border-left: 0;
+  }
+  .room-tabs > .tool {
+    flex: 1 1 auto;
+    padding-inline: 0.25rem;
+  }
+  .room-tabs > .tool[data-kept] > span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}
+/* A phone on its side: the picture needs all the height there is. */
+@media (max-height: 32rem) and (max-width: 63.99rem) and (orientation: landscape) {
+  .room[data-panel] {
+    grid-template:
+      'bar bar' auto
+      'stage panel' minmax(0, 1fr)
+      'row row' auto
+      / minmax(0, 1fr) minmax(14rem, 19rem);
+  }
+  .room-bar {
+    padding-block: 0.1rem;
+  }
+  .room-panel {
+    border-top: 0;
+    border-left: 1px solid hsl(var(--border));
   }
 }
 @media (min-width: 64rem) {

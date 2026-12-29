@@ -149,6 +149,7 @@
   gap: 1rem;
 }
 .question {
+  scroll-margin: 5.25rem 1rem;
   display: grid;
   gap: 0.75rem;
   border: 2px solid hsl(var(--foreground));
@@ -315,5 +316,27 @@
   .product-section {
     grid-template-columns: 1fr 1.2fr;
     gap: 4rem;
+  }
+}
+@media (max-height: 36rem) {
+  .page .masthead-inner {
+    min-height: 3.1rem;
+  }
+  .page .masthead .action-stop,
+  .page .masthead .action-secondary {
+    min-height: 2.5rem;
+    padding-block: 0.3rem;
+  }
+  .narrow {
+    padding-block: 1.1rem;
+  }
+  .narrow .page-title {
+    font-size: 1.6rem;
+  }
+  .visit {
+    padding-block: 0.85rem;
+  }
+  .question {
+    scroll-margin-top: 4rem;
   }
 }

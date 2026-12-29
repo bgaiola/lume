@@ -1,6 +1,6 @@
 import { t, useObservable } from '@lume/ui';
 import { type CustomerDesk } from '@lume/webrtc';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { permissions } from './words';
 
@@ -20,11 +20,14 @@ export function PermissionQuestion({
 }): JSX.Element {
   const { question, deciding } = useObservable(desk);
   const [ready, setReady] = useState<string | null>(null);
+  const box = useRef<HTMLElement>(null);
   const id = question?.id;
   useEffect(() => {
     if (!id) {
       return;
     }
+    // In a small window they may be further down, reading the chat.
+    box.current?.scrollIntoView({ block: 'nearest' });
     const timer = setTimeout(() => setReady(id), thinkMs);
     return () => clearTimeout(timer);
   }, [id]);
@@ -43,7 +46,7 @@ export function PermissionQuestion({
   return (
     <div role="alert">
       {question && (
-        <section className="question" aria-labelledby="question-text">
+        <section ref={box} className="question" aria-labelledby="question-text">
           <p id="question-text" className="text-lg font-semibold">
             {permissions[question.kind].question(technician, question)}
           </p>
