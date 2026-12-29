@@ -217,6 +217,8 @@ test('a session can be held from beginning to end with the keyboard alone', asyn
   const { page: panel } = tech;
   await panel.goto(`${stack.urls.panel}/dashboard`);
   await panel.getByRole('heading', { name: 'Sesiones', level: 1 }).waitFor();
+  await reach(panel, 'Tu nombre, como lo verán tus clientes');
+  await panel.keyboard.type('Lucía Vidal');
   await reach(panel, '¿A quién vas a atender?');
   await panel.keyboard.type('Ana Prieto');
   await panel.keyboard.press('Enter');

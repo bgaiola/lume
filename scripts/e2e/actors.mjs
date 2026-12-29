@@ -225,7 +225,12 @@ function watch(page, who) {
 /** Open a session from the panel, as a technician does. Returns the customer's link. */
 export async function openSession(panel, stack, clientName) {
   await panel.goto(stack.urls.panel + '/session/new');
-  if (clientName) await panel.getByLabel(/A quién vas a atender/).fill(clientName);
+  const who = panel.getByLabel(/A quién vas a atender/);
+  await who.waitFor();
+  // Asked only the first time.
+  const own = panel.getByLabel('Tu nombre, como lo verán tus clientes');
+  if (await own.isVisible()) await own.fill('Lucía Vidal');
+  if (clientName) await who.fill(clientName);
   const created = panel.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/v1/sessions',
   );

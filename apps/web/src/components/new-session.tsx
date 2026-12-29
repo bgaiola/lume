@@ -1,4 +1,8 @@
-import { type CreateSessionResponse, type HostTokenResponse } from '@lume/protocol';
+import {
+  type AuthenticatedUser,
+  type CreateSessionResponse,
+  type HostTokenResponse,
+} from '@lume/protocol';
 import { t } from '@lume/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -8,10 +12,17 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { accountRequest } from '@/lib/account';
 import { problemWords } from '@/panel/words';
 import { expectRoom } from '@/room/load';
+import { useAuthStore } from '@/stores/auth-store';
 
-/** One name, if they want, and in. The code is ready on the other side. */
+/**
+ * One name, if they want, and in. The code is ready on the other side. The
+ * first time it also asks what to call them: customers have to know who it is.
+ */
 export function NewSession({ autoFocus = false }: { autoFocus?: boolean }): JSX.Element {
   const id = useId();
+  const { user, setUser } = useAuthStore();
+  const [unnamed] = useState(user?.name === null);
+  const [ownName, setOwnName] = useState('');
   const [clientName, setClientName] = useState('');
   const navigate = useNavigate();
   const cache = useQueryClient();
@@ -20,12 +31,17 @@ export function NewSession({ autoFocus = false }: { autoFocus?: boolean }): JSX.
   useEffect(expectRoom, []);
 
   const create = useMutation({
-    mutationFn: () =>
-      accountRequest<CreateSessionResponse>('/sessions', {
+    mutationFn: async () => {
+      if (unnamed) {
+        const body = { name: ownName.trim() };
+        setUser(await accountRequest<AuthenticatedUser>('/users/me', { method: 'PATCH', body }));
+      }
+      return accountRequest<CreateSessionResponse>('/sessions', {
         method: 'POST',
         body: { clientName: clientName.trim() || undefined },
         idempotencyKey: attempt.current,
-      }),
+      });
+    },
     onSuccess: async (created) => {
       attempt.current = crypto.randomUUID();
       // Everything needed to go in is already here: no second trip.
@@ -45,6 +61,23 @@ export function NewSession({ autoFocus = false }: { autoFocus?: boolean }): JSX.
         }
       }}
     >
+      {unnamed && (
+        <>
+          <label htmlFor={`${id}-own`} className="text-sm font-semibold">
+            {t('Tu nombre, como lo verán tus clientes')}
+          </label>
+          <input
+            id={`${id}-own`}
+            className="field mb-3"
+            autoFocus={autoFocus}
+            autoComplete="name"
+            maxLength={120}
+            required
+            value={ownName}
+            onChange={(event) => setOwnName(event.target.value.trimStart())}
+          />
+        </>
+      )}
       <label htmlFor={id} className="text-sm font-semibold">
         {t('¿A quién vas a atender?')}{' '}
         <span className="font-normal text-ink-secondary">{t('(opcional)')}</span>
@@ -53,7 +86,7 @@ export function NewSession({ autoFocus = false }: { autoFocus?: boolean }): JSX.
         <input
           id={id}
           className="field"
-          autoFocus={autoFocus}
+          autoFocus={autoFocus && !unnamed}
           autoComplete="off"
           maxLength={120}
           placeholder={t('p. ej. María, de administración')}

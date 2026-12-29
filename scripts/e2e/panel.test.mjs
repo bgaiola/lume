@@ -156,6 +156,31 @@ test('whoever comes back is still in, and whoever leaves is out', async () => {
   await context.close();
 });
 
+test('the first time, whoever attends says what to call them', async () => {
+  const { page, context } = await technician(browser, stack);
+  await page.goto(stack.urls.panel + '/session/new');
+  await page.getByLabel(/A quién vas a atender/).fill('Ana Prieto');
+  // Without it there is no session: the customer has to know who is going to help them.
+  await page.getByRole('button', { name: 'Nueva sesión' }).click();
+  const own = page.getByLabel('Tu nombre, como lo verán tus clientes');
+  assert.ok(
+    await own.evaluate((field) => field === document.activeElement && !field.validity.valid),
+  );
+  await own.fill('  Lucía Vidal ');
+  await page.getByRole('button', { name: 'Nueva sesión' }).click();
+  await page.waitForURL(/\/session\/[2-9A-Z]{5}$/);
+  const client = await customer(browser, stack);
+  await client.page.goto(`${stack.urls.client}/${page.url().split('/').pop()}`);
+  await client.page.getByText('Te atiende Lucía Vidal.').waitFor();
+  await client.context.close();
+
+  await page.goto(stack.urls.panel + '/dashboard');
+  await page.getByText('Ana Prieto').waitFor();
+  assert.equal(await own.count(), 0);
+  assert.deepEqual(page.problems, []);
+  await context.close();
+});
+
 test('the history is searched, filtered, corrected and found again on the way back', async () => {
   const { page, api, context } = await holder('Talleres de Ejemplo');
   const { body: me } = await api('GET', '/auth/me');
