@@ -590,9 +590,13 @@ kbd {
   inset: 0;
   overflow: hidden;
 }
-.stage[data-control] .stage-surface {
-  outline: 2px solid var(--brand);
-  outline-offset: -2px;
+/* Last, so that neither the picture nor the note covers it. */
+.stage[data-control]::after {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--brand);
+  content: '';
+  pointer-events: none;
 }
 .stage video {
   position: absolute;
