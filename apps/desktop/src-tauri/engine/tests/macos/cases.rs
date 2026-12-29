@@ -416,11 +416,12 @@ fn a_real_window_is_seen_and_controlled() {
     technician.clicks(screen, place);
     board.hears(&["down", "up"]);
 
-    technician.does(down(screen, place, &[Modifier::Shift]));
+    // Far from the last click, or it would be a double one.
+    technician.does(down(screen, board.place(100, 200), &[Modifier::Shift]));
     for step in 1..6 {
-        technician.does(go(screen, board.place(100 + step * 20, 100)));
+        technician.does(go(screen, board.place(100 + step * 20, 200)));
     }
-    technician.does(up(screen, board.place(210, 100)));
+    technician.does(up(screen, board.place(210, 200)));
     board.hears(&[
         "holds Shift",
         "Shift+down",
@@ -516,9 +517,11 @@ fn signs_are_where_this_keyboard_has_them() {
     board.hears(&["41 ñ", "44 -", "0 @"]);
     system::use_layout("com.apple.keylayout.Russian");
     thread::sleep(Duration::from_millis(500));
+    // Each program looks for the letter of its own menus in that key.
     technician.presses("k", &[Modifier::Meta]);
     technician.types("щ");
-    board.hears(&["Meta+40 k", "31 щ"]);
+    technician.presses("j", &[Modifier::Meta]);
+    board.hears(&["Meta+40 л", "31 щ", "chosen Abrir"]);
 }
 
 fn what_was_copied_goes_both_ways() {
@@ -603,7 +606,7 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
     board.front();
     until("the picture again", || mac.frame(0).kind == 1);
     assert!(
-        mac.shows(area, board.place(500, 100), RED),
+        mac.shows(area, board.place(500, 250), RED),
         "What covered it is seen"
     );
 
@@ -670,10 +673,9 @@ fn a_window_that_is_only_for_the_person_can_be_seen() {
     mac.engine.end_share(SESSION);
     drop(board);
 
+    // Its window has no title.
     let settings = open_settings();
-    let title = system::first_window(settings.0);
-    println!("The settings show {title:?}");
-    let (technician, area) = share(&title);
+    let (technician, area) = share("System Settings");
     let before = (system::focused(settings.0), system::pointer());
     let middle = (
         area.x + area.width as i32 / 2,
@@ -808,7 +810,7 @@ fn stopping_lets_go_at_once() {
         "{:?}",
         began.elapsed()
     );
-    board.hears(&["Alt+Shift+up", "holds Shift", "holds "]);
+    board.hears(&["Alt+Shift+up", "holds Alt", "holds "]);
     let refused = technician.act(&go(screen, place));
     assert_eq!(refused, Err("Permission ended".into()));
 

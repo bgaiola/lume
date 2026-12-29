@@ -163,17 +163,15 @@ impl Hands {
     /// What would receive the action, when it is allowed there.
     fn may_touch(&self, source: Source, point: (i32, i32), dragging: bool) -> Option<Target> {
         let under = self.link.window_at(point)?;
-        let allowed = match (source, under) {
-            (Source::Display { .. }, None) => true,
+        let shared = match source {
             // Once a button is down everything goes to the window where it was pressed.
-            (Source::Display { .. }, Some(under)) => !self.link.is_lume(under),
-            (Source::Window { .. }, None) => dragging,
-            (Source::Window { .. }, Some(under)) if dragging => !self.link.is_lume(under),
-            (Source::Window { id, .. }, Some(under)) => {
-                self.link.in_front(id) && self.link.top(id) == Some(under)
+            Source::Window { id, .. } if !dragging => {
+                under.is_some() && self.link.in_front(id) && self.link.top(id) == under
             }
+            _ => true,
         };
-        allowed.then_some(under.map_or(DESKTOP, target))
+        let lume = under.is_some_and(|under| self.link.is_lume(under));
+        (shared && !lume).then_some(under.map_or(DESKTOP, target))
     }
     pub fn target(&self, point: Option<(i32, i32)>) -> Option<Target> {
         match point {
@@ -184,13 +182,13 @@ impl Hands {
     /// The window that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source) -> Option<Target> {
         let focused = self.link.focused()?;
-        let allowed = match source {
-            Source::Display { .. } => !self.link.is_lume(focused),
+        let shared = match source {
+            Source::Display { .. } => true,
             Source::Window { id, .. } => {
                 self.link.in_front(id) && self.link.top(id) == Some(focused)
             }
         };
-        allowed.then_some(target(focused))
+        (shared && !self.link.is_lume(focused)).then_some(target(focused))
     }
 
     fn write(&self, aim: Aim, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {

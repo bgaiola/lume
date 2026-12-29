@@ -136,16 +136,14 @@ impl Hands {
         presses: bool,
     ) -> Result<Option<Target>, Refusal> {
         let window = screen::window_at(place).and_then(screen::window);
-        let Some(window) = window else {
+        let shared = |window: &screen::Row| match source {
+            Source::Display { .. } => true,
+            Source::Window { id, .. } => window.number == id && screen::is_in_front(window),
+        };
+        let Some(window) = window.filter(shared) else {
             return Ok(None);
         };
-        let program = match source {
-            Source::Window { id, .. } if window.number != id || !screen::is_in_front(&window) => {
-                None
-            }
-            _ => screen::program_of(&window, self.owner),
-        };
-        let Some(program) = program else {
+        let Some(program) = screen::program_of(&window, self.owner) else {
             return Ok(None);
         };
         if presses {
@@ -162,21 +160,18 @@ impl Hands {
     /// The program that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source) -> Result<Front, Refusal> {
         let front = screen::in_front().ok_or(Refusal::Ignored)?;
-        let allowed = match source {
+        let window = front.window.as_ref();
+        let shared = match source {
             Source::Display { id } => {
                 let seen = screen::display(id);
                 let beside =
                     |window: &screen::Row| seen.is_none_or(|seen| !window.bounds.touches(&seen));
                 // What is written has to be seen by who writes it.
-                !front.window.as_ref().is_some_and(beside)
-                    && screen::standing(front.pid, self.owner) == screen::Standing::Application
+                !window.is_some_and(beside)
             }
-            Source::Window { id, .. } => front
-                .window
-                .as_ref()
-                .is_some_and(|window| window.number == id),
+            Source::Window { id, .. } => window.is_some_and(|window| window.number == id),
         };
-        if !allowed {
+        if !shared || !screen::may_be_used(front.pid, self.owner) {
             return Err(Refusal::Ignored);
         }
         access::may_type(front.pid)?;

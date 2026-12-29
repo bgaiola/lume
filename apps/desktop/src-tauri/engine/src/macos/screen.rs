@@ -16,7 +16,7 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{ns_string, NSNumber};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{c_void, CStr},
     mem::transmute,
     sync::OnceLock,
@@ -161,6 +161,11 @@ pub(super) struct Row {
     title: String,
     app: String,
 }
+impl Row {
+    fn has_title(&self) -> bool {
+        !self.title.trim().is_empty()
+    }
+}
 
 /// From front to back.
 fn rows(which: CGWindowListOption, window: u32) -> Vec<Row> {
@@ -238,18 +243,39 @@ fn is_badge(row: &Rect, behind: &Rect) -> bool {
         && fits(top, row.height, behind.height)
 }
 
+/// The ones that can be shown. Those of the settings and the passwords too: the technician can say what
+/// to do in them, although only the person can do it.
 pub(super) fn windows(owner: i32) -> Vec<OpenWindow> {
     let mut rows = shown();
     rows.retain(|row| {
         let empty = row.bounds.width == 0 || row.bounds.height == 0;
-        row.layer == ORDINARY && !row.transparent && !empty && !row.title.trim().is_empty()
+        row.layer == ORDINARY && !row.transparent && !empty
+    });
+    // Some programs give no title to their only window. For the rest, one without a title is a part of
+    // another one.
+    let mut known: HashSet<i32> = rows
+        .iter()
+        .filter(|r| r.has_title())
+        .map(|r| r.pid)
+        .collect();
+    rows.retain(|row| {
+        let large = row.bounds.width >= 200 && row.bounds.height >= 150;
+        row.has_title() || large && known.insert(row.pid)
     });
     rows.into_iter()
-        .filter(|row| standing(row.pid, owner) != Standing::Lume)
+        .filter(|row| match standing(row.pid, owner) {
+            Standing::Lume => false,
+            Standing::Application | Standing::Protected => true,
+            Standing::Other => row.has_title(),
+        })
         .map(|row| OpenWindow {
             id: row.number,
             pid: row.pid as u32,
-            title: row.title,
+            title: if row.has_title() {
+                row.title
+            } else {
+                row.app.clone()
+            },
             app: row.app,
             bounds: row.bounds,
         })
@@ -394,7 +420,11 @@ pub(super) fn program_of(window: &Row, owner: i32) -> Option<i32> {
     } else {
         window.pid
     };
-    (standing(program, owner) == Standing::Application).then_some(program)
+    may_be_used(program, owner).then_some(program)
+}
+/// Whatever is being shared, a window or the whole monitor.
+pub(super) fn may_be_used(program: i32, owner: i32) -> bool {
+    standing(program, owner) == Standing::Application
 }
 /// Whether something that is being dragged can pass over this window.
 pub(super) fn can_pass(window: &Row, owner: i32) -> bool {

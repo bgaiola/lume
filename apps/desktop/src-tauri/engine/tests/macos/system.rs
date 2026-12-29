@@ -180,14 +180,6 @@ pub fn find(program: i32, role: &str, title: &str) -> Option<(i32, i32)> {
         found.y + found.height as i32 / 2,
     ))
 }
-/// The title of the window a program has in front.
-pub fn first_window(program: i32) -> String {
-    let window = ask(&application(program), "AXFocusedWindow");
-    let window = window
-        .as_ref()
-        .and_then(|window| window.downcast_ref::<AXUIElement>());
-    window.map_or(String::new(), |window| text(window, "AXTitle"))
-}
 /// What has the keyboard in a program, and what is written in it.
 pub fn focused(program: i32) -> Option<(String, String)> {
     let focused = ask(&application(program), "AXFocusedUIElement")?;

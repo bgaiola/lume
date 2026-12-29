@@ -117,28 +117,28 @@ impl Hands {
     /// The window that would receive the action, when it is allowed there.
     fn may_touch(&self, source: Source, point: (i32, i32), dragging: bool) -> Option<HWND> {
         let under = screen::window_at(point)?;
-        let allowed = match source {
+        let shared = match source {
             // Once a button is down everything goes to the window where it was pressed.
             Source::Window { id, .. } if !dragging => {
                 let window = screen::window(id);
                 screen::root(under) == window && screen::is_in_front(window)
             }
-            _ => !screen::is_lume(under, self.owner),
+            _ => true,
         };
-        allowed.then_some(under)
+        (shared && !screen::is_lume(under, self.owner)).then_some(under)
     }
 
     /// The window that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source) -> Result<HWND, Refusal> {
         let front = screen::in_front().ok_or(Refusal::Ignored)?;
-        let allowed = match source {
-            Source::Display { .. } => !screen::is_lume(front, self.owner),
+        let shared = match source {
+            Source::Display { .. } => true,
             Source::Window { id, .. } => {
                 let window = screen::window(id);
                 front == window && screen::is_in_front(window)
             }
         };
-        if !allowed {
+        if !shared || screen::is_lume(front, self.owner) {
             return Err(Refusal::Ignored);
         }
         if self.is_above(front) {
