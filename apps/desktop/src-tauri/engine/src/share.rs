@@ -3,7 +3,7 @@
 //! Everything is behind one lock that is only held for an instant. Whoever wants to stop never waits
 //! for a slow capture nor for another program.
 use crate::{
-    action::{pressed, Held, ManualInput, Step},
+    action::{pressed, Held, ManualInput, Step, Stroke},
     desktop::{Aim, Desktop, Rect, Refusal, Sight, Source},
     shortcuts::Platform,
 };
@@ -258,10 +258,10 @@ impl Share {
             share: self,
             id,
             generation,
-            lets_go: action.lets_go(),
+            action,
         };
         let outcome = permit
-            .aim(action)
+            .aim()
             .and_then(|aim| self.desktop.act(aim, action, &permit));
         match outcome {
             Ok(()) | Err(Refusal::Ignored) => Ok(()),
@@ -380,7 +380,7 @@ pub(crate) struct Permit<'a> {
     share: &'a Share,
     id: &'a str,
     generation: u32,
-    lets_go: bool,
+    action: &'a ManualInput,
 }
 impl Permit<'_> {
     fn state(&self) -> Result<MutexGuard<'_, State>, Refusal> {
@@ -388,7 +388,7 @@ impl Permit<'_> {
         if state.control.as_ref().is_none_or(|c| c.id != self.id) {
             return Err("Permission ended".into());
         }
-        if !self.lets_go
+        if !self.action.lets_go()
             && (state.pause.is_some()
                 || state.size.is_none()
                 || state.generation != self.generation)
@@ -398,14 +398,8 @@ impl Permit<'_> {
         Ok(state)
     }
 
-    fn aim(&self, action: &ManualInput) -> Result<Aim, Refusal> {
+    fn aim(&self) -> Result<Aim, Refusal> {
         let state = self.state()?;
-        let held = state.control.as_ref().map(|c| c.held.modifiers.as_slice());
-        if matches!(state.source, Source::Window { .. })
-            && action.belongs_to_system(Platform::HERE, held.unwrap_or_default())
-        {
-            return Err(Refusal::Ignored);
-        }
         Ok(Aim {
             source: state.source,
             size: state.size.unwrap_or_default(),
@@ -419,31 +413,53 @@ impl Permit<'_> {
     }
     /// Whether this continues or ends a drag that began before. Nothing else may leave the window that is
     /// shared, even with a button held.
-    pub fn continues_drag(&self, action: &ManualInput) -> Result<bool, Refusal> {
+    pub fn continues_drag(&self) -> Result<bool, Refusal> {
+        let action = self.action;
         let follows = matches!(action, ManualInput::Move { .. } | ManualInput::Up { .. });
         Ok(follows && self.is_pressing()?)
     }
 
+    /// The last check, with the keys that are about to be pressed. The customer who shares a single window
+    /// has not allowed what the system does outside it.
+    fn pass(&self, strokes: &[Stroke]) -> Result<MutexGuard<'_, State>, Refusal> {
+        let state = self.state()?;
+        let held = state.control.as_ref().map(|c| c.held.modifiers.as_slice());
+        let only_a_window = matches!(state.source, Source::Window { .. });
+        if only_a_window
+            && self
+                .action
+                .belongs_to_system(Platform::HERE, held.unwrap_or_default(), strokes)
+        {
+            return Err(Refusal::Ignored);
+        }
+        Ok(state)
+    }
+
     /// Runs something quick while the permission cannot be taken away. Waiting for another program in
     /// here would delay whoever wants to stop.
-    pub fn send<T>(&self, quick: impl FnOnce() -> Result<T, Refusal>) -> Result<T, Refusal> {
-        let mut state = self.state()?;
+    pub fn send<T>(
+        &self,
+        strokes: &[Stroke],
+        quick: impl FnOnce() -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
+        let mut state = self.pass(strokes)?;
         if let Some(control) = &mut state.control {
             control.used = Instant::now();
         }
         quick()
     }
 
-    /// Carries out the steps of an action and remembers what stays pressed.
+    /// Carries out the steps of the action, with the key this keyboard has for it, and remembers what
+    /// stays pressed.
     pub fn post(
         &self,
-        action: &ManualInput,
+        stroke: Option<Stroke>,
         quick: impl FnOnce(&[Step]) -> Result<(), Refusal>,
     ) -> Result<(), Refusal> {
-        let mut state = self.state()?;
+        let mut state = self.pass(stroke.as_slice())?;
         let control = state.control.as_mut().expect("checked above");
         control.used = Instant::now();
-        let (steps, after) = action.steps(&control.held);
+        let (steps, after) = self.action.steps(&control.held);
         if steps.is_empty() {
             return Ok(());
         }

@@ -3,6 +3,7 @@ use crate::desktop::{Monitor, OpenWindow, Rect};
 use std::collections::HashMap;
 use x11rb::{
     connection::Connection,
+    errors::ReplyError,
     protocol::{
         randr::{ConnectionExt as _, Output},
         res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
@@ -49,6 +50,7 @@ const LOCKERS: [&str; 7] = [
     "xtrlock",
     "alock",
 ];
+/// Nothing when nobody is known by that number, like the process an i3lock leaves behind.
 fn program(pid: u32) -> String {
     let name = std::fs::read_to_string(format!("/proc/{pid}/comm"));
     name.map(|name| name.trim().into()).unwrap_or_default()
@@ -57,6 +59,14 @@ fn program(pid: u32) -> String {
 /// The program that asked is not told about each window that closes while it looks.
 fn quiet<T, E>(result: Result<T, E>) -> Option<T> {
     result.ok()
+}
+/// The same for whoever has to know that the server no longer answers.
+fn unless_closed<T>(reply: Result<T, ReplyError>) -> Result<Option<T>, String> {
+    match reply {
+        Ok(reply) => Ok(Some(reply)),
+        Err(ReplyError::X11Error(_)) => Ok(None),
+        Err(ReplyError::ConnectionError(_)) => Err(GONE.into()),
+    }
 }
 
 impl Link {
@@ -293,18 +303,19 @@ impl Link {
     }
 
     /// Whether one of the programs that lock the session on their own, and tell nobody, covers a screen.
-    pub fn has_locker(&self) -> bool {
-        let tree = quiet(self.x.query_tree(self.root())).and_then(|c| quiet(c.reply()));
-        let windows = tree.map(|tree| tree.children).unwrap_or_default();
-        let asked: Vec<_> = windows
-            .into_iter()
-            .map(|window| {
-                let attributes = self.x.get_window_attributes(window);
-                (window, attributes, self.x.get_geometry(window))
-            })
-            .collect();
-        let screens = self.screens().unwrap_or_default();
-        let covers_a_screen = |place: GetGeometryReply| {
+    pub fn has_locker(&self) -> Result<bool, String> {
+        let tree = self.x.query_tree(self.root()).map_err(|_| GONE)?;
+        let windows = tree.reply().map_err(|_| GONE)?.children;
+        // The one where desktops with effects paint is of the server itself.
+        let of_programs = !self.x.setup().resource_id_mask;
+        let mut asked = Vec::with_capacity(windows.len());
+        for window in windows.into_iter().filter(|id| id & of_programs != 0) {
+            let attributes = self.x.get_window_attributes(window).map_err(|_| GONE)?;
+            let place = self.x.get_geometry(window).map_err(|_| GONE)?;
+            asked.push((window, attributes, place));
+        }
+        let screens = self.screens()?;
+        let covers_a_screen = |place: &GetGeometryReply| {
             let (x, y) = (i32::from(place.x), i32::from(place.y));
             let (right, bottom) = (x + i32::from(place.width), y + i32::from(place.height));
             screens.iter().any(|(Monitor { bounds, .. }, _)| {
@@ -314,16 +325,29 @@ impl Link {
                     && bottom >= bounds.y + bounds.height as i32
             })
         };
-        asked.into_iter().any(|(window, attributes, place)| {
-            let attributes = quiet(attributes).and_then(|cookie| quiet(cookie.reply()));
-            let place = quiet(place).and_then(|cookie| quiet(cookie.reply()));
+        for (window, attributes, place) in asked {
+            let attributes = unless_closed(attributes.reply())?;
+            let place = unless_closed(place.reply())?;
             let on_its_own = attributes
                 .is_some_and(|a| a.override_redirect && a.map_state == MapState::VIEWABLE);
-            on_its_own && place.is_some_and(covers_a_screen) && {
-                let name = program(self.pid(window));
-                LOCKERS.iter().any(|locker| name.starts_with(locker))
+            if on_its_own && place.as_ref().is_some_and(covers_a_screen) && self.may_lock(window) {
+                return Ok(true);
             }
-        })
+        }
+        Ok(false)
+    }
+    /// Whether a window that covers a screen calls itself like one of those programs, or nobody knows
+    /// whose it is. Being wrong only makes a pause.
+    fn may_lock(&self, window: Window) -> bool {
+        let program = program(self.pid(window));
+        let says = [AtomEnum::WM_CLASS, AtomEnum::WM_NAME].map(|property| {
+            let text = self.text(window, property).unwrap_or_default();
+            text.to_lowercase()
+        });
+        let mut names = says.iter().flat_map(|text| text.split('\0'));
+        program.is_empty()
+            || LOCKERS.iter().any(|locker| program.starts_with(locker))
+            || names.any(|name| LOCKERS.iter().any(|locker| name.starts_with(locker)))
     }
 
     pub fn monitors(&self) -> Result<Vec<Monitor>, String> {

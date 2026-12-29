@@ -15,7 +15,9 @@ use std::{
 use x11rb::{
     connection::Connection,
     protocol::{
+        composite::ConnectionExt as _,
         randr::{ConnectionExt as _, MonitorInfo},
+        res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
         xproto::*,
         xtest::ConnectionExt as _,
     },
@@ -38,6 +40,12 @@ const RIGHT: Rect = Rect {
     y: 100,
     width: 1024,
     height: 768,
+};
+const EVERYTHING: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: 2304,
+    height: 1024,
 };
 const RED: u32 = 0xC8_1E_1E;
 const BLUE: u32 = 0x1E_1E_C8;
@@ -371,7 +379,9 @@ impl Computer {
         self.engine.grant_control(true, SESSION, CONTROL).unwrap();
         self.technician()
     }
+    /// Once the window manager has finished: what is aimed at a picture that is no longer there is ignored.
     fn technician(&self) -> Technician {
+        self.calm();
         let frame = self.picture(0);
         Technician {
             engine: self.engine.clone(),
@@ -1024,6 +1034,47 @@ fn the_keyboard_is_not_a_way_out_of_the_shared_window() {
 }
 
 #[test]
+fn the_key_above_tab_is_of_the_desktop_whatever_is_written_on_it() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let terminal = computer.terminal("60x10+40+60", "echo ready > $OUT; exec sleep 100");
+    // Desktops ask for their combinations like this. The second key is the space bar, which this window
+    // manager already asked for with Alt alone.
+    let (shift, both) = (ModMask::SHIFT, ModMask::SHIFT | ModMask::M1);
+    for (key, modifiers) in [(49, ModMask::ANY), (65, shift), (65, both)] {
+        let (root, mode) = (computer.root, GrabMode::ASYNC);
+        let grab = computer.x.grab_key(false, root, modifiers, key, mode, mode);
+        grab.unwrap().check().unwrap();
+    }
+    let engine = computer.engine.clone();
+    engine.begin_share(true, SESSION, terminal.id).unwrap();
+    let technician = computer.control();
+    let area = engine.shared_area().unwrap();
+    let place = (area.x + 30, area.y + 30);
+    for (layout, signs) in [("us", "`~\u{A0}"), ("es", "ºª\u{A0}")] {
+        let mut change = Command::new("setxkbmap");
+        change.args([layout, "-option", "nbsp:level2"]);
+        assert!(change.status().unwrap().success());
+        for sign in signs.chars().map(String::from) {
+            // Writing it is allowed, and shows that the desktop would find out.
+            technician.types(&sign);
+            assert_eq!(computer.received(), ["key"], "{layout} {sign}");
+            technician.presses(&sign, &[Modifier::Alt]);
+            technician.presses(&sign, &[Modifier::Alt, Modifier::Shift]);
+            technician.does(down(area, place, &[Modifier::Alt]));
+            technician.types(&sign);
+            technician.does(up(area, place));
+            assert_eq!(
+                computer.received(),
+                Vec::<&str>::new(),
+                "{layout} Alt+{sign}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_locker_that_tells_nobody_is_noticed() {
     let Some(mut computer) = Computer::with_two_monitors() else {
         return;
@@ -1036,12 +1087,7 @@ fn a_locker_that_tells_nobody_is_noticed() {
     let locker = run(Command::new(program).arg("100")).unwrap();
     let pid = locker.id();
     computer.running.push(locker);
-    let cover = computer.notice(Rect {
-        x: 0,
-        y: 0,
-        width: 2304,
-        height: 1024,
-    });
+    let cover = computer.notice(EVERYTHING);
     let owner = computer.atom("_NET_WM_PID");
     computer
         .x
@@ -1053,6 +1099,114 @@ fn a_locker_that_tells_nobody_is_noticed() {
     technician.does(click(LEFT, (400, 400)));
     technician.types("contraseña");
     assert_eq!(computer.received(), Vec::<&str>::new());
+    computer.x.destroy_window(cover).unwrap();
+    computer.x.sync().unwrap();
+    computer.picture(0);
+}
+
+#[test]
+fn a_locker_is_noticed_without_knowing_its_process() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    computer.share_monitor("Pantalla 1");
+    computer.picture(0);
+    // The window where a desktop with effects paints belongs to the server, and this one to a program that
+    // is known.
+    let version = computer.x.composite_query_version(0, 4).unwrap();
+    version.reply().unwrap();
+    let overlay = computer.x.composite_get_overlay_window(computer.root);
+    overlay.unwrap().reply().unwrap();
+    let cover = computer.notice(EVERYTHING);
+    thread::sleep(Duration::from_secs(1));
+    assert_ne!(computer.frame(0).kind, 3);
+    let (x, pid) = (&computer.x, computer.atom("_NET_WM_PID"));
+    let (class, name) = (AtomEnum::WM_CLASS, AtomEnum::WM_NAME);
+    for (property, kind, value) in [
+        (class.into(), AtomEnum::STRING, &b"i3lock\0i3lock\0"[..]),
+        (name.into(), AtomEnum::STRING, b"XSecureLock"),
+        // Higher than any that can exist: the program that opened it has finished.
+        (pid, AtomEnum::CARDINAL, &0x7FFF_FFF0u32.to_ne_bytes()),
+    ] {
+        let (format, length) = if property == pid {
+            (32, 1)
+        } else {
+            (8, value.len())
+        };
+        x.change_property(
+            PropMode::REPLACE,
+            cover,
+            property,
+            kind,
+            format,
+            length as u32,
+            value,
+        )
+        .unwrap();
+        x.sync().unwrap();
+        until("a pause", || computer.frame(0).kind == 3);
+        if property == pid {
+            computer.belongs_to_another(cover);
+        } else {
+            x.delete_property(cover, property).unwrap();
+        }
+        x.sync().unwrap();
+        computer.picture(0);
+    }
+}
+
+#[test]
+fn a_real_locker_is_noticed() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    computer.share_monitor("Pantalla 1");
+    computer.picture(0);
+    // Once it covers the screen it goes on in another process, and the one the server knows finishes.
+    let mut locker = Command::new("i3lock");
+    let mut locker = run(locker.process_group(0)).expect("i3lock is not installed");
+    let group = locker.id() as i32;
+    assert!(locker.wait().unwrap().success());
+    until("a pause", || computer.frame(0).kind == 3);
+    // SAFETY: only finishes what was started above.
+    unsafe { libc::kill(-group, libc::SIGKILL) };
+    computer.picture(0);
+}
+
+#[test]
+fn losing_sight_of_the_screen_is_not_an_open_session() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    computer.share_monitor("Pantalla 1");
+    computer.picture(0);
+    // The connection that looks for lockers is the last one that this process opened.
+    let everybody = [ClientIdSpec {
+        client: 0,
+        mask: ClientIdMask::LOCAL_CLIENT_PID,
+    }];
+    let clients = computer.x.res_query_client_ids(&everybody).unwrap();
+    let clients = clients.reply().unwrap().ids;
+    let ours = clients.iter().filter(|c| c.value == [std::process::id()]);
+    let last = ours.map(|c| c.spec.client).max().unwrap();
+    let cover = computer.notice(EVERYTHING);
+    let class = AtomEnum::WM_CLASS;
+    let name = b"i3lock\0i3lock\0";
+    let set = |window| {
+        let kind = AtomEnum::STRING;
+        let change = PropMode::REPLACE;
+        computer
+            .x
+            .change_property8(change, window, class, kind, name)
+            .unwrap();
+        computer.x.sync().unwrap();
+    };
+    computer.x.kill_client(last).unwrap();
+    set(cover);
+    until("a pause", || computer.frame(0).kind == 3);
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(computer.frame(0).kind, 3);
+    // It is looking again, so it also notices the end.
     computer.x.destroy_window(cover).unwrap();
     computer.x.sync().unwrap();
     computer.picture(0);

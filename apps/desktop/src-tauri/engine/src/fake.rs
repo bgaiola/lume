@@ -141,12 +141,12 @@ impl Desktop for Handle {
             answer.recv().unwrap();
         }
         if let Some(text) = action.text() {
-            return permit.send(|| {
+            return permit.send(&[], || {
                 self.0.world.lock().unwrap().log.push(format!("{text:?}"));
                 Ok(())
             });
         }
-        permit.post(action, |steps| {
+        permit.post(None, |steps| {
             let mut world = self.0.world.lock().unwrap();
             for step in steps {
                 let line = match step {

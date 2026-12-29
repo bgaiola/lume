@@ -1,11 +1,11 @@
 //! Moves the pointer and presses keys through the extension the X server has for it.
 use super::{
-    keyboard::{Keyboard, Stroke},
+    keyboard::Keyboard,
     link::{Link, GONE},
     lock::SessionLock,
 };
 use crate::{
-    action::{keystrokes, Button, Held, Key, ManualInput, Modifier, Step},
+    action::{keystrokes, Button, Held, Key, ManualInput, Modifier, Step, Stroke},
     desktop::{Aim, Refusal, Source},
     share::Permit,
 };
@@ -15,12 +15,12 @@ use std::{
     time::Duration,
 };
 use x11rb::{
-    connection::Connection,
     protocol::{
         xkb::{ConnectionExt as _, Group, ID},
         xproto::{self, ConnectionExt as _, ModMask},
         xtest::ConnectionExt as _,
     },
+    wrapper::ConnectionExt as _,
     CURRENT_TIME,
 };
 
@@ -136,7 +136,7 @@ impl Hands {
             if let Some(bounds) = bounds.filter(|bounds| bounds.size() == aim.size) {
                 let place = bounds.at(fraction)?;
                 point = self
-                    .may_touch(aim.source, place, permit.continues_drag(action)?)
+                    .may_touch(aim.source, place, permit.continues_drag()?)
                     .then_some(place);
             }
             if point.is_none() && !action.lets_go() {
@@ -150,7 +150,7 @@ impl Hands {
             }
             None => None,
         };
-        permit.post(action, |steps| self.post(steps, point, stroke))
+        permit.post(stroke, |steps| self.post(steps, point, stroke))
     }
 
     fn may_touch(&self, source: Source, point: (i32, i32), dragging: bool) -> bool {
@@ -188,7 +188,7 @@ impl Hands {
             if self.lock.is_locked() || !self.may_write(aim.source) {
                 return Err(Refusal::Ignored);
             }
-            permit.send(|| {
+            permit.send(&strokes, || {
                 let holds = open(&self.holds).clone();
                 if capitals {
                     self.lock_capitals(false)?;
@@ -200,7 +200,7 @@ impl Hands {
                 if capitals {
                     self.lock_capitals(true)?;
                 }
-                self.flush()
+                self.finish()
             })?;
             rest = &rest[strokes.len()..];
             if !rest.is_empty() {
@@ -255,18 +255,20 @@ impl Hands {
     fn stroke(&self, holds: &Holds, stroke: Stroke, down: bool) -> Result<(), Refusal> {
         let shift = holds.shift.filter(|_| stroke.shift);
         let third = holds.third.filter(|_| stroke.third);
+        let code = Some(stroke.code as u8);
         if down {
             self.key(shift, true)?;
             self.key(third, true)?;
-            self.key(Some(stroke.code), true)
+            self.key(code, true)
         } else {
-            self.key(Some(stroke.code), false)?;
+            self.key(code, false)?;
             self.key(third, false)?;
             self.key(shift, false)
         }
     }
-    fn flush(&self) -> Result<(), Refusal> {
-        self.link.x.flush().map_err(|_| GONE.into())
+    /// Whoever asked finds it done, not on its way. Only the server has to answer.
+    fn finish(&self) -> Result<(), Refusal> {
+        self.link.x.sync().map_err(|_| GONE.into())
     }
 
     fn post(
@@ -298,13 +300,13 @@ impl Hands {
                         self.stroke(&holds, stroke, down)?;
                     }
                     if down && steps.len() > 2 {
-                        self.flush()?;
+                        self.finish()?;
                         thread::sleep(CHORD);
                     }
                 }
             }
         }
-        self.flush()
+        self.finish()
     }
 
     pub fn let_go(&self, held: &Held) {
@@ -315,7 +317,7 @@ impl Hands {
         for modifier in &held.modifiers {
             let _ = self.key(holds.modifier(*modifier), false);
         }
-        let _ = self.flush();
+        let _ = self.finish();
     }
 }
 

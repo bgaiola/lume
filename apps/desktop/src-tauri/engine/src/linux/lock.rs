@@ -81,11 +81,22 @@ impl Watch {
         self.news.lock().unwrap_or_else(PoisonError::into_inner)
     }
     fn run(&self, number: u32) {
+        let (owner, mut link) = (self.owner, None);
+        let screen = move || {
+            let open = match link.take() {
+                Some(open) => open,
+                None => Link::open(owner)?,
+            };
+            let locked = open.has_locker()?;
+            // One that failed is opened again the next time.
+            link = Some(open);
+            Ok(locked)
+        };
         let mut state = State::new(
             &std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap_or(SYSTEM_BUS.into()),
             &session_bus(),
+            screen,
         );
-        state.link = Link::open(self.owner).ok();
         loop {
             let locked = state.ask();
             let mut news = self.news();
@@ -258,24 +269,30 @@ impl Line {
 struct State {
     system: Line,
     session: Line,
-    link: Option<Link>,
+    /// Looks for the programs that cover the screen and tell nobody.
+    screen: Box<dyn FnMut() -> Result<bool, String>>,
 }
 impl State {
-    fn new(system: &str, session: &str) -> Self {
+    fn new(
+        system: &str,
+        session: &str,
+        screen: impl FnMut() -> Result<bool, String> + 'static,
+    ) -> Self {
         Self {
             system: Line::new(system, SYSTEM),
             session: Line::new(session, SESSION),
-            link: None,
+            screen: Box::new(screen),
         }
     }
     /// Whether the session is locked, as far as it can be known.
     fn ask(&mut self) -> bool {
         self.system.ask();
         self.session.ask();
-        self.system.silent
+        // Not being able to look is not knowing either.
+        (self.screen)().unwrap_or(true)
+            || self.system.silent
             || self.session.silent
             || is_locked(&[&self.system.known[..], &self.session.known].concat())
-            || self.link.as_ref().is_some_and(Link::has_locker)
     }
 }
 fn is_locked(known: &[Known]) -> bool {
@@ -536,6 +553,11 @@ mod tests {
         }
     }
 
+    /// With nobody covering the screen.
+    fn state(system: &str, session: &str) -> State {
+        State::new(system, session, || Ok(false))
+    }
+
     const SILENT: u8 = 2;
     /// A service that answers to anything with what it holds: no, yes or, when it is `SILENT`, nothing.
     fn serve(address: &str, name: &'static str, variant: bool) -> Arc<AtomicU8> {
@@ -602,7 +624,7 @@ mod tests {
     #[test]
     fn asks_a_real_bus_whether_the_session_is_locked() {
         let (system, session) = (Daemon::start("a"), Daemon::start("b"));
-        let mut state = State::new(&system.address, &session.address);
+        let mut state = state(&system.address, &session.address);
         // Each bus has answered that there is nobody who can lock the session.
         assert!(!state.ask());
         let login = serve(&system.address, "org.freedesktop.login1", true);
@@ -619,7 +641,7 @@ mod tests {
     #[test]
     fn a_lock_is_not_forgotten_when_nobody_answers() {
         let (system, session) = (Daemon::start("c"), Daemon::start("d"));
-        let mut state = State::new(&system.address, &session.address);
+        let mut state = state(&system.address, &session.address);
         let saver = serve(&session.address, "org.cinnamon.ScreenSaver", false);
         assert!(!state.ask());
         say(&saver, 1);
@@ -643,15 +665,15 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         let _mute = std::os::unix::net::UnixListener::bind(&file).unwrap();
         let mute = format!("unix:path={}", file.display());
-        assert!(State::new("", &mute).ask());
-        assert!(State::new(&mute, "").ask());
+        assert!(state("", &mute).ask());
+        assert!(state(&mute, "").ask());
         // Without a bus nobody could lock through it.
-        assert!(!State::new("", "").ask());
-        assert!(!State::new("unix:path=/nowhere", "").ask());
+        assert!(!state("", "").ask());
+        assert!(!state("unix:path=/nowhere", "").ask());
 
         // It worked, and from one moment to the next there is no way to know.
         let session = Daemon::start("e");
-        let mut state = State::new("", &session.address);
+        let mut state = state("", &session.address);
         let saver = serve(&session.address, "org.mate.ScreenSaver", false);
         assert!(!state.ask());
         say(&saver, SILENT);
@@ -660,6 +682,14 @@ mod tests {
         assert!(!state.ask());
         drop(session);
         assert!(state.ask());
+    }
+
+    #[test]
+    fn a_screen_that_cannot_be_looked_at_is_locked() {
+        let mut answers = [Ok(false), Err("Gone".into()), Ok(false), Ok(true)].into_iter();
+        let mut state = State::new("", "", move || answers.next().unwrap());
+        let locked: Vec<_> = (0..4).map(|_| state.ask()).collect();
+        assert_eq!(locked, [false, true, false, true]);
     }
 
     #[test]

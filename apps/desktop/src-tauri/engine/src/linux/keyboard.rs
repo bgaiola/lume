@@ -1,7 +1,7 @@
 //! Which keys write a text with the layout this person has. What the layout cannot write goes on keys
 //! that nobody uses, for as long as Lume runs.
 use super::link::{Link, GONE};
-use crate::action::{Key, Modifier};
+use crate::action::{Key, Modifier, Stroke};
 use std::{collections::HashMap, thread, time::Duration};
 use x11rb::{
     connection::Connection,
@@ -16,14 +16,6 @@ use xkeysym::Keysym;
 const LEARN: Duration = Duration::from_millis(20);
 const FORGET: Duration = Duration::from_millis(80);
 const THIRD_LEVEL: u32 = 0xFE03;
-
-/// A key and what has to be held with it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Stroke {
-    pub code: u8,
-    pub shift: bool,
-    pub third: bool,
-}
 
 #[derive(Default)]
 pub(super) struct Keyboard {
@@ -141,7 +133,7 @@ impl Keyboard {
     /// How this layout writes something, if it can.
     fn own(&self, key: Key, group: usize) -> Option<Stroke> {
         let stroke = |code: &u8, shift, third| Stroke {
-            code: *code,
+            code: (*code).into(),
             shift,
             third,
         };
@@ -167,7 +159,7 @@ impl Keyboard {
     fn borrowed(&self, sign: u32) -> Option<Stroke> {
         let (code, _) = self.lent.iter().find(|(_, lent)| *lent == sign)?;
         Some(Stroke {
-            code: *code,
+            code: (*code).into(),
             shift: false,
             third: false,
         })
@@ -246,7 +238,7 @@ mod tests {
         keyboard.read(8, 8, &rows.concat(), &[15]);
         keyboard
     }
-    fn stroke(code: u8, shift: bool, third: bool) -> Option<Stroke> {
+    fn stroke(code: u16, shift: bool, third: bool) -> Option<Stroke> {
         Some(Stroke { code, shift, third })
     }
 

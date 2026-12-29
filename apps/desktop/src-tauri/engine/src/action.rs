@@ -168,6 +168,16 @@ pub(crate) enum Step {
     Key(Key, bool),
 }
 
+/// The key that this keyboard has for something, whatever the level it is written at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stroke {
+    /// Its number for the system: keycode in X11, scan code in Windows, virtual key in macOS.
+    pub code: u16,
+    /// What has to be held with it. The last one is Alt Gr, or Option.
+    pub shift: bool,
+    pub third: bool,
+}
+
 /// Everything the steps press, for when they could not be completed.
 pub(crate) fn pressed(steps: &[Step]) -> Held {
     let mut held = Held::default();
