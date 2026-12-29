@@ -129,6 +129,8 @@ export class OrganizationsService {
             'No se puede deshacer una empresa en la que hay más personas. Si quieres irte, puedes salir de ella.',
           );
         }
+        // A session they are opening at this moment comes before, or not at all.
+        await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${id} FOR UPDATE`;
         // Somebody whom its program named may be in the middle of one.
         const open = await tx.session.findMany({
           where: { organizationId, hostUserId: { not: id }, ...stillOpen },
@@ -155,23 +157,27 @@ export class OrganizationsService {
     organizationId: string,
     heirId: string,
   ): Promise<void> {
-    // Kept as they are: one of them may be erasing their account, and their name with it.
-    const others = await tx.$queryRaw<Pick<User, 'id' | 'name' | 'email'>[]>`
-      SELECT "id", "name", "email" FROM "User"
-      WHERE "id" <> ${heirId} AND "id" IN (
-        SELECT "hostUserId" FROM "Session" WHERE "organizationId" = ${organizationId}
-      )
-      FOR KEY SHARE`;
-    for (const host of others) {
-      await tx.$executeRaw`
-        UPDATE "Session" SET
-          "hostUserId" = ${heirId},
-          "hostName" = NULL,
-          "notes" = concat_ws(
-            chr(10) || chr(10), "notes", 'Atendida por: ' || coalesce("hostName", ${nameOf(host)})
-          ),
-          "updatedAt" = now() AT TIME ZONE 'UTC'
-        WHERE "organizationId" = ${organizationId} AND "hostUserId" = ${host.id}`;
+    const byOthers = { organizationId, hostUserId: { not: heirId } };
+    // Until none is left: whoever was erasing their account when their turn came
+    // has left their sessions to nobody, who is not among those just found.
+    while (await tx.session.count({ where: byOthers })) {
+      const hosts = await tx.$queryRaw<Pick<User, 'id' | 'name' | 'email'>[]>`
+        SELECT "id", "name", "email" FROM "User"
+        WHERE "id" <> ${heirId} AND "id" IN (
+          SELECT "hostUserId" FROM "Session" WHERE "organizationId" = ${organizationId}
+        )
+        FOR KEY SHARE`;
+      for (const host of hosts) {
+        await tx.$executeRaw`
+          UPDATE "Session" SET
+            "hostUserId" = ${heirId},
+            "hostName" = NULL,
+            "notes" = concat_ws(
+              chr(10) || chr(10), "notes", 'Atendida por: ' || coalesce("hostName", ${nameOf(host)})
+            ),
+            "updatedAt" = now() AT TIME ZONE 'UTC'
+          WHERE "organizationId" = ${organizationId} AND "hostUserId" = ${host.id}`;
+      }
     }
   }
 

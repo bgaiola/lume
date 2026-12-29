@@ -91,8 +91,8 @@ model User {
   // Since when they are in it. Written by the same trigger, so it is unknown
   // for whoever was already there.
   joinedAt       DateTime?
-  // Only here because a program named them. Until they sign in, they have no
-  // account, and they leave with the last session they gave.
+  // Without an account: a program named them, or they erased it. They are here
+  // for the sessions they gave, and leave with the last one.
   guest          Boolean           @default(false)
   sessions       Session[]
   loginSessions  LoginSession[]

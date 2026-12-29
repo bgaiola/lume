@@ -11,7 +11,7 @@ import { visibleTo } from '../sessions/session-access.service';
 import { SessionEndingService, stillOpen } from '../sessions/session-ending.service';
 import { SessionHistoryService } from '../sessions/session-history.service';
 
-import { erasedAddress, nobody, toAuthenticatedUser } from './person';
+import { addressOfNobody, newPersonId, nobody, toAuthenticatedUser } from './person';
 
 /** Years of sessions go in one transaction: all of it, or nothing. */
 const erasingLimitMs = 60_000;
@@ -75,31 +75,29 @@ export class UsersService {
         if (lastOf) {
           await tx.organization.delete({ where: { id: lastOf } });
         }
-        await tx.session.updateMany({
-          where: { hostUserId: id, hostName: { not: null } },
-          data: { hostName: null },
-        });
-        if (await tx.session.count({ where: { hostUserId: id } })) {
-          await tx.loginSession.deleteMany({ where: { userId: id } });
-          await tx.user.update({
-            where: { id },
-            data: {
-              email: erasedAddress(id),
-              name: nobody.name,
-              avatarUrl: null,
-              organizationId: null,
-            },
+        // What stays is given by nobody from now on. The person goes in any case, and
+        // so there is nobody to finish whatever they were doing at this moment.
+        const stays = (await tx.session.count({ where: { hostUserId: id } })) > 0;
+        const heirId = stays ? newPersonId() : null;
+        if (heirId) {
+          await tx.user.create({
+            data: { id: heirId, email: addressOfNobody(heirId), name: nobody.name, guest: true },
           });
-        } else {
-          await tx.user.deleteMany({ where: { id } });
+          await tx.session.updateMany({
+            where: { hostUserId: id },
+            data: { hostUserId: heirId, hostName: null },
+          });
         }
-        return { open };
+        await tx.user.deleteMany({ where: { id } });
+        return { open, heirId };
       },
       { timeout: erasingLimitMs },
     );
     if (erased) {
       await this.ending.cut(erased.open, 'technician');
-      await this.ending.endAllOf(id);
+    }
+    if (erased?.heirId) {
+      await this.ending.endAllOf(erased.heirId);
     }
   }
 

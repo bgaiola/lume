@@ -12,14 +12,7 @@ const {
   sessionStatsResponseSchema,
 } = require('@lume/protocol');
 
-const {
-  contents,
-  eventually,
-  newEmail,
-  passOf,
-  startApi,
-  technician,
-} = require('./support/api.cjs');
+const { contents, newEmail, passOf, startApi, technician } = require('./support/api.cjs');
 
 /**
  * The people a program names. It gives each of them one session, with a link.
@@ -248,12 +241,6 @@ test('somebody new may be asked for several times at once', async () => {
 });
 
 test('a key or a company that goes at that moment opens nothing', async () => {
-  const waiting = async () => {
-    const [{ count }] = await api.prisma.$queryRaw`
-      SELECT count(*)::int AS count FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-    return count > 0;
-  };
   const goings = {
     key: (tx, { keyId }) => tx.apiKey.delete({ where: { id: keyId } }),
     company: (tx, { organization }) => tx.organization.delete({ where: { id: organization.id } }),
@@ -271,7 +258,7 @@ test('a key or a company that goes at that moment opens nothing', async () => {
           status: [201, 401],
           schema: null,
         });
-        await Promise.race([eventually(waiting, 'it did not wait to know'), asked]);
+        await Promise.race([api.held(), asked]);
         return { asked };
       });
       assert.equal((await answer.asked).status, 401, what);
@@ -347,8 +334,9 @@ test('erasing an account and being given a session at once loses neither', async
       api.delete('/users/me', { token: person.token, status: 204 }),
       api.openFrom(company, { technician: { email: person.email, name: 'Rosa Díaz' } }),
     ]);
-    const { hostUser, hostUserId } = await row(opened.session.id);
-    // Either she was gone and this is somebody new, or it was hers and nobody's now.
-    assert.equal(hostUser.name, hostUserId === person.user.id ? 'Cuenta eliminada' : 'Rosa Díaz');
+    const { hostUser } = await row(opened.session.id);
+    // Either it was hers and is nobody's now, or she had gone and this is somebody new.
+    const hers = contents(passOf(opened)).sub === person.user.id;
+    assert.equal(hostUser.name, hers ? 'Cuenta eliminada' : 'Rosa Díaz');
   }
 });

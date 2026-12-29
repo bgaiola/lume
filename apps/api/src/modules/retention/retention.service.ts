@@ -4,7 +4,6 @@ import { type Prisma } from '@prisma/client';
 
 import { type AppConfig } from '../../common/config/app.config';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { erasedDomain } from '../users/person';
 
 /** Any number, as long as nothing else in this database uses it. */
 export const retentionLock = 20_270_101;
@@ -99,13 +98,8 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     await tx.usedMagicLink.deleteMany(expired);
     await tx.emailLoginCode.deleteMany(expired);
     await tx.invitation.deleteMany(expired);
-    // Whoever erased their account, or never had one, is only here for the sessions they gave.
-    await tx.user.deleteMany({
-      where: {
-        OR: [{ email: { endsWith: erasedDomain } }, { guest: true }],
-        sessions: { none: {} },
-      },
-    });
+    // Whoever has no account was only still here for the sessions they had given.
+    await tx.user.deleteMany({ where: { guest: true, sessions: { none: {} } } });
   }
 }
 

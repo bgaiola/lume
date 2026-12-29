@@ -5,6 +5,7 @@ const {
   authenticatedUserSchema,
   connectCreateSessionResponseSchema,
   createApiKeyResponseSchema,
+  createSessionResponseSchema,
   invitationSchema,
   listSessionsResponseSchema,
   membersResponseSchema,
@@ -214,6 +215,55 @@ test('what others gave for a company does not go back to them when it is undone'
   assert.equal(first.session.hostUserId, owner.user.id);
   assert.equal(first.notes, 'Cobrar la visita\n\nAtendida por: Luis Pérez');
   assert.equal(second.notes, 'Atendida por: Cuenta eliminada');
+});
+
+test('undoing a company while opening a session in it', async () => {
+  const owner = await api.company();
+  const { token } = owner;
+  const [undone, opened] = await api.prisma
+    .$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${owner.user.id} FOR UPDATE`;
+      const opening = api.send('POST', '/sessions', {
+        token,
+        body: {},
+        status: [201, 409],
+        schema: createSessionResponseSchema,
+      });
+      await api.held(1);
+      const undoing = api.send('DELETE', '/organizations/me', {
+        token,
+        schema: authenticatedUserSchema,
+      });
+      await api.held(2);
+      return [undoing, opening];
+    })
+    .then((both) => Promise.all(both));
+  assert.equal(undone.body.organizationId, null);
+  assert.deepEqual(
+    (await historyOf(owner)).map(({ id, organizationId }) => [id, organizationId]),
+    opened.status === 201 ? [[opened.body.session.id, null]] : [],
+  );
+});
+
+test('undoing a company while somebody who worked for it erases their account', async () => {
+  const owner = await api.company();
+  const former = await api.member(owner);
+  const { session } = await api.openSession(former, { clientName: 'Pilar' });
+  await leave(former);
+  const both = await api.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${former.user.id} FOR UPDATE`;
+    const erasing = api.delete('/users/me', { token: former.token, status: 204 });
+    await api.held(1);
+    const undoing = close(owner);
+    await api.held(2);
+    return [erasing, undoing];
+  });
+  await Promise.all(both);
+  const kept = await detail(owner, session.id);
+  assert.deepEqual(
+    [kept.session.hostUserId, kept.notes],
+    [owner.user.id, 'Atendida por: Cuenta eliminada'],
+  );
 });
 
 test('undoing a company and joining it at once leaves nobody in between', async () => {

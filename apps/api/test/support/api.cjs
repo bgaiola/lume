@@ -255,6 +255,15 @@ async function startApi({ env = {}, database: existing } = {}) {
     join: (code, body = {}, options = {}) =>
       api.post(`/sessions/${code}/join`, { body, schema: joinSessionResponseSchema, ...options }),
 
+    /** Until that many requests are held by the database, behind somebody else. */
+    held: (count = 1) =>
+      eventually(async () => {
+        const [{ waiting }] = await api.prisma.$queryRaw`
+          SELECT count(*)::int AS waiting FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        return waiting >= count;
+      }, 'they did not wait for each other'),
+
     async stop() {
       await app.close();
       if (!existing) {

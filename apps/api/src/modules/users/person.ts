@@ -32,5 +32,4 @@ export function nameOf(user: Pick<User, 'name' | 'email'>): string {
 export const nobody = { name: 'Cuenta eliminada', email: '' };
 
 /** An address that cannot exist, for the row that sessions given for a company still need. */
-export const erasedDomain = '@lume.invalid';
-export const erasedAddress = (id: string): string => `deleted-${id}${erasedDomain}`;
+export const addressOfNobody = (id: string): string => `deleted-${id}@lume.invalid`;

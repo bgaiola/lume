@@ -178,6 +178,44 @@ test('what somebody did for their company stays there, by nobody', async () => {
   assert.notEqual((await api.signIn(ana.email)).user.id, ana.user.id);
 });
 
+test('whatever somebody is doing while they erase their account is not done', async () => {
+  const owner = await api.company();
+  const other = await api.company();
+  const attempts = {
+    '/organizations': { name: 'De nadie' },
+    '/sessions': {},
+    '/invitations/{}/accept': undefined,
+  };
+  for (const [path, body] of Object.entries(attempts)) {
+    // What they did for a company they were in has to stay there.
+    const ana = await api.member(owner);
+    const { session } = await api.openSession(ana);
+    await api.delete(`/organizations/me/members/${ana.user.id}`, { token: ana.token, status: 204 });
+    await api.post('/organizations/me/invitations', {
+      token: other.token,
+      body: { email: ana.email },
+      status: 201,
+      schema: invitationSchema,
+    });
+    const invitation = invitationToken(api.mail.to(ana.email).at(-1));
+    const { token } = ana;
+    const answers = await api.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${ana.user.id} FOR UPDATE`;
+      const erasing = erase(ana);
+      await api.held(1);
+      const doing = api.post(path.replace('{}', invitation), { token, body, status: 409 });
+      await api.held(2);
+      return [erasing, doing];
+    });
+    await Promise.all(answers);
+    const { hostUser } = await left(session.id);
+    assert.notEqual(hostUser.id, ana.user.id);
+    assert.deepEqual([hostUser.name, hostUser.organizationId], ['Cuenta eliminada', null], path);
+    assert.equal(await api.prisma.session.count({ where: { hostUserId: hostUser.id } }), 1, path);
+    assert.equal(await api.prisma.user.count({ where: { id: ana.user.id } }), 0, path);
+  }
+});
+
 test('an owner cannot leave a team without one', async () => {
   const owner = await api.company();
   const ana = await api.member(owner);

@@ -130,14 +130,18 @@ test('whoever erased their account leaves with the last of their sessions', asyn
   for (const { token } of [long, lately]) {
     await api.delete('/users/me', { token, status: 204 });
   }
-  const ids = [long, lately].map(({ user }) => user.id);
-  const stillThere = () => api.prisma.user.findMany({ where: { id: { in: ids } } });
-  assert.equal((await stillThere()).length, 2, 'the history needs them');
+  const inTheirPlace = () =>
+    api.prisma.user.findMany({
+      where: { sessions: { some: forCompany } },
+      include: { sessions: true },
+    });
+  const both = await inTheirPlace();
+  assert.equal(both.length, 2, 'the history needs them');
   await retention.runOnce();
-  assert.deepEqual(
-    (await stillThere()).map(({ id }) => id),
-    [lately.user.id],
-  );
+  const [left, ...more] = await inTheirPlace();
+  assert.deepEqual([left.sessions.length, more], [1, []]);
+  const ids = { in: both.map(({ id }) => id) };
+  assert.equal(await api.prisma.user.count({ where: { id: ids } }), 1);
 });
 
 test('whoever was only named by a program leaves with the last session, unless they came in', async () => {
