@@ -28,7 +28,7 @@ export const language = (): Language => current;
 export const locale = (): string => locales[current];
 
 const isLanguage = (value: unknown): value is Language =>
-  typeof value === 'string' && value in languages;
+  typeof value === 'string' && Object.hasOwn(languages, value);
 
 /** The one this person chose in this browser. */
 export function chosenLanguage(): Language | null {
@@ -94,13 +94,46 @@ export function chooseLanguage(next: Language): void {
 }
 
 /** A sentence written where nothing is on screen yet. It goes through `t` when it is shown. */
-export const later = (spanish: string): string => spanish;
+export function later(spanish: string): string {
+  return spanish;
+}
+
+/** What to call a customer whose name nobody wrote. It changes with its place in the sentence. */
+export const someone = (): string => t('el cliente');
+
+/** What a preposition and an article become when they meet. */
+const joined: Readonly<Record<string, string>> = {
+  'a el': 'al',
+  'de el': 'del',
+  'a o': 'ao',
+  'de o': 'do',
+};
+
+function placed(before: string, value: string, starts: boolean): string {
+  const [article = '', ...rest] = value.split(' ');
+  const word = joined[before + article];
+  if (word) {
+    return [word, ...rest].join(' ');
+  }
+  return before + (starts ? value.charAt(0).toUpperCase() + value.slice(1) : value);
+}
 
 /** `t('Sesión {code}', { code })` */
 export function t(spanish: string, values?: Values): string {
   const text = texts[spanish] ?? spanish;
   return values
-    ? text.replace(/\{(\w+)\}/g, (whole, name: string) => String(values[name] ?? whole))
+    ? text.replace(
+        /((?<!\p{L})(?:a|de) )?\{(\w+)\}/gu,
+        (whole, before: string | undefined, name: string, at: number) => {
+          const value = values[name];
+          if (value === undefined) {
+            return whole;
+          }
+          return value === someone()
+            ? placed(before ?? '', value, !before && /(?:^|[.:] )$/.test(text.slice(0, at)))
+            : `${before ?? ''}${value}`;
+        },
+      )
     : text;
 }
 

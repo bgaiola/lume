@@ -1,7 +1,15 @@
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { formatBytes, formatClock, preferredLanguage, rich, setTexts, t } from '../src/text';
+import {
+  formatBytes,
+  formatClock,
+  preferredLanguage,
+  rich,
+  setTexts,
+  someone,
+  t,
+} from '../src/text';
 
 beforeEach(() => vi.stubGlobal('document', { documentElement: {} }));
 afterEach(() => {
@@ -21,6 +29,27 @@ describe('the texts on screen', () => {
     expect(t('Salir')).toBe('Salir');
   });
 
+  it('calls a customer without a name in a way that fits each sentence', () => {
+    const say = (text: string, peer = someone()) => t(text, { peer });
+    expect(say('{peer} ha salido.')).toBe('El cliente ha salido.');
+    expect(say('Hasta 1 GB. {peer} decide.')).toBe('Hasta 1 GB. El cliente decide.');
+    expect(say('Conectando con {peer}…')).toBe('Conectando con el cliente…');
+    expect(say('Escribe a {peer}')).toBe('Escribe al cliente');
+    expect(say('El equipo de {peer}.')).toBe('El equipo del cliente.');
+    expect(say('La compañía {peer}')).toBe('La compañía el cliente');
+    // A name is written as it is.
+    expect(say('El equipo de {peer}.', 'El Olivo')).toBe('El equipo de El Olivo.');
+    expect(say('{peer} ha salido.', 'marta')).toBe('marta ha salido.');
+
+    setTexts('pt', {
+      'el cliente': 'o cliente',
+      'El equipo de {peer}.': 'O computador de {peer}.',
+      'Escribe a {peer}': 'Escreva para {peer}',
+    });
+    expect(say('El equipo de {peer}.')).toBe('O computador do cliente.');
+    expect(say('Escribe a {peer}')).toBe('Escreva para o cliente');
+  });
+
   it('keeps a piece that is more than text as it is', () => {
     const pieces = rich('Te atiende {who}.', { who: <strong>Ana</strong> }) as ReactElement[];
     const inside = pieces.map((piece) => (piece.props as { children: ReactNode }).children);
@@ -29,11 +58,18 @@ describe('the texts on screen', () => {
     expect(inside[2]).toBe('.');
   });
 
-  it('starts in the first language of the browser that exists', () => {
-    vi.stubGlobal('navigator', { languages: ['fr-FR', 'es-ES'] });
-    expect(preferredLanguage()).toBe('es');
-    vi.stubGlobal('navigator', { languages: [] });
-    expect(preferredLanguage()).toBe('es');
+  it('speaks the language of the address, the one chosen, or the first of the browser that exists', () => {
+    const open = (search: string, chosen: string | null, browser: string[]) => {
+      vi.stubGlobal('window', { location: { search } });
+      vi.stubGlobal('localStorage', { getItem: () => chosen });
+      vi.stubGlobal('navigator', { languages: browser });
+      return preferredLanguage();
+    };
+    expect(open('?code=ABC23&lang=pt', 'en', ['es-ES'])).toBe('pt');
+    expect(open('?lang=fr', 'en', ['es-ES'])).toBe('en');
+    expect(open('', 'constructor', ['fr-FR', 'en-US', 'es-ES'])).toBe('en');
+    expect(open('', null, ['fr-FR'])).toBe('es');
+    expect(open('', null, [])).toBe('es');
   });
 });
 

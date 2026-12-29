@@ -19,8 +19,6 @@ import { env } from '@/lib/env';
 import { problemWords } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
-const desktop = '__TAURI_INTERNALS__' in window || 'lumeDesktop' in window;
-
 function LoginPage(): JSX.Element {
   const { next } = useSearch({ from: Route.id });
   const invited = useRouterState({ select: ({ location }) => location.state.email });
@@ -40,13 +38,10 @@ function LoginPage(): JSX.Element {
     <>
       <header className="masthead">
         <div className="frame masthead-inner">
-          <a href={desktop ? '/login' : env.clientPublicUrl} aria-label={t('Lume, inicio')}>
+          <a href={env.clientPublicUrl} aria-label={t('Lume, inicio')}>
             <Wordmark />
           </a>
-          <a
-            className="action-secondary"
-            href={desktop ? '/support/index.html' : env.clientPublicUrl}
-          >
+          <a className="action-secondary" href={env.clientPublicUrl}>
             {t('Vengo a recibir ayuda')}
           </a>
         </div>

@@ -1,5 +1,5 @@
 import { clipboardTextLimit, typedTextLimit, type HostTokenResponse } from '@lume/protocol';
-import { ChatPanel, formatClock, t, useObservable, VoiceOutput } from '@lume/ui';
+import { ChatPanel, formatClock, someone, t, useObservable, VoiceOutput } from '@lume/ui';
 import { type Transfer } from '@lume/webrtc';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
@@ -115,8 +115,7 @@ function LiveRoom({
     }
   }, [presence, cache, detailKey]);
   const name = detail?.session.clientName ?? entry.session.clientName;
-  const peer = name ?? t('el cliente');
-  const Peer = name ?? t('El cliente');
+  const peer = name ?? someone();
   const save = useCallback(
     async (changes: Parameters<typeof updateSession>[2]) => {
       cache.setQueryData(detailKey, await updateSession(code, access, changes));
@@ -171,10 +170,10 @@ function LiveRoom({
     }
   }, [desk, recording]);
 
-  const names = useRef({ Peer, peer, panel });
-  names.current = { Peer, peer, panel };
+  const now = useRef({ peer, panel });
+  now.current = { peer, panel };
   useEffect(() => {
-    const who = () => names.current.Peer;
+    const who = () => now.current.peer;
     const undo = [
       desk.on('granted', ({ kind }) => {
         switch (kind) {
@@ -218,13 +217,13 @@ function LiveRoom({
         const copy = () =>
           navigator.clipboard.writeText(text).then(() => tell(t('Copiado también en tu equipo.')));
         void copy().catch(() =>
-          tell(t('Hay texto copiado en el equipo de {peer}.', { peer: names.current.peer }), {
+          tell(t('Hay texto copiado en el equipo de {peer}.', { peer: who() }), {
             action: { label: t('Copiarlo aquí'), run: () => void copy().catch(() => undefined) },
           }),
         );
       }),
       chat.on('message', ({ text }) => {
-        if (names.current.panel !== 'chat') {
+        if (now.current.panel !== 'chat') {
           tell(`${who()}: ${text.length > 120 ? `${text.slice(0, 120)}…` : text}`, {
             action: { label: t('Abrir el chat'), run: () => setPanel('chat') },
           });
@@ -270,9 +269,7 @@ function LiveRoom({
       setSeen(entries.length);
     }
   }, [chatOpen, entries.length]);
-  const unread = chatOpen
-    ? 0
-    : entries.slice(seen).filter(({ mine }) => !mine).length;
+  const unread = chatOpen ? 0 : entries.slice(seen).filter(({ mine }) => !mine).length;
   useEffect(() => {
     const before = document.title;
     document.title = `${unread > 0 ? `(${unread}) ` : ''}${name ?? code} · Lume`;
@@ -358,7 +355,8 @@ function LiveRoom({
   const waiting = presence === 'absent' && !reconnecting;
   const understands = (feature: Parameters<typeof desk.understands>[0]) =>
     customer?.features.includes(feature) ?? false;
-  const there = customer?.platform === 'macos' ? 'macos' : customer?.platform === 'linux' ? 'linux' : 'windows';
+  const there =
+    customer?.platform === 'macos' ? 'macos' : customer?.platform === 'linux' ? 'linux' : 'windows';
   const complete = understands('input');
   const quality = qualityOf(stats);
 
@@ -378,14 +376,16 @@ function LiveRoom({
           label: t('Escribir mi texto copiado'),
           onSelect: () => void typeMyClipboard(),
         },
-        ...specialKeys(there, share?.source === 'display').map(({ label, hint, key, modifiers }) => ({
-          label,
-          hint,
-          onSelect: () => {
-            room.act({ kind: 'press', key, modifiers });
-            stage.current?.takeKeyboard();
-          },
-        })),
+        ...specialKeys(there, share?.source === 'display').map(
+          ({ label, hint, key, modifiers }) => ({
+            label,
+            hint,
+            onSelect: () => {
+              room.act({ kind: 'press', key, modifiers });
+              stage.current?.takeKeyboard();
+            },
+          }),
+        ),
       ]
     : ['Enter', 'Tab', 'Escape', 'Backspace'].map((key) => ({
         label: key,
@@ -398,9 +398,12 @@ function LiveRoom({
       return;
     }
     tell(
-      t('{peer} comparte desde el navegador. Para controlar su equipo necesita la aplicación de Lume.', {
-        peer: Peer,
-      }),
+      t(
+        '{peer} comparte desde el navegador. Para controlar su equipo necesita la aplicación de Lume.',
+        {
+          peer,
+        },
+      ),
       {
         action: {
           label: t('Enviarle cómo abrirla'),
@@ -467,7 +470,7 @@ function LiveRoom({
             {customerTalks && (
               <span className="inline-flex items-center gap-1">
                 <Volume2 size={14} aria-hidden />
-                {t('{peer} tiene el micrófono abierto', { peer: Peer })}
+                {t('{peer} tiene el micrófono abierto', { peer })}
               </span>
             )}
           </p>
@@ -572,10 +575,9 @@ function LiveRoom({
                   copy: (cut) => room.copy(cut),
                   paste: (text) => {
                     if (text && text.length > clipboardTextLimit) {
-                      tell(
-                        t('El texto es demasiado largo para pegarlo. Envíalo como archivo.'),
-                        { bad: true },
-                      );
+                      tell(t('El texto es demasiado largo para pegarlo. Envíalo como archivo.'), {
+                        bad: true,
+                      });
                       return;
                     }
                     room.paste(text);
@@ -615,7 +617,7 @@ function LiveRoom({
           )}
           {link === 'connected' && !sharing && (
             <StageCover
-              title={t('{peer} está en la sesión, sin compartir la pantalla.', { peer: Peer })}
+              title={t('{peer} está en la sesión, sin compartir la pantalla.', { peer })}
               detail={t('Podéis escribiros por el chat mientras tanto.')}
             >
               {understands('reshare') && (
@@ -689,8 +691,8 @@ function LiveRoom({
         hidden={panel === null}
         aria-label={panel ? panelWords[panel].label : undefined}
       >
-        {panel === 'chat' && <ChatPanel chat={chat} peer={Peer} />}
-        {panel === 'files' && <FilesPanel room={room} peer={Peer} />}
+        {panel === 'chat' && <ChatPanel chat={chat} peer={peer} />}
+        {panel === 'files' && <FilesPanel room={room} peer={peer} />}
         {panel === 'notes' && <NotesPanel notes={notes} />}
         {panel === 'info' && <InfoPanel room={room} detail={detail} />}
       </aside>

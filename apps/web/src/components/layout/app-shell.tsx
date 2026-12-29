@@ -7,8 +7,6 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { signOut } from '@/lib/account';
 import { useAuthStore } from '@/stores/auth-store';
 
-const desktop = '__TAURI_INTERNALS__' in window || 'lumeDesktop' in window;
-
 /** The panel's pages. The room of a session has its own. */
 export function AppShell({ children }: { children: ReactNode }): JSX.Element {
   const user = useAuthStore((state) => state.user);
@@ -37,7 +35,6 @@ export function AppShell({ children }: { children: ReactNode }): JSX.Element {
             <Link to="/dashboard">{t('Sesiones')}</Link>
             <Link to="/equipo">{t('Equipo')}</Link>
             <Link to="/ajustes">{t('Ajustes')}</Link>
-            {desktop && <a href="/support/index.html">{t('Recibir asistencia')}</a>}
           </nav>
           {user && (
             <div className="panel-person">
