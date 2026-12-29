@@ -1,164 +1,125 @@
-import { type Logger } from 'pino';
+import { type SignalingRole } from '@lume/protocol';
 
 /**
- * In-memory room registry.
+ * Who is in each session, in memory.
  *
- * Rooms are keyed by `sessionCode` rather than `sessionId` because the
- * end-customer flow only carries the code at handshake time. The host
- * also publishes the code (it is what the customer types in the URL),
- * so both peers consistently land in the same room.
- *
- * Phase 1 enforces 1 host + 1 client per room. The data structure already
- * supports multiple clients so Phase 2 multi-technician work is mostly
- * a relay-fanout question.
+ * A session has two seats, one per role. A seat belongs to a person rather
+ * than to a connection: the technician's user id, or the participant named in
+ * the customer's token. That is what lets somebody whose Wi-Fi dropped sit
+ * down again, and what stops anybody else from taking their place.
  */
-export interface RoomState {
-  sessionCode: string;
-  hostSocketId: string | null;
-  /** User id of the technician holding the host seat, for takeover checks. */
-  hostUserId: string | null;
-  clientSocketIds: Set<string>;
-  /** Session id, so the room can be reported as ended when it empties. */
-  sessionId: string | null;
+export interface Seat {
+  readonly role: SignalingRole;
+  readonly owner: string;
+  /** This running copy of the app. Older versions do not name themselves. */
+  readonly instance: string | null;
+  socketId: string;
+  /** Set while the connection is down and the seat is being kept. */
+  away: boolean;
+  timer: NodeJS.Timeout | null;
 }
 
-/** Phase 1 is one technician and one customer per room. */
-export const MAX_CLIENTS_PER_ROOM = 1;
+export interface Room {
+  readonly sessionId: string;
+  host: Seat | null;
+  client: Seat | null;
+  /** True once a customer has been here. A code nobody used stays usable. */
+  used: boolean;
+  timer: NodeJS.Timeout | null;
+}
 
-export type AttachHostResult =
-  | { ok: true; evicted: string | null }
-  | { ok: false; reason: 'OCCUPIED_BY_ANOTHER_USER' };
+export interface Arrival {
+  role: SignalingRole;
+  sessionId: string;
+  owner: string;
+  instance: string | null;
+  socketId: string;
+}
 
-export type AttachClientResult = { ok: true } | { ok: false; reason: 'SESSION_FULL' };
+export type SeatResult =
+  | {
+      ok: true;
+      room: Room;
+      seat: Seat;
+      /** A live connection of the same person that has just been displaced. */
+      displaced: Seat | null;
+    }
+  | { ok: false };
 
 export class RoomRegistry {
-  private readonly rooms = new Map<string, RoomState>();
-  private readonly socketToRoom = new Map<string, string>();
-
-  constructor(private readonly log: Logger) {}
-
-  /** Look up or create the room for a given session code. */
-  ensure(sessionCode: string): RoomState {
-    let room = this.rooms.get(sessionCode);
-    if (!room) {
-      room = {
-        sessionCode,
-        hostSocketId: null,
-        hostUserId: null,
-        clientSocketIds: new Set(),
-        sessionId: null,
-      };
-      this.rooms.set(sessionCode, room);
-    }
-    return room;
-  }
+  private readonly rooms = new Map<string, Room>();
 
   /**
-   * Attach a host to its room.
+   * Sit somebody down, or refuse when the seat is somebody else's.
    *
-   * Reconnecting as the same technician evicts your own stale socket, which is
-   * what happens after a network blip. A DIFFERENT technician is refused: this
-   * used to overwrite the host seat unconditionally, so a second party could
-   * displace the technician mid-session and inherit the customer's screen.
-   * Session ownership is already proven by the token (see auth.ts); this is the
-   * second lock, on the room itself.
+   * The technician's seat is reserved for whoever owns the session. A
+   * customer's can pass to a new visitor only while its owner is away: that is
+   * the same person opening the link again after closing the browser.
    */
-  attachHost(sessionCode: string, socketId: string, hostUserId: string, sessionId: string): AttachHostResult {
-    const room = this.ensure(sessionCode);
-    if (room.hostUserId !== null && room.hostUserId !== hostUserId) {
-      this.log.warn(
-        { sessionCode, incumbent: room.hostUserId, challenger: hostUserId },
-        'refused host takeover by a different user',
-      );
-      return { ok: false, reason: 'OCCUPIED_BY_ANOTHER_USER' };
+  take(arrival: Arrival): SeatResult {
+    const { role, sessionId, owner, instance, socketId } = arrival;
+    let room = this.rooms.get(sessionId);
+    const current = room?.[role] ?? null;
+    if (current && current.owner !== owner && (role === 'host' || !current.away)) {
+      return { ok: false };
     }
-    const previous = room.hostSocketId;
-    room.hostSocketId = socketId;
-    room.hostUserId = hostUserId;
-    room.sessionId = sessionId;
-    this.socketToRoom.set(socketId, sessionCode);
-    if (previous && previous !== socketId) {
-      this.log.warn(
-        { sessionCode, previous, current: socketId },
-        'host reconnected, evicting its own previous socket',
-      );
-    }
-    return { ok: true, evicted: previous && previous !== socketId ? previous : null };
-  }
-
-  /**
-   * Attach a customer to its room, refusing once the room is full.
-   *
-   * The cap existed in the protocol as a SESSION_FULL error code but was never
-   * enforced, so any number of peers could sit in a room and receive the
-   * presence of everyone else.
-   */
-  attachClient(sessionCode: string, socketId: string, sessionId: string): AttachClientResult {
-    const room = this.ensure(sessionCode);
-    if (!room.clientSocketIds.has(socketId) && room.clientSocketIds.size >= MAX_CLIENTS_PER_ROOM) {
-      this.log.warn({ sessionCode, socketId }, 'refused client, room already full');
-      return { ok: false, reason: 'SESSION_FULL' };
-    }
-    room.clientSocketIds.add(socketId);
-    room.sessionId = room.sessionId ?? sessionId;
-    this.socketToRoom.set(socketId, sessionCode);
-    return { ok: true };
-  }
-
-  /**
-   * Remove a socket from whichever room it was attached to. Returns the
-   * room state at the moment of disconnection, plus a flag describing the
-   * role the socket was playing, so the caller can notify the remaining
-   * peer with the right metadata.
-   */
-  detach(socketId: string): {
-    room: RoomState;
-    role: 'host' | 'client';
-    /** True when this was the last peer, so the session can be closed. */
-    emptied: boolean;
-    sessionId: string | null;
-  } | null {
-    const sessionCode = this.socketToRoom.get(socketId);
-    if (!sessionCode) {
-      return null;
-    }
-    const room = this.rooms.get(sessionCode);
-    this.socketToRoom.delete(socketId);
     if (!room) {
-      return null;
+      room = { sessionId, host: null, client: null, used: false, timer: null };
+      this.rooms.set(sessionId, room);
     }
-    let role: 'host' | 'client';
-    if (room.hostSocketId === socketId) {
-      room.hostSocketId = null;
-      // The seat stays reserved for the same technician until the room is
-      // torn down, so a reconnect within the session still wins it back.
-      role = 'host';
-    } else if (room.clientSocketIds.has(socketId)) {
-      room.clientSocketIds.delete(socketId);
-      role = 'client';
-    } else {
-      // Socket was tracked but no longer present in the room. Best effort.
-      return null;
+    cancel(room);
+    if (current) {
+      cancel(current);
     }
-    const emptied = !room.hostSocketId && room.clientSocketIds.size === 0;
-    const sessionId = room.sessionId;
-    if (emptied) {
-      this.rooms.delete(sessionCode);
-    }
-    return { room, role, emptied, sessionId };
+    const seat: Seat = { role, owner, instance, socketId, away: false, timer: null };
+    room[role] = seat;
+    room.used ||= role === 'client';
+    return { ok: true, room, seat, displaced: current && !current.away ? current : null };
   }
 
-  /** Resolve the session code a given socket belongs to. */
-  roomForSocket(socketId: string): RoomState | null {
-    const sessionCode = this.socketToRoom.get(socketId);
-    if (!sessionCode) {
-      return null;
+  /** Empty a seat. Returns false when it had already passed to somebody else. */
+  vacate(room: Room, seat: Seat): boolean {
+    if (room[seat.role] !== seat) {
+      return false;
     }
-    return this.rooms.get(sessionCode) ?? null;
+    cancel(seat);
+    room[seat.role] = null;
+    return true;
   }
 
-  /** Total number of active rooms. Exposed for diagnostics. */
-  size(): number {
+  get(sessionId: string): Room | null {
+    return this.rooms.get(sessionId) ?? null;
+  }
+
+  remove(room: Room): void {
+    cancel(room);
+    for (const seat of [room.host, room.client]) {
+      if (seat) {
+        cancel(seat);
+      }
+    }
+    if (this.rooms.get(room.sessionId) === room) {
+      this.rooms.delete(room.sessionId);
+    }
+  }
+
+  clear(): void {
+    for (const room of [...this.rooms.values()]) {
+      this.remove(room);
+    }
+  }
+
+  get size(): number {
     return this.rooms.size;
+  }
+}
+
+export const across = (room: Room, role: SignalingRole): Seat | null =>
+  role === 'host' ? room.client : room.host;
+
+function cancel(item: { timer: NodeJS.Timeout | null }): void {
+  if (item.timer) {
+    clearTimeout(item.timer);
+    item.timer = null;
   }
 }

@@ -52,6 +52,8 @@ export type PeerJoinedEvent = z.infer<typeof peerJoinedEventSchema>;
 export const peerLeftEventSchema = z.object({
   role: signalingRoleSchema,
   socketId: z.string(),
+  /** Left on purpose, or never came back after its connection dropped. */
+  reason: z.enum(['left', 'timeout']).optional(),
 });
 export type PeerLeftEvent = z.infer<typeof peerLeftEventSchema>;
 
@@ -131,8 +133,6 @@ export const SIGNALING_EVENTS = {
   peerLeft: 'peer:left',
   peerAway: 'peer:away',
   sessionEnded: 'session:ended',
-  /** Sent by whoever leaves on purpose, so the other end is told at once. */
-  leave: 'session:leave',
   sdp: 'webrtc:sdp',
   ice: 'webrtc:ice',
   error: 'lume:error',

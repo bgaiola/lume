@@ -49,10 +49,10 @@ describe('authenticatePeer, host role', () => {
     const peer = authenticatePeer({ role: 'host', token: hostToken(), sessionCode: CODE }, SECRET);
     expect(peer).toEqual({
       role: 'host',
-      userId: USER_ID,
-      organizationId: null,
       sessionCode: CODE,
       sessionId: SESSION_ID,
+      owner: USER_ID,
+      instance: null,
     });
   });
 
@@ -106,8 +106,29 @@ describe('authenticatePeer, host role', () => {
 
 describe('authenticatePeer, client role', () => {
   it('accepts a join token whose code matches the handshake', () => {
-    const peer = authenticatePeer({ role: 'client', token: joinToken(), sessionCode: CODE }, SECRET);
-    expect(peer).toEqual({ role: 'client', sessionId: SESSION_ID, sessionCode: CODE });
+    const peer = authenticatePeer(
+      {
+        role: 'client',
+        token: joinToken({ participant: 'visit-one' }),
+        sessionCode: CODE,
+        instance: 'running-copy-1',
+      },
+      SECRET,
+    );
+    expect(peer).toEqual({
+      role: 'client',
+      sessionId: SESSION_ID,
+      sessionCode: CODE,
+      owner: 'visit-one',
+      instance: 'running-copy-1',
+    });
+  });
+
+  it('tells two visits apart when the token does not name them', () => {
+    const owner = (extra: Record<string, unknown>) =>
+      authenticatePeer({ role: 'client', token: joinToken(extra), sessionCode: CODE }, SECRET).owner;
+    expect(owner({ jti: 'a' })).toBe(owner({ jti: 'a' }));
+    expect(owner({ jti: 'a' })).not.toBe(owner({ jti: 'b' }));
   });
 
   it('rejects a join token minted for a different session', () => {

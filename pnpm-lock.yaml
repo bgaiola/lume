@@ -345,6 +345,9 @@ importers:
       typescript:
         specifier: ^5.5.4
         version: 5.9.3
+      vitest:
+        specifier: ^2.1.9
+        version: 2.1.9(@types/node@20.19.39)(terser@5.46.2)
 
   packages/shared:
     devDependencies:
@@ -389,6 +392,9 @@ importers:
       typescript:
         specifier: ^5.5.4
         version: 5.9.3
+      vitest:
+        specifier: ^2.1.9
+        version: 2.1.9(@types/node@20.19.39)(terser@5.46.2)
 
   services/signaling:
     dependencies:
@@ -423,6 +429,9 @@ importers:
       '@types/node':
         specifier: ^20.14.10
         version: 20.19.39
+      socket.io-client:
+        specifier: ^4.8.3
+        version: 4.8.3
       tsx:
         specifier: ^4.19.1
         version: 4.21.0

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   joinTokenPayloadSchema,
   sessionHostTokenPayloadSchema,
@@ -5,27 +7,20 @@ import {
   type JoinTokenPayload,
   type SessionHostTokenPayload,
   type SignalingAuth,
+  type SignalingRole,
 } from '@lume/protocol';
 import jwt from 'jsonwebtoken';
 
-export interface AuthenticatedHost {
-  role: 'host';
-  userId: string;
-  organizationId: string | null;
-  sessionCode: string;
-  sessionId: string;
-}
-
-export interface AuthenticatedClient {
-  role: 'client';
+/** Somebody whose token has been verified, and the one session it opens. */
+export interface AuthenticatedPeer {
+  role: SignalingRole;
   sessionId: string;
   sessionCode: string;
+  /** Who the seat belongs to: the technician, or this visit of the customer. */
+  owner: string;
+  /** This running copy of the app, or null when it is an older version. */
+  instance: string | null;
 }
-
-/** Every authenticated peer carries the session it is bound to. */
-export type PeerSessionBinding = Pick<AuthenticatedPeer, 'sessionId' | 'sessionCode'>;
-
-export type AuthenticatedPeer = AuthenticatedHost | AuthenticatedClient;
 
 export class SignalingAuthError extends Error {
   constructor(
@@ -68,7 +63,7 @@ export function authenticatePeer(
 
   let raw: unknown;
   try {
-    raw = jwt.verify(auth.token, jwtSecret);
+    raw = jwt.verify(auth.token, jwtSecret, { algorithms: ['HS256'] });
   } catch (e) {
     throw new SignalingAuthError(
       `JWT verification failed: ${e instanceof Error ? e.message : 'unknown'}`,
@@ -93,10 +88,10 @@ export function authenticatePeer(
     }
     return {
       role: 'host',
-      userId: payload.sub,
-      organizationId: payload.organizationId,
-      sessionCode: payload.sessionCode,
       sessionId: payload.sessionId,
+      sessionCode: payload.sessionCode,
+      owner: payload.sub,
+      instance: auth.instance ?? null,
     };
   }
 
@@ -118,5 +113,8 @@ export function authenticatePeer(
     role: 'client',
     sessionId: payload.sessionId,
     sessionCode: payload.sessionCode,
+    // Without a participant in the token, each token is a visit of its own.
+    owner: payload.participant ?? createHash('sha256').update(auth.token).digest('hex'),
+    instance: auth.instance ?? null,
   };
 }

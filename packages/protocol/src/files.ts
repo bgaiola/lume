@@ -56,17 +56,6 @@ export function readFileMessage(data: unknown): FileMessage | null {
   }
 }
 
-/** Endings that can start a program when opened. The receiver gets a plain warning. */
-const programs = new Set(
-  (
-    'exe msi msix appx bat cmd com scr pif ps1 psm1 vbs vbe js jse wsf wsh hta cpl msc jar reg ' +
-    'lnk url iso img vhd dll sys app dmg pkg command sh deb rpm appimage desktop run apk docm xlsm pptm'
-  ).split(' '),
-);
-export function canRunPrograms(name: string): boolean {
-  return programs.has(name.toLowerCase().split('.').pop() ?? '');
-}
-
 const reserved = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 
 /**
@@ -96,4 +85,24 @@ export function safeFileName(name: string): string {
   const dot = named.lastIndexOf('.');
   const ending = dot > 0 && named.length - dot <= 16 ? named.slice(dot) : '';
   return named.slice(0, 160 - ending.length) + ending;
+}
+
+/**
+ * Endings that only ever hold data: documents, pictures, sound, drawings and
+ * machine files. A list of dangerous ones would always be missing the next
+ * one, so everything that is not here comes with a warning.
+ */
+const passive = new Set(
+  (
+    'txt log csv tsv json xml yaml yml ini md rtf pdf docx xlsx pptx odt ods odp ' +
+    'png jpg jpeg gif webp bmp tif tiff heic mp4 mov webm mkv avi mp3 wav m4a ogg ' +
+    'dxf dwg step stp iges igs stl obj 3mf nc cnc tap gcode cix bpp xcs xxl mpr stk'
+  ).split(' '),
+);
+
+/** Whether opening this file could start a program, judged by the name it is saved under. */
+export function mayRunPrograms(name: string): boolean {
+  const saved = safeFileName(name).toLowerCase();
+  const dot = saved.lastIndexOf('.');
+  return dot <= 0 || !passive.has(saved.slice(dot + 1));
 }

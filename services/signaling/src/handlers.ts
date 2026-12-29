@@ -1,203 +1,292 @@
 import {
-  controlEventSchema,
   iceCandidateMessageSchema,
   sdpMessageSchema,
   SIGNALING_EVENTS,
-  type ControlEvent,
-  type IceCandidateMessage,
+  type PeerAwayEvent,
   type PeerJoinedEvent,
   type PeerLeftEvent,
-  type SdpMessage,
+  type SessionEndedEvent,
   type SignalingErrorEvent,
 } from '@lume/protocol';
 import { type Logger } from 'pino';
-import { type Server, type Socket } from 'socket.io';
-import { type DefaultEventsMap } from 'socket.io/dist/typed-events';
+import { type DefaultEventsMap, type Server, type Socket } from 'socket.io';
 
 import { type AuthenticatedPeer } from './auth';
-import { type RoomRegistry } from './rooms';
+import { across, type Room, type RoomRegistry, type Seat } from './rooms';
 import { type SessionReporter } from './session-reporter';
 
 interface SocketData {
   peer: AuthenticatedPeer;
 }
+export type SignalingSocket = Socket<
+  DefaultEventsMap,
+  DefaultEventsMap,
+  DefaultEventsMap,
+  SocketData
+>;
+export type SignalingIo = Server<DefaultEventsMap, DefaultEventsMap, DefaultEventsMap, SocketData>;
 
-type SignalingSocket = Socket<DefaultEventsMap, DefaultEventsMap, DefaultEventsMap, SocketData>;
-
-/**
- * Wire a freshly authenticated socket into the signaling lifecycle:
- * room attachment, peer presence notifications, and message relays.
- */
-export function registerSocketHandlers(
-  io: Server,
-  socket: SignalingSocket,
-  rooms: RoomRegistry,
-  log: Logger,
-  reporter: SessionReporter,
-): void {
-  const peer = socket.data.peer;
-  const sessionCode = peer.sessionCode;
-  // Both roles now carry a real session id in their token, so presence events
-  // no longer have to advertise a placeholder.
-  const sessionId = peer.sessionId;
-
-  if (peer.role === 'host') {
-    const attached = rooms.attachHost(sessionCode, socket.id, peer.userId, sessionId);
-    if (!attached.ok) {
-      sendError(socket, 'SESSION_FULL', 'another technician is already hosting this session');
-      socket.disconnect(true);
-      return;
-    }
-    if (attached.evicted) {
-      io.sockets.sockets.get(attached.evicted)?.disconnect(true);
-    }
-  } else {
-    const attached = rooms.attachClient(sessionCode, socket.id, sessionId);
-    if (!attached.ok) {
-      sendError(socket, 'SESSION_FULL', 'this session already has a participant');
-      socket.disconnect(true);
-      return;
-    }
-  }
-
-  void socket.join(sessionCode);
-
-  log.info(
-    { socketId: socket.id, role: peer.role, sessionCode },
-    'peer joined session',
-  );
-
-  const room = rooms.ensure(sessionCode);
-
-  // Presence is announced only to the peer on the OTHER side of the call.
-  //
-  // This used to broadcast to the whole room, which handed one customer the
-  // socket id of another. Combined with the client accepting an SDP answer
-  // from any sender, that was enough to redirect somebody else's screen share.
-  const peerJoined: PeerJoinedEvent = {
-    role: peer.role,
-    socketId: socket.id,
-    sessionId: sessionId as PeerJoinedEvent['sessionId'],
-  };
-  if (peer.role === 'host') {
-    for (const clientId of room.clientSocketIds) {
-      io.sockets.sockets.get(clientId)?.emit(SIGNALING_EVENTS.peerJoined, peerJoined);
-    }
-  } else if (room.hostSocketId) {
-    io.sockets.sockets.get(room.hostSocketId)?.emit(SIGNALING_EVENTS.peerJoined, peerJoined);
-  }
-
-  // Tell the new peer about the peers already present, so it can negotiate
-  // without waiting for a fresh `peer:joined`. Same rule: only the other side.
-  const existing: PeerJoinedEvent[] = [];
-  if (peer.role !== 'host' && room.hostSocketId) {
-    existing.push({
-      role: 'host',
-      socketId: room.hostSocketId,
-      sessionId: sessionId as PeerJoinedEvent['sessionId'],
-    });
-  }
-  if (peer.role === 'host') {
-    for (const clientId of room.clientSocketIds) {
-      existing.push({
-        role: 'client',
-        socketId: clientId,
-        sessionId: sessionId as PeerJoinedEvent['sessionId'],
-      });
-    }
-  }
-  for (const event of existing) {
-    socket.emit(SIGNALING_EVENTS.peerJoined, event);
-  }
-
-  /* --------------------------- SDP relay --------------------------- */
-
-  socket.on(SIGNALING_EVENTS.sdp, (raw: unknown) => {
-    const parsed = sdpMessageSchema.safeParse(raw);
-    if (!parsed.success) {
-      sendError(socket, 'INVALID_TOKEN', 'malformed SDP message');
-      return;
-    }
-    const message: SdpMessage = { ...parsed.data, from: socket.id };
-    const target = io.sockets.sockets.get(message.to);
-    if (!target || rooms.roomForSocket(message.to)?.sessionCode !== sessionCode) {
-      sendError(socket, 'PEER_NOT_FOUND', 'target peer is not in this session');
-      return;
-    }
-    target.emit(SIGNALING_EVENTS.sdp, message);
-  });
-
-  /* --------------------------- ICE relay --------------------------- */
-
-  socket.on(SIGNALING_EVENTS.ice, (raw: unknown) => {
-    const parsed = iceCandidateMessageSchema.safeParse(raw);
-    if (!parsed.success) {
-      sendError(socket, 'INVALID_TOKEN', 'malformed ICE message');
-      return;
-    }
-    const message: IceCandidateMessage = { ...parsed.data, from: socket.id };
-    const target = io.sockets.sockets.get(message.to);
-    if (!target || rooms.roomForSocket(message.to)?.sessionCode !== sessionCode) {
-      sendError(socket, 'PEER_NOT_FOUND', 'target peer is not in this session');
-      return;
-    }
-    target.emit(SIGNALING_EVENTS.ice, message);
-  });
-
-  /* ------------------------- Control relay ------------------------ */
-
-  socket.on(SIGNALING_EVENTS.control, (raw: unknown) => {
-    const parsed = controlEventSchema.safeParse(raw);
-    if (!parsed.success) {
-      sendError(socket, 'INVALID_TOKEN', 'malformed control event');
-      return;
-    }
-    // Only the host should send control events to the client. We forward to
-    // every other peer in the room. Multi-technician multiplexing comes in
-    // Phase 2 with proper role-based routing.
-    if (peer.role !== 'host') {
-      sendError(socket, 'INVALID_TOKEN', 'only the host may emit control events');
-      return;
-    }
-    const event: ControlEvent = parsed.data;
-    socket.to(sessionCode).emit(SIGNALING_EVENTS.control, event);
-  });
-
-  /* --------------------------- Lifecycle --------------------------- */
-
-  socket.on('disconnect', (reason) => {
-    const detached = rooms.detach(socket.id);
-    log.info(
-      {
-        socketId: socket.id,
-        role: detached?.role ?? 'unknown',
-        sessionCode,
-        reason,
-      },
-      'peer disconnected',
-    );
-    if (!detached) {
-      return;
-    }
-    const peerLeft: PeerLeftEvent = {
-      role: detached.role,
-      socketId: socket.id,
-    };
-    io.to(sessionCode).emit(SIGNALING_EVENTS.peerLeft, peerLeft);
-
-    // Last one out closes the session, so a code cannot be reused after the
-    // call. Best effort: the API also sweeps expired sessions on a timer.
-    if (detached.emptied && detached.sessionId) {
-      void reporter.reportEnded(detached.sessionId);
-    }
-  });
+export interface PresenceTimings {
+  /** How long a seat is kept for somebody whose connection dropped. */
+  graceMs: number;
+  /** How long an empty session is kept before it is closed for good. */
+  emptyRoomMs: number;
 }
 
-function sendError(
-  socket: SignalingSocket,
-  code: SignalingErrorEvent['code'],
-  message: string,
-): void {
-  const event: SignalingErrorEvent = { code, message };
-  socket.emit(SIGNALING_EVENTS.error, event);
+/** A tampered client could otherwise use the relay as a megaphone. */
+const messagesPerWindow = 400;
+const windowMs = 10_000;
+/** Tokens outlive an ended session by at most this. */
+const endedMemoryMs = 24 * 60 * 60 * 1000;
+
+/**
+ * Who is present, who is told about it, and what may be relayed to whom.
+ *
+ * Nothing is ever broadcast. Every message goes to the one person across the
+ * table, addressed by the server, so a peer cannot reach anybody outside its
+ * own session or learn that they exist.
+ */
+export class SessionPresence {
+  private readonly ended = new Map<string, number>();
+  private closing = false;
+
+  constructor(
+    private readonly io: SignalingIo,
+    private readonly rooms: RoomRegistry,
+    private readonly log: Logger,
+    private readonly reporter: SessionReporter,
+    private readonly timings: PresenceTimings,
+  ) {}
+
+  hasEnded(sessionId: string): boolean {
+    return this.ended.has(sessionId);
+  }
+
+  /** Seat a socket whose token has been verified, and relay for it. */
+  welcome(socket: SignalingSocket): void {
+    const { role, sessionId, owner, instance } = socket.data.peer;
+    const taken = this.rooms.take({ role, sessionId, owner, instance, socketId: socket.id });
+    if (!taken.ok) {
+      this.log.warn({ sessionId, role }, 'seat taken by somebody else');
+      this.refuse(socket.id, 'SESSION_FULL', 'this session is already open somewhere else');
+      return;
+    }
+    const { room, seat, displaced } = taken;
+    if (displaced) {
+      // The same copy of the app coming back through a new connection does not
+      // need to be told that it replaced itself.
+      if (!instance || displaced.instance !== instance) {
+        this.refuse(displaced.socketId, 'REPLACED', 'this session was opened in another window');
+      } else {
+        this.io.in(displaced.socketId).disconnectSockets(true);
+      }
+    }
+    this.log.info({ sessionId, role, socketId: socket.id }, 'joined');
+
+    const other = across(room, role);
+    if (other) {
+      this.introduce(room, seat, other);
+      if (other.away) {
+        this.sayAway(seat, other);
+      } else {
+        this.introduce(room, other, seat);
+      }
+    }
+    this.relay(socket, room, seat);
+    socket.on('disconnect', (reason) => this.dropped(room, seat, socket.id, reason));
+  }
+
+  /** Close a session for everybody in it. Its tokens stop working. */
+  end(sessionId: string, reason: SessionEndedEvent['reason']): void {
+    this.remember(sessionId);
+    const room = this.rooms.get(sessionId);
+    if (!room) {
+      return;
+    }
+    this.log.info({ sessionId, reason }, 'session ended');
+    this.rooms.remove(room);
+    for (const seat of [room.client, room.host]) {
+      if (!seat || seat.away) {
+        continue;
+      }
+      if (seat.instance) {
+        const event: SessionEndedEvent = { reason };
+        this.io.to(seat.socketId).emit(SIGNALING_EVENTS.sessionEnded, event);
+      } else {
+        // Older applications only understand that the other person has gone.
+        const other = across(room, seat.role);
+        this.sayLeft(seat, other ?? seat, 'left');
+      }
+      this.io.in(seat.socketId).disconnectSockets(true);
+    }
+  }
+
+  /** Stop reacting to disconnections: the service is going down, not the people. */
+  shutdown(): void {
+    this.closing = true;
+    this.rooms.clear();
+  }
+
+  private relay(socket: SignalingSocket, room: Room, seat: Seat): void {
+    let count = 0;
+    let windowStart = Date.now();
+    const withinBudget = (): boolean => {
+      const now = Date.now();
+      if (now - windowStart > windowMs) {
+        windowStart = now;
+        count = 0;
+      }
+      count += 1;
+      if (count === messagesPerWindow + 1) {
+        this.log.warn({ sessionId: room.sessionId, role: seat.role }, 'too many messages');
+        socket.disconnect(true);
+      }
+      return count <= messagesPerWindow;
+    };
+    const target = (): Seat | null => {
+      const other = across(room, seat.role);
+      if (!other || other.away) {
+        this.error(socket.id, 'PEER_NOT_FOUND', 'the other participant is not connected');
+        return null;
+      }
+      return other;
+    };
+
+    socket.on(SIGNALING_EVENTS.sdp, (raw: unknown) => {
+      if (!withinBudget()) {
+        return;
+      }
+      const parsed = sdpMessageSchema.safeParse(raw);
+      if (!parsed.success) {
+        this.error(socket.id, 'MALFORMED', 'malformed SDP message');
+        return;
+      }
+      const other = target();
+      if (other) {
+        const message = { ...parsed.data, to: other.socketId, from: socket.id };
+        this.io.to(other.socketId).emit(SIGNALING_EVENTS.sdp, message);
+      }
+    });
+
+    socket.on(SIGNALING_EVENTS.ice, (raw: unknown) => {
+      if (!withinBudget()) {
+        return;
+      }
+      const parsed = iceCandidateMessageSchema.safeParse(raw);
+      if (!parsed.success) {
+        this.error(socket.id, 'MALFORMED', 'malformed ICE message');
+        return;
+      }
+      const other = target();
+      if (other) {
+        const message = { ...parsed.data, to: other.socketId, from: socket.id };
+        this.io.to(other.socketId).emit(SIGNALING_EVENTS.ice, message);
+      }
+    });
+  }
+
+  private dropped(room: Room, seat: Seat, socketId: string, reason: string): void {
+    if (this.closing || room[seat.role] !== seat || seat.socketId !== socketId) {
+      return;
+    }
+    this.log.info({ sessionId: room.sessionId, role: seat.role, reason }, 'connection dropped');
+    // Closing the socket in good order is how the SDK says goodbye. A page that
+    // is reloaded, a lid that closes or a cable never get to say it. An
+    // application from before resuming existed has given up either way.
+    if (reason === 'client namespace disconnect' || !seat.instance) {
+      this.leave(room, seat, 'left');
+      return;
+    }
+    seat.away = true;
+    const other = across(room, seat.role);
+    if (other && !other.away) {
+      this.sayAway(other, seat);
+    }
+    seat.timer = setTimeout(() => this.leave(room, seat, 'timeout'), this.timings.graceMs);
+  }
+
+  private leave(room: Room, seat: Seat, reason: NonNullable<PeerLeftEvent['reason']>): void {
+    if (!this.rooms.vacate(room, seat)) {
+      return;
+    }
+    this.log.info({ sessionId: room.sessionId, role: seat.role, reason }, 'left');
+    const other = across(room, seat.role);
+    if (other) {
+      if (!other.away) {
+        this.sayLeft(other, seat, reason);
+      }
+      return;
+    }
+    if (!room.used) {
+      // The technician closed the page before the customer arrived. The link
+      // they sent has its own expiry, and they can come back until then.
+      this.rooms.remove(room);
+      return;
+    }
+    const close = () => {
+      this.rooms.remove(room);
+      this.remember(room.sessionId);
+      void this.reporter.reportEnded(room.sessionId);
+    };
+    if (reason === 'left') {
+      close();
+    } else {
+      // Both vanished without saying goodbye, which is what a network failure
+      // on this side looks like. Their call may still be running directly.
+      room.timer = setTimeout(close, this.timings.emptyRoomMs);
+    }
+  }
+
+  private remember(sessionId: string): void {
+    const now = Date.now();
+    for (const [id, until] of this.ended) {
+      if (until > now) {
+        break; // Oldest first: the rest are still fresh.
+      }
+      this.ended.delete(id);
+    }
+    this.ended.delete(sessionId);
+    this.ended.set(sessionId, now + endedMemoryMs);
+  }
+
+  private introduce(room: Room, who: Seat, to: Seat): void {
+    if (to.away) {
+      return;
+    }
+    const event: PeerJoinedEvent = {
+      role: who.role,
+      socketId: who.socketId,
+      sessionId: room.sessionId,
+      ...(who.instance ? { instance: who.instance } : {}),
+    };
+    this.io.to(to.socketId).emit(SIGNALING_EVENTS.peerJoined, event);
+  }
+
+  private sayAway(to: Seat, who: Seat): void {
+    const event: PeerAwayEvent = {
+      role: who.role,
+      socketId: who.socketId,
+      graceSeconds: Math.max(1, Math.round(this.timings.graceMs / 1000)),
+    };
+    this.io.to(to.socketId).emit(SIGNALING_EVENTS.peerAway, event);
+  }
+
+  private sayLeft(to: Seat, who: Seat, reason: NonNullable<PeerLeftEvent['reason']>): void {
+    const event: PeerLeftEvent = {
+      role: who === to ? (to.role === 'host' ? 'client' : 'host') : who.role,
+      socketId: who.socketId,
+      reason,
+    };
+    this.io.to(to.socketId).emit(SIGNALING_EVENTS.peerLeft, event);
+  }
+
+  private error(socketId: string, code: SignalingErrorEvent['code'], message: string): void {
+    const event: SignalingErrorEvent = { code, message };
+    this.io.to(socketId).emit(SIGNALING_EVENTS.error, event);
+  }
+
+  private refuse(socketId: string, code: SignalingErrorEvent['code'], message: string): void {
+    this.error(socketId, code, message);
+    this.io.in(socketId).disconnectSockets(true);
+  }
 }
