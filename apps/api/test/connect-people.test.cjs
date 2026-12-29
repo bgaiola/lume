@@ -225,6 +225,43 @@ test('they enter the company when it invites them, and see what their role lets 
   await write(other.id, { status: 403 });
 });
 
+test('once they have been in the company, their links go when they do', async () => {
+  const company = await api.connected();
+  const elsewhere = await api.connected();
+  const person = await api.signIn();
+  await rename(person, 'Rosa');
+  const who = { technician: { email: person.email, name: 'Rosa Díaz' } };
+  const [over, open] = [await api.openFrom(company, who), await api.openFrom(company, who)];
+  const outside = await api.openFrom(elsewhere, who);
+  await api.post(`/sessions/${over.session.id}/end`, { token: passOf(over), schema: null });
+
+  const rosa = await api.member(company, 'TECHNICIAN', person.email);
+  for (const { session, ...link } of [over, open]) {
+    // She is one of its people now, and has the name they all see.
+    const seen = await detail(passOf(link), session.id);
+    assert.equal(seen.session.hostName, 'Rosa');
+  }
+  await api.delete(`/organizations/me/members/${rosa.user.id}`, {
+    token: company.token,
+    status: 204,
+  });
+  for (const link of [over, open]) {
+    const [token, { id }] = [passOf(link), link.session];
+    await detail(token, id, { status: 401 });
+    await api.patch(`/sessions/${id}`, { token, body: { notes: 'x' }, status: 401 });
+    await api.post(`/sessions/${id}/host-token`, { token, status: 401 });
+  }
+  assert.equal((await detail(company.token, open.session.id)).session.status, 'ENDED');
+
+  // What another company asked of her has nothing to do with it.
+  const still = await detail(passOf(outside), outside.session.id);
+  assert.deepEqual([still.session.status, still.session.hostName], ['PENDING', 'Rosa Díaz']);
+  // And this one may ask her again, from outside.
+  const again = await api.openFrom(company, who);
+  assert.equal(again.session.technicianName, 'Rosa Díaz');
+  await detail(passOf(again), again.session.id);
+});
+
 test('somebody new may be asked for several times at once', async () => {
   const [company, other] = [await api.connected(), await api.connected()];
   const who = technician();

@@ -157,6 +157,12 @@ export class InvitationsService {
           'Ya perteneces a una empresa. Para aceptar esta invitación, antes tienes que salir de ella, o deshacerla si no hay nadie más.',
         );
       }
+      // Its program may have named them before. From now on they are one of its
+      // people in those sessions too: by their own name, and only while they are.
+      await tx.session.updateMany({
+        where: { hostUserId: user.id, organizationId, hostName: { not: null } },
+        data: { hostName: null },
+      });
       await tx.invitation.delete({ where: { id: invitation.id } });
       return toAuthenticatedUser(await tx.user.findUniqueOrThrow({ where: { id: user.id } }));
     });
