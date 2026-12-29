@@ -113,7 +113,7 @@ impl Eye {
     /// False when it is not the window the person is using.
     fn look_at_window(&mut self, id: u32, pid: u32) -> Result<bool, Lost> {
         // Numbers are used again after a window closes.
-        if !self.link.exists(id) || self.link.pid(id) != pid {
+        if self.link.pid(id) != Some(pid) {
             return Err(Lost::Ended("Window closed".into()));
         }
         if !self.link.in_front(id) {

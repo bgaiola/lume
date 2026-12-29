@@ -182,6 +182,7 @@ impl Hands {
                 return Err(Refusal::Ignored);
             }
             // Asking a program takes a while, and only an Enter or a Tab can take the keyboard elsewhere.
+            // The one that is kept has answered everything.
             let front = match asked.take() {
                 Some(front) => front,
                 None => self.keyboard_goes_to(source)?,

@@ -162,12 +162,9 @@ impl Hands {
         Ok(front)
     }
 
-    /// Whether a window belongs to a program that can go further than Lume. What cannot be asked does.
+    /// Whether a window belongs to a program that can go further than Lume.
     fn is_above(&self, window: HWND) -> bool {
-        let Some(own) = self.level else {
-            return false;
-        };
-        process::level(screen::process_of(window)).is_none_or(|level| level > own)
+        goes_further(process::level(screen::process_of(window)), self.level)
     }
     /// While one of those is in front, the system drops what Lume sends, wherever it was going, and not
     /// even the pointer moves.
@@ -289,6 +286,11 @@ fn inputs(steps: &[Step], point: Option<(i32, i32)>, key: Option<Found>) -> Vec<
     inputs
 }
 
+/// What cannot be asked does.
+fn goes_further(level: Option<u32>, own: Option<u32>) -> bool {
+    level.zip(own).is_none_or(|(level, own)| level > own)
+}
+
 fn mouse(what: MOUSE_EVENT_FLAGS, data: i32, (dx, dy): (i32, i32)) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
@@ -396,6 +398,17 @@ fn unicode(unit: u16, down: bool) -> INPUT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_cannot_be_asked_goes_further_than_lume() {
+        let (user, administrator) = (Some(0x2000), Some(process::ADMINISTRATOR));
+        assert!(!goes_further(user, user));
+        assert!(!goes_further(user, administrator));
+        assert!(goes_further(administrator, user));
+        for (level, own) in [(None, administrator), (user, None), (None, None)] {
+            assert!(goes_further(level, own));
+        }
+    }
 
     #[test]
     fn every_pixel_can_be_reached() {

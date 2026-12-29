@@ -19,7 +19,7 @@ use windows::{
             DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME,
             QDC_ONLY_ACTIVE_PATHS,
         },
-        Foundation::{ERROR_SUCCESS, HANDLE, HWND, LPARAM, POINT, RECT},
+        Foundation::{ERROR_SUCCESS, E_NOTIMPL, HANDLE, HWND, LPARAM, POINT, RECT},
         Graphics::{
             Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
             Gdi::{
@@ -266,14 +266,19 @@ pub(super) fn process_of(window: HWND) -> u32 {
     unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
     pid
 }
+/// Hidden by the system, like the ones in another desktop. One that is gone is not seen either.
 fn is_cloaked(window: HWND) -> bool {
     let mut cloaked = 0u32;
     // SAFETY: this attribute is one number.
-    let known = unsafe {
+    let answer = unsafe {
         let place = (&raw mut cloaked).cast();
         DwmGetWindowAttribute(window, DWMWA_CLOAKED, place, size_of::<u32>() as u32)
     };
-    known.is_ok() && cloaked != 0
+    match answer {
+        Ok(()) => cloaked != 0,
+        // This system does not hide them.
+        Err(why) => why.code() != E_NOTIMPL,
+    }
 }
 /// Not minimised, nor hidden, nor in another desktop.
 fn is_shown(window: HWND) -> bool {
@@ -372,7 +377,7 @@ pub(super) fn is_lume(window: HWND, owner: u32) -> bool {
 fn is_own(pid: u32, owner: u32) -> bool {
     pid == owner
         || (process::parent(pid) == Some(owner)
-            && process::file(pid).is_some_and(|file| is_browser(&file)))
+            && process::file(pid).is_none_or(|file| is_browser(&file)))
 }
 fn is_browser(file: &str) -> bool {
     let name = file.rsplit(['\\', '/']).next().unwrap_or_default();
@@ -491,6 +496,11 @@ mod tests {
         ] {
             assert!(!is_browser(other), "{other}");
         }
+    }
+
+    #[test]
+    fn nobody_sees_a_window_that_is_gone() {
+        assert!(is_cloaked(HWND::default()));
     }
 
     #[test]

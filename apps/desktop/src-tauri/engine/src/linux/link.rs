@@ -3,7 +3,7 @@ use crate::desktop::{Monitor, OpenWindow, Rect};
 use std::{collections::HashMap, sync::OnceLock};
 use x11rb::{
     connection::Connection,
-    errors::ReplyError,
+    errors::{ConnectionError, ReplyError},
     protocol::{
         composite::ConnectionExt as _,
         randr::{ConnectionExt as _, Output},
@@ -86,6 +86,9 @@ impl Link {
             return Err("This build requires an X11 session".into());
         }
         let (x, number) = x11rb::connect(None).map_err(|_| GONE)?;
+        Self::new(x, number, owner)
+    }
+    fn new(x: RustConnection, number: usize, owner: u32) -> Result<Self, String> {
         let screen = x.setup().roots[number].clone();
         let atoms = Atoms::new(&x)
             .map_err(|_| GONE)?
@@ -112,12 +115,14 @@ impl Link {
     }
 
     fn numbers(&self, window: Window, property: u32) -> Vec<u32> {
+        self.ask(window, property).unwrap_or_default()
+    }
+    /// The same for whoever has to know that the window is gone, or that the server no longer answers.
+    fn ask(&self, window: Window, property: u32) -> Option<Vec<u32>> {
         let kind = AtomEnum::ANY;
         let ask = self.x.get_property(false, window, property, kind, 0, 4_096);
-        let reply = quiet(ask).and_then(|cookie| quiet(cookie.reply()));
-        reply
-            .and_then(|reply| Some(reply.value32()?.collect()))
-            .unwrap_or_default()
+        let reply = ask.ok()?.reply().ok()?;
+        Some(reply.value32().map(Iterator::collect).unwrap_or_default())
     }
     fn text(&self, window: Window, property: impl Into<u32>) -> Option<String> {
         let kind = AtomEnum::ANY;
@@ -131,20 +136,22 @@ impl Link {
         (!text.trim().is_empty()).then_some(text)
     }
 
-    /// The process a window belongs to. The server knows it even when the program does not say.
-    pub fn pid(&self, window: Window) -> u32 {
-        if let [pid, ..] = self.numbers(window, self.atoms._NET_WM_PID)[..] {
-            return pid;
+    /// The process a window belongs to. The server knows it even when the program does not say, and it is
+    /// zero when nobody does. Nothing when there is no answer.
+    pub fn pid(&self, window: Window) -> Option<u32> {
+        if let [pid, ..] = self.ask(window, self.atoms._NET_WM_PID)?[..] {
+            return Some(pid);
         }
         let ask = [ClientIdSpec {
             client: window,
             mask: ClientIdMask::LOCAL_CLIENT_PID,
         }];
-        let ask = quiet(self.x.res_query_client_ids(&ask));
-        let reply = ask.and_then(|cookie| quiet(cookie.reply()));
-        reply
-            .and_then(|reply| reply.ids.first()?.value.first().copied())
-            .unwrap_or_default()
+        let reply = match self.x.res_query_client_ids(&ask) {
+            Err(ConnectionError::UnsupportedExtension) => return Some(0),
+            ask => ask.ok()?.reply().ok()?,
+        };
+        let id = reply.ids.first().and_then(|id| id.value.first());
+        Some(id.copied().unwrap_or_default())
     }
 
     fn parent(&self, window: Window) -> Option<Window> {
@@ -171,8 +178,7 @@ impl Link {
                 if !self.numbers(window, self.atoms.WM_STATE).is_empty() {
                     return window;
                 }
-                let tree = quiet(self.x.query_tree(window)).and_then(|c| quiet(c.reply()));
-                below.extend(tree.map(|tree| tree.children).unwrap_or_default());
+                below.extend(self.inside(window).unwrap_or_default());
             }
             below.truncate(64);
             level = below;
@@ -180,25 +186,35 @@ impl Link {
         top
     }
 
+    /// The ones that are directly inside a window, from back to front. Nothing when it is gone.
+    fn inside(&self, window: Window) -> Option<Vec<Window>> {
+        let tree = self.x.query_tree(window).ok()?.reply().ok()?;
+        Some(tree.children)
+    }
+
     /// Whether touching this window would be touching Lume: its own ones and those that depend on it,
-    /// like the dialog to choose a file, which can belong to another program.
+    /// like the dialog to choose a file, which can belong to another program. A window that is gone could
+    /// have been one.
     pub fn is_lume(&self, top: Window) -> bool {
-        if self.pid(top) == self.owner {
-            return true;
+        self.depends_on_lume(top).unwrap_or(true)
+    }
+    fn depends_on_lume(&self, top: Window) -> Option<bool> {
+        if self.pid(top)? == self.owner {
+            return Some(true);
         }
         let mut window = self.client(top);
         for _ in 0..DEPTH {
-            if self.pid(window) == self.owner {
-                return true;
+            if self.pid(window)? == self.owner {
+                return Some(true);
             }
-            match self.numbers(window, AtomEnum::WM_TRANSIENT_FOR.into())[..] {
+            match self.ask(window, AtomEnum::WM_TRANSIENT_FOR.into())?[..] {
                 [parent, ..] if parent != window && parent != self.root() && parent != 0 => {
                     window = parent;
                 }
-                _ => return false,
+                _ => return Some(false),
             }
         }
-        true
+        None
     }
 
     /// The window under a point, skipping those that let clicks through. The bare desktop is none. A point
@@ -274,7 +290,7 @@ impl Link {
         let of_the_manager = |own: &Window| own & of_programs == top & of_programs;
         manager.first().is_some_and(of_the_manager)
             && !self.is_seen(top, None)
-            && self.children(top).is_ok_and(|inside| inside.is_empty())
+            && self.inside(top).is_some_and(|inside| inside.is_empty())
     }
 
     fn is_minimised(&self, window: Window) -> bool {
@@ -285,9 +301,6 @@ impl Link {
             || self
                 .numbers(window, self.atoms._NET_WM_STATE)
                 .contains(&self.atoms._NET_WM_STATE_HIDDEN)
-    }
-    pub fn exists(&self, window: Window) -> bool {
-        quiet(self.x.get_geometry(window)).is_some_and(|cookie| cookie.reply().is_ok())
     }
 
     /// Where the content of a window is, and how much its own shadow takes on the left and on top.
@@ -317,8 +330,7 @@ impl Link {
             order = self.numbers(root, self.atoms._NET_CLIENT_LIST);
         }
         if order.is_empty() {
-            let tree = quiet(self.x.query_tree(root)).and_then(|c| quiet(c.reply()));
-            order = tree.map(|tree| tree.children).unwrap_or_default();
+            order = self.inside(root).unwrap_or_default();
         }
         let part_of_the_desktop = |window| {
             let kinds = self.numbers(window, self.atoms._NET_WM_WINDOW_TYPE);
@@ -331,7 +343,7 @@ impl Link {
             .rev()
             .filter(|window| !self.is_minimised(*window) && !part_of_the_desktop(*window))
             .filter_map(|id| {
-                let pid = self.pid(id);
+                let pid = self.pid(id)?;
                 let title = self
                     .text(id, self.atoms._NET_WM_NAME)
                     .or_else(|| self.text(id, AtomEnum::WM_NAME))?;
@@ -446,7 +458,7 @@ impl Link {
         Ok(tree.map(|tree| tree.children).unwrap_or_default())
     }
     fn is_called_like_a_locker(&self, window: Window) -> bool {
-        let program = program(self.pid(window));
+        let program = program(self.pid(window).unwrap_or_default());
         let says = [AtomEnum::WM_CLASS, AtomEnum::WM_NAME].map(|property| {
             let text = self.text(window, property).unwrap_or_default();
             text.to_lowercase()
@@ -459,7 +471,7 @@ impl Link {
     /// only makes a pause, unless it is the one that paints the effects of the desktop: that one is always
     /// there, and says who it is by owning a selection.
     fn is_of_nobody(&self, window: Window) -> Result<bool, String> {
-        if !program(self.pid(window)).is_empty() {
+        if !program(self.pid(window).unwrap_or_default()).is_empty() {
             return Ok(false);
         }
         let effects = self.x.get_selection_owner(self.effects).map_err(|_| GONE)?;
@@ -560,7 +572,47 @@ fn model(edid: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::model;
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader},
+        process::{id, Command, Stdio},
+    };
+    use x11rb::protocol::xproto::{CreateWindowAux, WindowClass};
+
+    #[test]
+    fn a_window_that_is_gone_could_have_been_one_of_lume() {
+        let mut server = Command::new("Xvfb");
+        server.args(["-displayfd", "1", "-screen", "0", "640x480x24"]);
+        server.stdout(Stdio::piped()).stderr(Stdio::null());
+        let Ok(mut server) = server.spawn() else {
+            assert!(std::env::var_os("LUME_REQUIRE_DISPLAY").is_none());
+            eprintln!("SKIPPED: Xvfb is not installed");
+            return;
+        };
+        let mut display = String::new();
+        let mut says = BufReader::new(server.stdout.take().unwrap());
+        says.read_line(&mut display).unwrap();
+        let connect = || x11rb::connect(Some(&format!(":{}", display.trim()))).unwrap();
+
+        let (x, number) = connect();
+        let link = Link::new(x, number, id() + 1).unwrap();
+        let window = link.x.generate_id().unwrap();
+        let (kind, nothing) = (WindowClass::INPUT_OUTPUT, CreateWindowAux::new());
+        let _ = link
+            .x
+            .create_window(24, window, link.root(), 0, 0, 9, 9, 0, kind, 0, &nothing);
+        assert_eq!(link.pid(window), Some(id()));
+        assert!(!link.is_lume(window));
+        let (x, number) = connect();
+        assert!(Link::new(x, number, id()).unwrap().is_lume(window));
+        let _ = link.x.destroy_window(window);
+        assert_eq!(link.pid(window), None);
+        assert!(link.is_lume(window));
+
+        let _ = server.kill();
+        let _ = server.wait();
+        assert!(link.is_lume(window));
+    }
 
     #[test]
     fn reads_the_name_of_a_monitor() {
