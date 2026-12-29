@@ -137,6 +137,22 @@ services:
         destination: /index.html
     headers:
       - path: /*
+        name: Content-Security-Policy
+        value: >-
+          default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
+          img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self';
+          connect-src 'self' https://api.lumeapp.es https://signaling.lumeapp.es wss://signaling.lumeapp.es;
+          manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+      - path: /*
+        name: Permissions-Policy
+        value: microphone=(self), camera=(), display-capture=(), geolocation=(), payment=(), usb=()
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
         name: X-Frame-Options
         value: DENY
       - path: /*
@@ -167,6 +183,26 @@ services:
         source: /*
         destination: /index.html
     headers:
+      # FABBRO shows a customer's session inside its own pages. Nobody else may
+      # put these pages in a frame, where they could be made to look like
+      # something they are not.
+      - path: /*
+        name: Content-Security-Policy
+        value: >-
+          default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
+          img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self';
+          connect-src 'self' https://api.lumeapp.es https://signaling.lumeapp.es wss://signaling.lumeapp.es;
+          manifest-src 'self'; base-uri 'none'; form-action 'self';
+          frame-ancestors 'self' https://fabbroapp.es https://fabrix-web.onrender.com
+      - path: /*
+        name: Permissions-Policy
+        value: display-capture=(self), camera=(self), microphone=(self), geolocation=(), payment=(), usb=()
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
       - path: /*
         name: X-Content-Type-Options
         value: nosniff

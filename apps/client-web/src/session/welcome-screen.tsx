@@ -12,9 +12,6 @@ import { SourcePicker, type Choice } from './source-picker';
 import { isDesktop } from '@/lib/desktop-share';
 import { env } from '@/lib/env';
 
-/** Inside the page of a program that already knows both people, there is nothing to confirm. */
-const vouched = window.parent !== window;
-
 /** Who is going to help, what they will see, and a last chance to think about it. */
 export function WelcomeScreen({
   info,
@@ -29,7 +26,7 @@ export function WelcomeScreen({
   error: string | null;
   onEnter: () => Promise<CustomerSession | null>;
 }): JSX.Element {
-  const [sure, setSure] = useState(vouched);
+  const [sure, setSure] = useState(false);
   const [unsure, setUnsure] = useState(false);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
@@ -100,30 +97,28 @@ export function WelcomeScreen({
           </div>
         )}
 
-        {!vouched && (
-          <div className="mt-6">
-            <label className="sure" data-missing={unsure && !sure}>
-              <input
-                ref={box}
-                type="checkbox"
-                checked={sure}
-                onChange={(event) => setSure(event.target.checked)}
-                aria-describedby={boxId}
-              />
-              {t('He pedido yo esta ayuda y sé quién me atiende.')}
-            </label>
-            <p id={boxId} className="mt-2 text-sm text-ink-secondary">
-              {t(
-                'Si te han llamado sin que lo pidieras, cierra esta página. Ningún banco, ni la policía, ni una empresa de informática te llama para entrar en tu equipo.',
-              )}
-            </p>
-            {unsure && !sure && (
-              <p role="alert" className="mt-2 text-sm font-medium text-danger">
-                {t('Marca la casilla para seguir.')}
-              </p>
+        <div className="mt-6">
+          <label className="sure" data-missing={unsure && !sure}>
+            <input
+              ref={box}
+              type="checkbox"
+              checked={sure}
+              onChange={(event) => setSure(event.target.checked)}
+              aria-describedby={boxId}
+            />
+            {t('He pedido yo esta ayuda y sé quién me atiende.')}
+          </label>
+          <p id={boxId} className="mt-2 text-sm text-ink-secondary">
+            {t(
+              'Si te han llamado sin que lo pidieras, cierra esta página. Ningún banco, ni la policía, ni una empresa de informática te llama para entrar en tu equipo.',
             )}
-          </div>
-        )}
+          </p>
+          {unsure && !sure && (
+            <p role="alert" className="mt-2 text-sm font-medium text-danger">
+              {t('Marca la casilla para seguir.')}
+            </p>
+          )}
+        </div>
 
         <div className="mt-6 flex flex-wrap gap-2">
           {isDesktop && (

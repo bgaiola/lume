@@ -388,8 +388,8 @@ function LiveRoom({
           label: t('Escribir mi texto copiado'),
           onSelect: () => void typeMyClipboard(),
         },
-        ...specialKeys(there).map(({ label, hint, key, modifiers }) => ({
-          label: t(label),
+        ...specialKeys(there, share?.source === 'display').map(({ label, hint, key, modifiers }) => ({
+          label,
           hint,
           onSelect: () => {
             room.act({ kind: 'press', key, modifiers });

@@ -77,9 +77,22 @@ describe('shortcuts', () => {
 
 it('every special key is one the other side accepts', () => {
   for (const system of ['windows', 'macos', 'linux'] as const) {
-    for (const { key, modifiers = [] } of specialKeys(system)) {
+    for (const { key, modifiers = [] } of specialKeys(system, true)) {
       expect(manualInput.safeParse({ kind: 'press', key, modifiers }).success).toBe(true);
       expect(key.length === 1 || (namedKeys as readonly string[]).includes(key)).toBe(true);
+    }
+  }
+});
+
+it('with one window shared, nothing that leads out of it is offered', () => {
+  for (const system of ['windows', 'macos', 'linux'] as const) {
+    const offered = specialKeys(system, false);
+    expect(offered.length).toBeGreaterThan(3);
+    for (const { key, modifiers = [] } of offered) {
+      expect(modifiers).not.toContain('alt');
+      expect(key).not.toBe('Meta');
+      // On a Mac it is also the key of every ordinary shortcut.
+      expect(modifiers.includes('meta') && !(system === 'macos' && 'wq'.includes(key))).toBe(false);
     }
   }
 });

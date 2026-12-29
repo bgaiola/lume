@@ -1,0 +1,333 @@
+/**
+ * What two people do in a session, each one in their own browser: look, talk,
+ * send files, control, record, and say goodbye. The operating system's side of
+ * the application is imitated here and tested on its own elsewhere.
+ */
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { after, before, test } from 'node:test';
+
+import {
+  allow,
+  customer,
+  enterSharing,
+  enterSharingDesktop,
+  launch,
+  openSession,
+  pictureMoves,
+  say,
+  technician,
+} from './actors.mjs';
+import { startStack } from './stack.mjs';
+
+let stack, browser;
+before(async () => {
+  [stack, browser] = await Promise.all([startStack(), launch()]);
+}, { timeout: 120_000 });
+after(async () => {
+  await browser?.close();
+  await stack?.stop();
+});
+
+async function meet({ desktop = false, name, tech: techOptions, client: clientOptions } = {}) {
+  const [tech, client] = await Promise.all([
+    technician(browser, stack, { permissions: ['clipboard-read', 'clipboard-write'], ...techOptions }),
+    customer(browser, stack, { desktop, ...clientOptions }),
+  ]);
+  const { joinUrl, session } = await openSession(tech.page, stack, name);
+  await (desktop
+    ? enterSharingDesktop(client.page, stack, session.code)
+    : enterSharing(client.page, joinUrl));
+  await pictureMoves(tech.page, 'first connection');
+  return {
+    panel: tech.page,
+    client: client.page,
+    auth: tech.auth,
+    code: session.code,
+    api: (path, init = {}) =>
+      fetch(`${stack.urls.api}/v1${path}`, {
+        ...init,
+        headers: { authorization: `Bearer ${tech.auth.accessToken}`, ...init.headers },
+      }).then((r) => r.json()),
+    async close() {
+      const problems = [...tech.page.problems, ...client.page.problems];
+      await Promise.all([tech.context.close(), client.context.close()]);
+      assert.deepEqual(problems, []);
+    },
+  };
+}
+
+/** Bytes that are easy to compare. */
+const sample = (size) => Buffer.from(Array.from({ length: size }, (_, i) => (i * 31 + 7) % 251));
+
+async function until(what, condition, timeout = 10_000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    last = await condition();
+    if (last) return last;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`${what} never happened`);
+}
+
+test('files reach the other side whole, in both directions', async () => {
+  const s = await meet({ name: 'Ana Prieto' });
+  const plan = sample(3_000_123);
+  // From the customer: small files are taken without asking.
+  await s.client.getByRole('button', { name: /^Archivos/ }).click();
+  await s.client.locator('input[type=file]').setInputFiles({
+    name: 'plano cocina.pdf',
+    mimeType: 'application/pdf',
+    buffer: plan,
+  });
+  await s.panel.getByRole('button', { name: /^Archivos/ }).click();
+  const [arrived] = await Promise.all([
+    s.panel.waitForEvent('download'),
+    s.panel.getByRole('list', { name: 'Archivos de la sesión' }).getByRole('button', { name: 'Guardar' }).click(),
+  ]);
+  assert.equal(arrived.suggestedFilename(), 'plano cocina.pdf');
+  assert.ok(plan.equals(await readFile(await arrived.path())), 'the same bytes');
+
+  // To the customer: they decide, and they are warned about programs.
+  await s.panel.locator('input[type=file]').setInputFiles({
+    name: 'arreglo.exe',
+    mimeType: 'application/octet-stream',
+    buffer: sample(50_000),
+  });
+  await s.client.getByText('puede instalar o ejecutar programas').waitFor();
+  const [saved] = await Promise.all([
+    s.client.waitForEvent('download'),
+    s.client.getByRole('button', { name: 'Recibir' }).click(),
+  ]);
+  assert.equal(saved.suggestedFilename(), 'arreglo.exe');
+  await s.panel.getByText('Entregado').waitFor();
+
+  // A program from the customer is not taken quietly.
+  await s.client.locator('input[type=file]').setInputFiles({
+    name: 'factura.pdf.exe',
+    mimeType: 'application/octet-stream',
+    buffer: sample(1_000),
+  });
+  await s.panel.getByRole('button', { name: 'Recibir' }).waitFor();
+  await s.panel.getByRole('button', { name: 'Rechazar' }).click();
+  await s.client.getByText('No lo ha aceptado').waitFor();
+  await s.close();
+});
+
+test('a capture and a recording need permission, and end up in the downloads', async () => {
+  const s = await meet({ name: 'Taller Norte' });
+  await s.panel.getByRole('button', { name: 'Capturar' }).click();
+  const [picture] = await Promise.all([
+    s.panel.waitForEvent('download'),
+    allow(s.client, 'guarde imágenes de lo que compartes'),
+  ]);
+  assert.match(picture.suggestedFilename(), new RegExp(`^Lume ${s.code} [\\d-]+ [\\d.]+\\.png$`));
+  assert.equal((await readFile(await picture.path())).subarray(1, 4).toString(), 'PNG');
+
+  await s.panel.getByRole('button', { name: 'Grabar' }).click();
+  await allow(s.client, 'grabe en vídeo');
+  await s.client.getByText('Está grabando en vídeo').waitFor();
+  await s.panel.getByRole('button', { name: 'Parar la grabación' }).waitFor();
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  // The customer stops it. What was recorded until then is kept.
+  const [video] = await Promise.all([
+    s.panel.waitForEvent('download'),
+    s.client.getByRole('button', { name: 'Parar la grabación' }).click(),
+  ]);
+  assert.match(video.suggestedFilename(), /\.(mp4|webm)$/);
+  const bytes = await readFile(await video.path());
+  const playable = await s.panel.evaluate(async (encoded) => {
+    const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const element = document.createElement('video');
+    element.muted = true;
+    element.src = URL.createObjectURL(new Blob([data]));
+    await element.play();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    return { width: element.videoWidth, at: element.currentTime, error: element.error?.message };
+  }, bytes.toString('base64'));
+  assert.equal(playable.error, undefined);
+  assert.equal(playable.width, 960);
+  assert.ok(playable.at > 0.3, `it plays: ${JSON.stringify(playable)}`);
+
+  // Saying no leaves everything as it was.
+  await s.panel.getByRole('button', { name: 'Grabar' }).click();
+  await s.client.getByRole('button', { name: 'No permitir' }).click();
+  await s.panel.getByText(/no ha permitido/i).waitFor();
+  await s.close();
+});
+
+test('the technician works on the customer\'s computer', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto' });
+  const told = (command) =>
+    s.client.evaluate((name) => window.testCalls.filter((call) => call.command === name), command);
+  const events = async () => (await told('manual_input')).map(({ event }) => event);
+  await s.panel.getByRole('button', { name: 'Controlar' }).click();
+  await allow(s.client, 'use el ratón y el teclado');
+  await s.panel.getByRole('button', { name: 'Dejar el control' }).waitFor();
+  await s.client.getByText('Puede usar el ratón y el teclado').waitFor();
+
+  // A click lands where the technician sees it, whatever the size of their window.
+  const video = await s.panel.locator('video').boundingBox();
+  const scale = Math.min(video.width / 1920, video.height / 1080);
+  const [left, top] = [
+    video.x + (video.width - 1920 * scale) / 2,
+    video.y + (video.height - 1080 * scale) / 2,
+  ];
+  await s.panel.mouse.click(left + 480 * scale, top + 270 * scale);
+  const down = await until('the click', async () => (await events()).find(({ kind }) => kind === 'down'));
+  assert.ok(Math.abs(down.x - 0.25) < 0.004 && Math.abs(down.y - 0.25) < 0.004, JSON.stringify(down));
+
+  await s.panel.keyboard.type('Cocina señora Muñoz, 3.450 €');
+  await until('the text', () =>
+    s.client.evaluate(() => window.testMachine.text === 'Cocina señora Muñoz, 3.450 €'),
+  );
+  await s.panel.mouse.wheel(0, 300);
+  await until('the wheel', async () => (await events()).some(({ kind }) => kind === 'wheel'));
+  await s.panel.keyboard.press('Control+a');
+  await until('a shortcut', async () =>
+    (await events()).some(({ kind, key, modifiers }) => kind === 'press' && key === 'a' && modifiers.includes('control')),
+  );
+  await s.panel.getByRole('button', { name: 'Teclas' }).click();
+  await s.panel.getByRole('menuitem', { name: /Administrador de tareas/ }).click();
+  await until('a combination the technician\'s computer would keep', async () =>
+    (await events()).some(({ key, modifiers }) => key === 'Escape' && modifiers?.length === 2),
+  );
+
+  // The clipboard asks for its own permission.
+  await s.panel.getByRole('button', { name: 'Portapapeles', exact: true }).click();
+  await allow(s.client, 'copie y pegue texto');
+  await s.panel.getByRole('button', { name: 'Portapapeles compartido' }).waitFor();
+  await s.panel.evaluate(() => navigator.clipboard.writeText(' (IVA aparte)'));
+  await s.panel.locator('video').click();
+  await s.panel.keyboard.press('Control+v');
+  await until('the paste', () =>
+    s.client.evaluate(() => window.testMachine.text.endsWith('3.450 € (IVA aparte)')),
+  );
+  await s.client.evaluate(() => {
+    window.testMachine.clipboard = 'Referencia 88-120';
+  });
+  await s.panel.keyboard.press('Control+c');
+  await until('the copy', () =>
+    s.panel.evaluate(async () => (await navigator.clipboard.readText()) === 'Referencia 88-120'),
+  );
+
+  // Another monitor, also with permission. Control goes on.
+  await s.panel.getByRole('button', { name: 'Monitor' }).click();
+  await s.panel.getByRole('menuitemradio', { name: 'Monitor 2' }).click();
+  await allow(s.client, 'vea también Monitor 2');
+  await s.client.getByText('Monitor 2', { exact: true }).waitFor();
+  await until('the new picture', () =>
+    s.panel.evaluate(() => document.querySelector('video').videoWidth === 1280),
+  );
+
+  // A window opened as administrator refuses. Control stays.
+  await s.client.evaluate(() => {
+    window.testRefuse = { manual_input: 'Elevated window' };
+  });
+  await s.panel.locator('video').click();
+  await s.panel.getByText(/permisos de administrador/).waitFor();
+  await s.client.getByRole('button', { name: 'Reabrir como administrador' }).waitFor();
+  await s.client.evaluate(() => {
+    window.testRefuse = {};
+  });
+  await s.panel.getByRole('button', { name: 'Dejar el control' }).waitFor();
+
+  // The customer takes it back with one click, and nothing else arrives.
+  await s.client.getByRole('button', { name: 'Quitar el control' }).click();
+  await s.panel.getByRole('button', { name: 'Controlar' }).waitFor();
+  const before = (await events()).length;
+  await s.panel.locator('video').click();
+  await s.panel.keyboard.type('nada');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal((await events()).length, before);
+  await s.close();
+});
+
+test('the end is for both, with a rating and a record of what was allowed', async () => {
+  const s = await meet({ name: 'Carpintería Ríos' });
+  await say(s.client, s.panel, 'Gracias por la ayuda');
+  await s.panel.getByRole('button', { name: 'Grabar' }).click();
+  await s.client.getByRole('button', { name: 'No permitir' }).click();
+  await s.panel.getByRole('button', { name: 'Finalizar' }).click();
+  await s.panel.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await s.panel.getByText('Sesión terminada').waitFor();
+  await s.client.getByText('La sesión ha terminado').waitFor();
+  await s.client.getByText('Muy bien').click();
+  await s.client.getByLabel(/añadir algo/).fill('Rápido y claro.');
+  await s.client.getByRole('button', { name: 'Enviar opinión' }).click();
+  await s.client.getByText('Tu opinión ya está enviada').waitFor();
+  const detail = await until('the record', async () => {
+    const found = await s.api(`/sessions/${s.code}`);
+    return found.events?.some(({ kind }) => kind === 'RATED') && found;
+  });
+  assert.equal(detail.session.status, 'ENDED');
+  assert.equal(detail.session.rating, 5);
+  assert.equal(detail.ratingComment, 'Rápido y claro.');
+  const kinds = detail.events.map(({ kind }) => kind);
+  for (const kind of ['SESSION_CREATED', 'CUSTOMER_JOINED', 'SHARE_STARTED', 'RECORD_DENIED', 'SHARE_STOPPED', 'SESSION_ENDED']) {
+    assert.ok(kinds.includes(kind), `${kind} is in the record: ${kinds}`);
+  }
+  // The code is spent.
+  await s.client.goto(`${stack.urls.client}/${s.code}`);
+  await s.client.getByText('Esta sesión ya ha terminado').waitFor();
+  await s.close();
+});
+
+test('the customer can leave, come back and reload without asking for another code', async () => {
+  const s = await meet({ name: 'Ana Prieto' });
+  await s.client.getByRole('button', { name: 'Salir' }).click();
+  await s.client.getByText('Has salido de la sesión').waitFor();
+  await s.panel.getByText(/ha salido|Esperando/).first().waitFor();
+  await s.client.getByRole('button', { name: 'Volver a entrar' }).click();
+  await s.client.getByText('Conectado con', { exact: false }).waitFor();
+  await say(s.client, s.panel, 'Ya estoy otra vez');
+  // A reload in the middle goes straight back in, without sharing anything by itself.
+  await s.client.reload();
+  await s.client.getByText('Conectado con', { exact: false }).waitFor();
+  await s.client.getByText('Ahora mismo no compartes nada').waitFor();
+  await s.client.getByRole('log').getByText('Ya estoy otra vez').waitFor();
+  await s.client.getByRole('button', { name: 'Compartir pantalla' }).click();
+  await pictureMoves(s.panel, 'after sharing again');
+  await s.close();
+});
+
+test('nobody else gets into a session in use', async () => {
+  const s = await meet({ name: 'Ana Prieto' });
+  const stranger = await customer(browser, stack);
+  await stranger.page.goto(`${stack.urls.client}/${s.code}`);
+  await stranger.page.getByLabel('He pedido yo esta ayuda').check();
+  await stranger.page.getByRole('button', { name: 'Entrar sin compartir' }).click();
+  await stranger.page.getByText('ya está abierta en otro sitio').waitFor();
+  await pictureMoves(s.panel, 'with a stranger at the door');
+  // When the first one leaves, the other gets in by itself.
+  await s.client.getByRole('button', { name: 'Salir' }).click();
+  await stranger.page.getByText('Conectado con', { exact: false }).waitFor();
+  await stranger.context.close();
+  await s.close();
+});
+
+test('a link to another session never takes the customer out of this one by itself', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto' });
+  const other = await technician(browser, stack);
+  const { session } = await openSession(other.page, stack);
+  const open = () =>
+    s.client.evaluate(
+      (code) => window.dispatchEvent(new CustomEvent('lume:open-code', { detail: code })),
+      session.code,
+    );
+  await open();
+  await s.client.getByText(`la ${session.code}`, { exact: false }).waitFor();
+  await pictureMoves(s.panel, 'with another link waiting');
+  await s.client.getByRole('button', { name: 'Seguir aquí' }).click();
+  await pictureMoves(s.panel, 'after staying');
+
+  // When they do want to go, nothing of the first one stays alive.
+  await open();
+  await s.client.getByRole('button', { name: 'Ir a la otra' }).click();
+  await s.client.getByLabel('He pedido yo esta ayuda').waitFor();
+  assert.ok(await s.client.evaluate(() => window.testCalls.some(({ command }) => command === 'end_share')));
+  await s.panel.getByText(/ha salido|Esperando/).first().waitFor();
+  await other.context.close();
+  await s.close();
+});

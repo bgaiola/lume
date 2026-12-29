@@ -1,4 +1,5 @@
 import { namedKeys, type KeyModifier } from '@lume/protocol';
+import { t } from '@lume/ui';
 
 export interface HeldKeys {
   ctrlKey: boolean;
@@ -105,28 +106,47 @@ export interface SpecialKey {
   modifiers?: KeyModifier[];
 }
 
-/** What a browser cannot capture, or a phone does not have. */
-export function specialKeys(there: 'windows' | 'macos' | 'linux'): SpecialKey[] {
+/**
+ * What a browser cannot capture, or a phone does not have. The ones the system
+ * takes for itself lead out of a shared window, so they are only for somebody
+ * who shares the whole monitor.
+ */
+export function specialKeys(
+  there: 'windows' | 'macos' | 'linux',
+  wholeMonitor: boolean,
+): SpecialKey[] {
   const common: SpecialKey[] = [
-    { label: 'Escape', hint: 'Esc', key: 'Escape' },
-    { label: 'Tabulador', hint: 'Tab', key: 'Tab' },
-    { label: 'Suprimir', hint: 'Supr', key: 'Delete' },
+    { label: t('Escape'), hint: 'Esc', key: 'Escape' },
+    { label: t('Tabulador'), hint: 'Tab', key: 'Tab' },
+    { label: t('Suprimir'), hint: 'Supr', key: 'Delete' },
   ];
   if (there === 'macos') {
+    const system: SpecialKey[] = [
+      { label: t('Cambiar de aplicación'), hint: '⌘ Tab', key: 'Tab', modifiers: ['meta'] },
+      { label: t('Buscar con Spotlight'), hint: '⌘ Espacio', key: ' ', modifiers: ['meta'] },
+      { label: t('Forzar salida'), hint: '⌥ ⌘ Esc', key: 'Escape', modifiers: ['meta', 'alt'] },
+    ];
     return [
-      { label: 'Cambiar de aplicación', hint: '⌘ Tab', key: 'Tab', modifiers: ['meta'] },
-      { label: 'Buscar con Spotlight', hint: '⌘ Espacio', key: ' ', modifiers: ['meta'] },
-      { label: 'Forzar salida', hint: '⌥ ⌘ Esc', key: 'Escape', modifiers: ['meta', 'alt'] },
-      { label: 'Cerrar ventana', hint: '⌘ W', key: 'w', modifiers: ['meta'] },
-      { label: 'Salir de la aplicación', hint: '⌘ Q', key: 'q', modifiers: ['meta'] },
+      ...(wholeMonitor ? system : []),
+      { label: t('Cerrar ventana'), hint: '⌘ W', key: 'w', modifiers: ['meta'] },
+      { label: t('Salir de la aplicación'), hint: '⌘ Q', key: 'q', modifiers: ['meta'] },
       ...common,
     ];
   }
+  const tab: SpecialKey = {
+    label: t('Cerrar pestaña'),
+    hint: 'Ctrl + W',
+    key: 'w',
+    modifiers: ['control'],
+  };
+  if (!wholeMonitor) {
+    return [tab, ...common];
+  }
   const system: SpecialKey[] = [
-    { label: 'Cambiar de ventana', hint: 'Alt + Tab', key: 'Tab', modifiers: ['alt'] },
-    { label: 'Menú de inicio', hint: there === 'windows' ? 'Windows' : 'Súper', key: 'Meta' },
-    { label: 'Cerrar ventana', hint: 'Alt + F4', key: 'F4', modifiers: ['alt'] },
-    { label: 'Cerrar pestaña', hint: 'Ctrl + W', key: 'w', modifiers: ['control'] },
+    { label: t('Cambiar de ventana'), hint: 'Alt + Tab', key: 'Tab', modifiers: ['alt'] },
+    { label: t('Menú de inicio'), hint: there === 'windows' ? 'Windows' : 'Súper', key: 'Meta' },
+    { label: t('Cerrar ventana'), hint: 'Alt + F4', key: 'F4', modifiers: ['alt'] },
+    tab,
   ];
   if (there === 'linux') {
     return [...system, ...common];
@@ -134,14 +154,14 @@ export function specialKeys(there: 'windows' | 'macos' | 'linux'): SpecialKey[] 
   return [
     ...system,
     {
-      label: 'Administrador de tareas',
+      label: t('Administrador de tareas'),
       hint: 'Ctrl + Mayús + Esc',
       key: 'Escape',
       modifiers: ['control', 'shift'],
     },
-    { label: 'Ejecutar', hint: 'Windows + R', key: 'r', modifiers: ['meta'] },
-    { label: 'Explorador de archivos', hint: 'Windows + E', key: 'e', modifiers: ['meta'] },
-    { label: 'Configuración', hint: 'Windows + I', key: 'i', modifiers: ['meta'] },
+    { label: t('Ejecutar'), hint: 'Windows + R', key: 'r', modifiers: ['meta'] },
+    { label: t('Explorador de archivos'), hint: 'Windows + E', key: 'e', modifiers: ['meta'] },
+    { label: t('Configuración'), hint: 'Windows + I', key: 'i', modifiers: ['meta'] },
     ...common,
   ];
 }

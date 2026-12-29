@@ -29,7 +29,14 @@ const busyRetryMs = 5_000;
 const busyRetries = 20;
 
 /** One customer with one code, from the first question to the goodbye. */
-export function Visit({ code }: { code: string }): JSX.Element {
+export function Visit({
+  code,
+  onInside,
+}: {
+  code: string;
+  /** Whether there is a session alive that would be lost by going elsewhere. */
+  onInside?: (inside: boolean) => void;
+}): JSX.Element {
   const [device, setDevice] = useState<Device | null>(null);
   const [info, setInfo] = useState<SessionInfoResponse | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -38,6 +45,8 @@ export function Visit({ code }: { code: string }): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const current = useRef<CustomerSession | null>(null);
+  /** This page is still about this code. */
+  const here = useRef(false);
   /** Times in a row that the seat was found taken. */
   const taken = useRef(0);
 
@@ -50,6 +59,9 @@ export function Visit({ code }: { code: string }): JSX.Element {
           metadata: await describeDevice(),
           previousToken: rememberedSeat(code)?.token,
         });
+        if (!here.current) {
+          return null;
+        }
         const session = new CustomerSession(joined, self, reportAs(code, joined.joinToken));
         current.current = session;
         session.enter();
@@ -103,6 +115,7 @@ export function Visit({ code }: { code: string }): JSX.Element {
   }, [code, attempt, enter]);
 
   useEffect(() => {
+    here.current = true;
     const goodbye = () => current.current?.leave({ closing: true });
     // A page brought back from the browser's memory has nothing alive in it.
     const back = ({ persisted }: PageTransitionEvent) => persisted && window.location.reload();
@@ -111,6 +124,10 @@ export function Visit({ code }: { code: string }): JSX.Element {
     return () => {
       window.removeEventListener('pagehide', goodbye);
       window.removeEventListener('pageshow', back);
+      // Nothing may stay alive without a screen that shows it and can stop it.
+      here.current = false;
+      current.current?.leave();
+      current.current = null;
     };
   }, []);
 
@@ -147,6 +164,7 @@ export function Visit({ code }: { code: string }): JSX.Element {
       entering={entering}
       error={error}
       taken={taken}
+      onInside={onInside}
       onReturn={() => enter(device)}
     />
   );
@@ -160,6 +178,7 @@ function Room({
   entering,
   error,
   taken,
+  onInside,
   onReturn,
 }: Inside & {
   info: SessionInfoResponse;
@@ -167,11 +186,16 @@ function Room({
   entering: boolean;
   error: string | null;
   taken: MutableRefObject<number>;
+  onInside?: (inside: boolean) => void;
   onReturn: () => Promise<unknown>;
 }) {
   const { link, ended } = useObservable(session);
   const [moved, setMoved] = useState(false);
   const seated = link !== 'idle' && link !== 'signaling-connecting' && link !== 'closed';
+  useEffect(() => {
+    onInside?.(!ended);
+    return () => onInside?.(false);
+  }, [ended, onInside]);
   const latestReturn = useRef(onReturn);
   latestReturn.current = onReturn;
   useEffect(() => {

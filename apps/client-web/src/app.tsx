@@ -1,6 +1,6 @@
 import { normalizeSessionCode } from '@lume/shared';
 import { t } from '@lume/ui';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CookieConsentBanner } from './components/cookie-consent-banner';
 import { DesktopHome } from './components/desktop-home';
@@ -23,19 +23,50 @@ export function App(): JSX.Element {
   const legal = useMemo(() => (isDesktop ? null : resolveLegalDoc(window.location.pathname)), []);
   const address = useMemo(readAddress, []);
   const [opened, setOpened] = useState<string | null>(null);
+  const [inside, setInside] = useState(false);
+  const code = opened ?? address.code;
 
-  // A link opened while the application was already running.
+  // A link opened while the application was already running. It never takes
+  // anybody out of a session by itself.
+  const [link, setLink] = useState<string | null>(null);
   useEffect(
-    () => (isDesktop ? onOpenCode((raw) => setOpened(normalizeSessionCode(raw))) : undefined),
+    () => (isDesktop ? onOpenCode((raw) => setLink(normalizeSessionCode(raw))) : undefined),
     [],
   );
-  const code = opened ?? address.code;
+  const follow = useCallback(() => {
+    setOpened(link);
+    setLink(null);
+  }, [link]);
+  useEffect(() => {
+    if (link && (!inside || link === code)) {
+      follow();
+    }
+  }, [link, inside, code, follow]);
 
   if (legal) {
     return <LegalDocPage doc={legal} />;
   }
   if (code) {
-    return <Visit key={code} code={code} />;
+    return (
+      <>
+        {link && inside && link !== code && (
+          <div role="alert" className="other-link">
+            <p>
+              {t('Se ha abierto un enlace a otra sesión, la {code}. Para entrar hay que salir de esta.', {
+                code: link,
+              })}
+            </p>
+            <button type="button" className="action-secondary" onClick={() => setLink(null)}>
+              {t('Seguir aquí')}
+            </button>
+            <button type="button" className="action-secondary" onClick={follow}>
+              {t('Ir a la otra')}
+            </button>
+          </div>
+        )}
+        <Visit key={code} code={code} onInside={setInside} />
+      </>
+    );
   }
   if (address.asked) {
     return (

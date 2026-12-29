@@ -53,6 +53,92 @@ export function fakeScreen() {
   });
 }
 
+/**
+ * The native side of the application, imitated: two monitors, one window and a
+ * text field that shows what is typed from afar. `testCalls` keeps everything
+ * it was told, and `testRefuse` makes it answer the way each system can.
+ */
+export function fakeDesktop() {
+  const calls = (window.testCalls = []);
+  const machine = (window.testMachine = { text: '', clipboard: '', clicks: 0, pointer: [-1, -1] });
+  const displays = [
+    { id: 1, title: 'Monitor 1', width: 1920, height: 1080, primary: true },
+    { id: 2, title: 'Monitor 2', width: 1280, height: 1024, primary: false },
+  ];
+  let display = displays[0];
+  let sequence = 0;
+  let generation = 1;
+  const canvas = document.createElement('canvas');
+  const picture = async () => {
+    canvas.width = display.width;
+    canvas.height = display.height;
+    const c = canvas.getContext('2d');
+    c.fillStyle = display.id === 1 ? '#dfe6ee' : '#efe3d3';
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.fillStyle = '#fff';
+    c.fillRect(120, 120, canvas.width - 240, 260);
+    c.fillStyle = '#1b2430';
+    c.font = '40px sans-serif';
+    c.fillText(`${display.title} · Presupuesto`, 160, 190);
+    c.font = '32px sans-serif';
+    c.fillText(machine.text || 'Escribe aquí', 160, 270);
+    c.fillText(`Clics: ${machine.clicks}`, 160, 330);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.8));
+    return new Uint8Array(await blob.arrayBuffer());
+  };
+  const allowed = new Set();
+  const answers = {
+    device_info: () => ({ platform: window.testPlatform ?? 'windows', version: '0.4.0', elevated: false }),
+    share_displays: () => displays,
+    share_windows: () => [{ id: 11, title: 'Presupuesto cocina', app: 'Hoja de cálculo' }],
+    begin_display_share: ({ displayId }) => {
+      display = displays.find(({ id }) => id === displayId);
+    },
+    switch_display: ({ displayId }) => {
+      display = displays.find(({ id }) => id === displayId);
+      generation += 1;
+    },
+    async share_frame() {
+      await new Promise((done) => setTimeout(done, 60));
+      const jpeg = await picture();
+      const frame = new Uint8Array(17 + jpeg.length);
+      const view = new DataView(frame.buffer);
+      frame[0] = 1;
+      view.setUint32(1, ++sequence, true);
+      view.setFloat32(5, machine.pointer[0], true);
+      view.setFloat32(9, machine.pointer[1], true);
+      view.setUint32(13, generation, true);
+      frame.set(jpeg, 17);
+      return frame.buffer;
+    },
+    grant_control: ({ id }) => allowed.add(id),
+    grant_clipboard: ({ id }) => allowed.add(id),
+    manual_input({ id, event }) {
+      if (!allowed.has(id)) throw new Error('Permission ended');
+      if ('x' in event) machine.pointer = [event.x, event.y];
+      if (event.kind === 'down') machine.clicks += 1;
+      if (event.kind === 'text') machine.text += event.text;
+      if (event.kind === 'press' && event.key === 'Backspace') machine.text = machine.text.slice(0, -1);
+      if (event.kind === 'press' && event.key === 'v' && event.modifiers.length > 0) {
+        machine.text += machine.clipboard;
+      }
+    },
+    clipboard_read: () => machine.clipboard,
+    clipboard_write: ({ text }) => {
+      machine.clipboard = text;
+    },
+    file_begin: () => 1,
+  };
+  window.lumeDesktop = {
+    async invoke(command, args = {}) {
+      if (command !== 'share_frame') calls.push({ command, ...args });
+      const refusal = window.testRefuse?.[command];
+      if (refusal) throw new Error(refusal);
+      return answers[command]?.(args);
+    },
+  };
+}
+
 export async function technician(browser, stack, { session, viewport, ...options } = {}) {
   const auth = session ?? (await stack.signIn());
   const context = await browser.newContext({
@@ -76,7 +162,7 @@ export async function technician(browser, stack, { session, viewport, ...options
   return { context, page, auth };
 }
 
-export async function customer(browser, stack, { viewport, ...options } = {}) {
+export async function customer(browser, stack, { viewport, desktop = false, ...options } = {}) {
   const context = await browser.newContext({
     acceptDownloads: true,
     viewport: viewport ?? { width: 1280, height: 800 },
@@ -84,7 +170,7 @@ export async function customer(browser, stack, { viewport, ...options } = {}) {
     ...options,
   });
   if (stack.relay) await forceRelay(context);
-  await context.addInitScript(fakeScreen);
+  await context.addInitScript(desktop ? fakeDesktop : fakeScreen);
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   watch(page, 'customer');
@@ -122,6 +208,20 @@ export async function enterSharing(client, joinUrl) {
   await client.getByLabel('He pedido yo esta ayuda').check();
   await client.getByRole('button', { name: 'Entrar y compartir pantalla' }).click();
   await client.getByText('Conectado con', { exact: false }).waitFor();
+}
+
+/** The same from the application, where a monitor is chosen in Lume itself. */
+export async function enterSharingDesktop(client, stack, code) {
+  await client.goto(`${stack.urls.client}/?code=${code}`);
+  await client.getByLabel('He pedido yo esta ayuda').check();
+  await client.getByRole('button', { name: 'Entrar y compartir' }).click();
+  await client.getByText('Conectado con', { exact: false }).waitFor();
+}
+
+/** The customer says yes, once the question can be answered. */
+export async function allow(client, question) {
+  await client.getByRole('alert').getByText(question, { exact: false }).waitFor();
+  await client.getByRole('button', { name: 'Permitir', exact: true }).click();
 }
 
 /** One of the two writes, the other reads it. */

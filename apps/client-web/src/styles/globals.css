@@ -60,6 +60,18 @@
   top: 0;
   z-index: 10;
 }
+.other-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  border-bottom: 1px solid hsl(var(--border));
+  background: #fff3c9;
+  padding: 0.75rem 1.25rem;
+}
+.other-link > p {
+  flex: 1 1 18rem;
+}
 .narrow {
   padding-block: clamp(1.5rem, 5vw, 3.5rem);
 }
