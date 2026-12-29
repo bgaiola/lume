@@ -464,4 +464,15 @@ mod tests {
         let mark = fs::read_to_string(format!("{}:Zone.Identifier", path.display())).unwrap();
         assert!(mark.contains("ZoneId=3"));
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_knows_the_file_came_from_outside() {
+        let (_folder, downloads) = Folder::new("quarantine");
+        let path = receive(&downloads, "programa.zip", b"PK");
+        let mut ask = std::process::Command::new("/usr/bin/xattr");
+        let mark = ask.args(["-p", "com.apple.quarantine"]).arg(&path).output();
+        let mark = String::from_utf8(mark.unwrap().stdout).unwrap();
+        assert!(mark.contains(";Lume;"), "{mark:?}");
+    }
 }

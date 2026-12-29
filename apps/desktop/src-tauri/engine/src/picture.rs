@@ -99,7 +99,7 @@ impl Easel {
 }
 
 /// The largest size within the limit with the same proportions.
-fn fit((width, height): (usize, usize)) -> (usize, usize) {
+pub(crate) fn fit((width, height): (usize, usize)) -> (usize, usize) {
     let scale = (LIMIT.0 as f64 / width as f64).min(LIMIT.1 as f64 / height as f64);
     if scale >= 1.0 {
         return (width, height);

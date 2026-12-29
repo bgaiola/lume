@@ -15,6 +15,7 @@ mod share;
 mod shortcuts;
 
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
 #[cfg_attr(windows, path = "windows/mod.rs")]
 mod system;
 
@@ -29,6 +30,8 @@ pub use links::{code_in_arguments, code_in_link, may_open, session_code};
 pub use request::{Answer, Request};
 #[cfg(windows)]
 pub use system::is_elevated;
+#[cfg(target_os = "macos")]
+pub use system::keep_out;
 
 use clipboard::Clipboard;
 use desktop::{Desktop, Source};
