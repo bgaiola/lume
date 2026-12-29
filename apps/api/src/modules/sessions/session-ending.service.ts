@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { type SessionEndedEvent } from '@lume/protocol';
 import { Injectable, Logger } from '@nestjs/common';
-import { type SessionActor } from '@prisma/client';
+import { type Prisma, type SessionActor } from '@prisma/client';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { SignalingService } from '../../common/signaling/signaling.service';
@@ -17,7 +17,7 @@ const causes = {
   technician: { actor: 'TECHNICIAN', tell: 'technician' },
   /** The program that opened it closed it. */
   integration: { actor: 'SYSTEM', tell: 'technician' },
-  /** Its technician is no longer in the company. */
+  /** Its technician has nothing to do in the company any more. */
   departure: { actor: 'SYSTEM', tell: 'technician' },
   /** Everybody had gone. */
   empty: { actor: 'SYSTEM', tell: null },
@@ -25,6 +25,10 @@ const causes = {
 export type EndCause = keyof typeof causes;
 
 const sweepSize = 200;
+
+export const stillOpen = {
+  status: { in: ['PENDING', 'ACTIVE'] },
+} satisfies Prisma.SessionWhereInput;
 
 /**
  * The end of a session. Several can come at the same time, from the
@@ -45,7 +49,7 @@ export class SessionEndingService {
     const at = new Date();
     const ended = await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.session.updateMany({
-        where: { id: sessionId, status: { in: ['PENDING', 'ACTIVE'] } },
+        where: { id: sessionId, ...stillOpen },
         data: { status: 'ENDED', endedAt: at },
       });
       if (count) {
@@ -76,13 +80,19 @@ export class SessionEndingService {
     return someAtATime(sessions, ({ id }) => this.signaling.end(id, reason));
   }
 
-  /** Ends what somebody had open in a company they are leaving. */
-  async endAllOf(hostUserId: string, organizationId: string): Promise<void> {
-    const open = await this.prisma.session.findMany({
-      where: { hostUserId, organizationId, status: { in: ['PENDING', 'ACTIVE'] } },
-      select: { id: true },
-    });
-    await someAtATime(open, ({ id }) => this.end(id, 'departure'));
+  /** Ends what somebody had open in a company they are leaving, or in all of them. */
+  async endAllOf(hostUserId: string, organizationId?: string): Promise<void> {
+    await this.leave(
+      await this.prisma.session.findMany({
+        where: { hostUserId, organizationId, ...stillOpen },
+        select: { id: true },
+      }),
+    );
+  }
+
+  /** Ends sessions that whoever was giving them has to leave. */
+  leave(sessions: { id: string }[]): Promise<void> {
+    return someAtATime(sessions, ({ id }) => this.end(id, 'departure'));
   }
 
   /**

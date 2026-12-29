@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  type AuthenticatedUser,
   type HostTokenResponse,
   type JoinSessionRequest,
   type JoinSessionResponse,
@@ -20,19 +21,24 @@ import { ConfigService } from '@nestjs/config';
 import { type Prisma, type Session, type SessionSource } from '@prisma/client';
 
 import { type AppConfig } from '../../common/config/app.config';
+import { digestOf } from '../../common/crypto/secrets';
 import { isUniqueViolation, PrismaService } from '../../common/prisma/prisma.service';
-import { nameOf } from '../users/person';
 
 import { IceServersService } from './ice-servers.service';
 import { SessionEventsService } from './session-events.service';
 import { sessionNotFound, type SessionKey } from './session-key';
 import { SessionTokensService } from './session-tokens.service';
-import { toCustomerSession, toSession, withHost, type SessionRow } from './session.presenter';
+import {
+  hostNameOf,
+  toCustomerSession,
+  toSession,
+  withHost,
+  type SessionRow,
+} from './session.presenter';
 
 const MAX_CODE_GENERATION_RETRIES = 5;
 
 export interface NewSession {
-  hostUserId: string;
   organizationId: string | null;
   source: SessionSource;
   clientName?: string;
@@ -40,6 +46,14 @@ export interface NewSession {
   /** Digest of what makes a repeated request the same request. */
   idempotencyKey: string | null;
 }
+
+/**
+ * Finds who gives a session, in the transaction that opens it. What it checks
+ * has to hold until then, and if it fails there is nobody and no session.
+ */
+export type FindHost = (
+  tx: Prisma.TransactionClient,
+) => Promise<Pick<Session, 'hostUserId' | 'hostName'>>;
 
 /** A session while it is being used: opened, entered, written about and rated. */
 @Injectable()
@@ -54,13 +68,33 @@ export class SessionsService {
     private readonly events: SessionEventsService,
   ) {}
 
+  /** Somebody opens a session from the panel. */
+  openBy(
+    { id, organizationId }: AuthenticatedUser,
+    clientName: string | undefined,
+    key: string | undefined,
+  ): Promise<SessionRow> {
+    return this.create(
+      {
+        organizationId,
+        source: 'PANEL',
+        clientName,
+        idempotencyKey: key ? digestOf(`panel:${id}:${organizationId}:${key}`) : null,
+      },
+      async (tx) => {
+        await this.assertStillIn(tx, id, organizationId);
+        return { hostUserId: id, hostName: null };
+      },
+    );
+  }
+
   /**
    * Opens a session with a code nobody else has. A repeated request gets the
    * session it opened the first time: the unique key in the database decides,
    * so it holds when both arrive at once.
    */
-  async create(session: NewSession): Promise<SessionRow> {
-    const { hostUserId, organizationId, source, clientName, externalRef, idempotencyKey } = session;
+  async create(session: NewSession, findHost: FindHost): Promise<SessionRow> {
+    const { organizationId, source, clientName, externalRef, idempotencyKey } = session;
     const pendingMs = this.config.get('sessionPendingTtlMinutes', { infer: true }) * 60_000;
     for (let attempt = 0; attempt < MAX_CODE_GENERATION_RETRIES; attempt += 1) {
       const opened = idempotencyKey && (await this.openedWith(idempotencyKey));
@@ -69,12 +103,11 @@ export class SessionsService {
       }
       const now = new Date();
       try {
-        return await this.prisma.$transaction(async (tx) => {
-          await this.assertStillIn(tx, hostUserId, organizationId);
-          return tx.session.create({
+        return await this.prisma.$transaction(async (tx) =>
+          tx.session.create({
             data: {
+              ...(await findHost(tx)),
               code: newCode(),
-              hostUserId,
               organizationId,
               source,
               clientName,
@@ -92,20 +125,21 @@ export class SessionsService {
               },
             },
             include: withHost,
-          });
-        });
+          }),
+        );
       } catch (error) {
-        // Either the code or the key was taken. The next round finds out which.
+        // Another request took the code, or the key, or was first to write down
+        // the same person. The next round finds out which.
         if (!isUniqueViolation(error)) {
           throw error;
         }
-        this.log.warn({ attempt }, 'session code or key already in use');
+        this.log.warn({ attempt }, 'something of a new session was already in use');
       }
     }
     throw new ServiceUnavailableException('Could not allocate a unique session code');
   }
 
-  openedWith(idempotencyKey: string): Promise<SessionRow | null> {
+  private openedWith(idempotencyKey: string): Promise<SessionRow | null> {
     return this.prisma.session.findUnique({ where: { idempotencyKey }, include: withHost });
   }
 
@@ -142,7 +176,7 @@ export class SessionsService {
     return {
       code: session.code,
       status: session.status,
-      hostName: nameOf(session.hostUser),
+      hostName: hostNameOf(session),
       organizationName: session.organization?.name ?? null,
     };
   }
@@ -215,9 +249,9 @@ export class SessionsService {
   }
 
   /**
-   * Keeps the technician in their company until the session exists. Somebody
-   * being removed at that moment either has it ended with the rest, or is out
-   * already and does not open it.
+   * Keeps whoever opens a session in their company until it exists. If they
+   * are being removed at that moment, either it is ended with the rest, or
+   * they are out already and do not open it.
    */
   private async assertStillIn(
     tx: Prisma.TransactionClient,

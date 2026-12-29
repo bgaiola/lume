@@ -20,6 +20,11 @@ export const withTimeline = {
 } as const satisfies Prisma.SessionInclude;
 export type SessionTimelineRow = Prisma.SessionGetPayload<{ include: typeof withTimeline }>;
 
+/** What a session says about whoever gives it. */
+export function hostNameOf({ hostName, hostUser }: SessionRow): string {
+  return hostName ?? nameOf(hostUser);
+}
+
 /** All a customer may know. Written field by field, so that a new column stays inside. */
 export function toCustomerSession(row: SessionRow): CustomerSession {
   return {
@@ -33,7 +38,7 @@ export function toCustomerSession(row: SessionRow): CustomerSession {
     endedAt: row.endedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     metadata: row.metadata as SessionMetadata | null,
-    hostName: nameOf(row.hostUser),
+    hostName: hostNameOf(row),
     expiresAt: row.expiresAt.toISOString(),
   };
 }

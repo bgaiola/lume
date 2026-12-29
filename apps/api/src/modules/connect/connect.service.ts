@@ -6,27 +6,28 @@ import {
   type ConnectSession,
   type ConnectSessionResponse,
 } from '@lume/protocol';
-import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { type Prisma, type User } from '@prisma/client';
 
 import { type AppConfig } from '../../common/config/app.config';
 import { digestOf } from '../../common/crypto/secrets';
-import { isUniqueViolation, PrismaService } from '../../common/prisma/prisma.service';
-import { type KnownKey } from '../organizations/api-keys.service';
-import { holdTeam } from '../organizations/team-lock';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { ApiKeysService, type KnownKey } from '../organizations/api-keys.service';
 import { SessionEndingService } from '../sessions/session-ending.service';
 import { SessionHistoryService } from '../sessions/session-history.service';
 import { sessionNotFound } from '../sessions/session-key';
 import { SessionTokensService } from '../sessions/session-tokens.service';
-import { withHost, type SessionRow } from '../sessions/session.presenter';
+import { hostNameOf, withHost, type SessionRow } from '../sessions/session.presenter';
 import { SessionsService } from '../sessions/sessions.service';
-import { nameOf } from '../users/person';
+import { newPersonId } from '../users/person';
 
 /** Lume as other programs use it. Everything here starts from the company of the key. */
 @Injectable()
 export class ConnectService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly apiKeys: ApiKeysService,
     private readonly sessions: SessionsService,
     private readonly history: SessionHistoryService,
     private readonly ending: SessionEndingService,
@@ -35,23 +36,21 @@ export class ConnectService {
   ) {}
 
   async create(
-    { organizationId }: KnownKey,
+    key: KnownKey,
     { technician, clientName, externalRef }: ConnectCreateSessionRequest,
-    key: string | undefined,
+    repeatable: string | undefined,
   ): Promise<ConnectCreateSessionResponse> {
-    const idempotencyKey = key ? digestOf(`connect:${organizationId}:${key}`) : null;
-    // First of all, so that repeating a request does not add anybody to the team either.
-    const opened = idempotencyKey && (await this.sessions.openedWith(idempotencyKey));
-    const session =
-      opened ||
-      (await this.sessions.create({
-        hostUserId: await this.technicianIn(organizationId, technician),
+    const { organizationId } = key;
+    const session = await this.sessions.create(
+      {
         organizationId,
         source: 'CONNECT',
         clientName,
         externalRef,
-        idempotencyKey,
-      }));
+        idempotencyKey: repeatable ? digestOf(`connect:${organizationId}:${repeatable}`) : null,
+      },
+      (tx) => this.technicianFor(tx, key, technician),
+    );
     return this.withTechnicianLink(session);
   }
 
@@ -91,40 +90,23 @@ export class ConnectService {
   }
 
   /**
-   * Whoever attends: somebody of the company, or somebody new, who joins it.
-   * A program cannot take anybody from another company, nor bring in a person
-   * who already has an account of their own. They are invited, and they decide.
+   * Whoever attends. A program may name anybody, because it does nothing to
+   * them: in this company, in another one or in none, there they stay. Nor does
+   * it find out who they are. The name on the session is the one it gave,
+   * unless they are in its company, which already knows how they are called.
    */
-  private async technicianIn(
-    organizationId: string,
+  private async technicianFor(
+    tx: Prisma.TransactionClient,
+    key: KnownKey,
     { email, name }: ConnectCreateSessionRequest['technician'],
-  ): Promise<string> {
-    const known = await this.prisma.user.findUnique({ where: { email } });
-    if (known) {
-      if (known.organizationId !== organizationId) {
-        throw new ConflictException(
-          'Esa dirección ya tiene cuenta en Lume fuera de esta empresa. Invita a esa persona desde el panel y vuelve a intentarlo cuando haya aceptado.',
-        );
-      }
-      return known.id;
-    }
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        if (!(await holdTeam(tx, organizationId))) {
-          throw new UnauthorizedException('Missing or invalid API key');
-        }
-        const { id } = await tx.user.create({
-          data: { email, name, organizationId, role: 'TECHNICIAN' },
-        });
-        return id;
-      });
-    } catch (error) {
-      if (!isUniqueViolation(error)) {
-        throw error;
-      }
-      // Another request for the same person was faster.
-      return this.technicianIn(organizationId, { email, name });
-    }
+  ): Promise<{ hostUserId: string; hostName: string | null }> {
+    await this.apiKeys.hold(tx, key);
+    // Kept as well: whoever is erasing their account at this moment does it before or after.
+    const [known] = await tx.$queryRaw<Pick<User, 'id' | 'organizationId'>[]>`
+      SELECT "id", "organizationId" FROM "User" WHERE "email" = ${email} FOR KEY SHARE`;
+    const { id, organizationId } =
+      known ?? (await tx.user.create({ data: { id: newPersonId(), email, name, guest: true } }));
+    return { hostUserId: id, hostName: organizationId === key.organizationId ? null : name };
   }
 
   private async withTechnicianLink(session: SessionRow): Promise<ConnectCreateSessionResponse> {
@@ -145,7 +127,7 @@ export class ConnectService {
       status: row.status,
       clientName: row.clientName,
       externalRef: row.externalRef,
-      technicianName: nameOf(row.hostUser),
+      technicianName: hostNameOf(row),
       customerUrl: this.sessions.joinUrl(row),
       createdAt: row.createdAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),

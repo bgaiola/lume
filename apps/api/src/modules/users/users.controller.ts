@@ -48,7 +48,7 @@ export class UsersController {
   @Get('me/export')
   async export(
     @CurrentUser() user: AuthenticatedUser,
-    @CurrentSignIn() signInId: string | null,
+    @CurrentSignIn() signInId: string,
   ): Promise<StreamableFile> {
     return jsonDownload(await this.users.export(user, signInId), 'lume');
   }

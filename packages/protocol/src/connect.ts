@@ -12,7 +12,10 @@ import { sessionOutcomeSchema, sessionStatusSchema } from './sessions';
  * of that company.
  */
 export const connectCreateSessionRequestSchema = z.object({
-  /** Who attends. Joins the key's company as a technician if they are new. */
+  /**
+   * Who attends: the name on the session. The link is all they need, and all
+   * they get. Being in the company is something they are invited to.
+   */
   technician: z.object({
     email: emailSchema,
     name: z.string().trim().min(1).max(120),

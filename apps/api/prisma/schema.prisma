@@ -91,6 +91,9 @@ model User {
   // Since when they are in it. Written by the same trigger, so it is unknown
   // for whoever was already there.
   joinedAt       DateTime?
+  // Only here because a program named them. Until they sign in, they have no
+  // account, and they leave with the last session they gave.
+  guest          Boolean           @default(false)
   sessions       Session[]
   loginSessions  LoginSession[]
   invitations    Invitation[]
@@ -121,6 +124,9 @@ model Session {
   status         SessionStatus   @default(PENDING)
   hostUserId     String
   hostUser       User            @relation(fields: [hostUserId], references: [id], onDelete: Cascade)
+  // How the program that opened it calls whoever gives it, when they are not in
+  // the company. The name they chose for themselves is none of its business.
+  hostName       String?
   organizationId String?
   organization   Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   clientName     String?

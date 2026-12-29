@@ -156,7 +156,7 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async devices(
     @CurrentUser() user: AuthenticatedUser,
-    @CurrentSignIn() current: string | null,
+    @CurrentSignIn() current: string,
   ): Promise<LoginDevicesResponse> {
     return { devices: await this.signIns.devices(user.id, current) };
   }
@@ -167,9 +167,9 @@ export class AuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async closeOthers(
     @CurrentUser() user: AuthenticatedUser,
-    @CurrentSignIn() current: string | null,
+    @CurrentSignIn() current: string,
   ): Promise<void> {
-    await this.signIns.close({ userId: user.id, ...(current ? { id: { not: current } } : {}) });
+    await this.signIns.close({ userId: user.id, id: { not: current } });
   }
 
   @Delete('devices/:id')

@@ -223,7 +223,7 @@ test('undoing a company and joining it at once leaves nobody in between', async 
     const invitation = await invite(owner, guest.email);
     const secret = await newKey(owner);
     const technician = { email: newEmail('del-erp'), name: 'Del ERP' };
-    const [undone] = await Promise.all([
+    const [undone, , opened] = await Promise.all([
       api.send('DELETE', '/organizations/me', {
         token: owner.token,
         status: [200, 409],
@@ -241,14 +241,21 @@ test('undoing a company and joining it at once leaves nobody in between', async 
         schema: connectCreateSessionResponseSchema,
       }),
     ]);
-    const created = await api.prisma.user.findUnique({ where: { email: technician.email } });
+    const named = await api.prisma.user.findUnique({
+      where: { email: technician.email },
+      include: { sessions: true },
+    });
     const people = [await company(owner), await company(guest)];
     if (undone.status === 200) {
       assert.deepEqual(people, [
         [null, null],
         [null, null],
       ]);
-      assert.equal(created, null, 'nobody is added to a company that is gone');
+      // Its program came too late, or in time for a session that is the owner's now.
+      assert.deepEqual(
+        named && [named.organizationId, named.sessions],
+        opened.status === 201 ? [null, []] : null,
+      );
     } else {
       assert.equal(people[0][1], 'OWNER');
     }

@@ -13,9 +13,10 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { type Prisma, type Organization as OrganizationRow } from '@prisma/client';
+import { type Prisma, type Organization as OrganizationRow, type User } from '@prisma/client';
 
 import { isUniqueViolation, PrismaService } from '../../common/prisma/prisma.service';
+import { SessionEndingService, stillOpen } from '../sessions/session-ending.service';
 import { SessionHistoryService } from '../sessions/session-history.service';
 import { nameOf, toAuthenticatedUser } from '../users/person';
 
@@ -32,6 +33,7 @@ export class OrganizationsService {
     private readonly prisma: PrismaService,
     private readonly team: TeamService,
     private readonly history: SessionHistoryService,
+    private readonly ending: SessionEndingService,
   ) {}
 
   async findById(id: string): Promise<Organization> {
@@ -118,8 +120,8 @@ export class OrganizationsService {
    * Undoes the company of somebody who is alone in it, and may have to join
    * another one. Its history stays with them. Its invitations and keys go.
    */
-  close(user: AuthenticatedUser): Promise<AuthenticatedUser> {
-    return this.team.inside(
+  async close(user: AuthenticatedUser): Promise<AuthenticatedUser> {
+    const { person, left } = await this.team.inside(
       user,
       async (tx, organizationId, { id }) => {
         if (await tx.user.count({ where: { organizationId, id: { not: id } } })) {
@@ -127,33 +129,47 @@ export class OrganizationsService {
             'No se puede deshacer una empresa en la que hay más personas. Si quieres irte, puedes salir de ella.',
           );
         }
+        // Somebody whom its program named may be in the middle of one.
+        const open = await tx.session.findMany({
+          where: { organizationId, hostUserId: { not: id }, ...stillOpen },
+          select: { id: true },
+        });
         await this.inherit(tx, organizationId, id);
         // The database lets go of its person and its sessions, and deletes the rest.
         await tx.organization.delete({ where: { id: organizationId } });
-        return toAuthenticatedUser(await tx.user.findUniqueOrThrow({ where: { id } }));
+        const alone = await tx.user.findUniqueOrThrow({ where: { id } });
+        return { person: toAuthenticatedUser(alone), left: open };
       },
       closingLimitMs,
     );
+    await this.ending.leave(left);
+    return person;
   }
 
   /**
-   * What people who are no longer here gave for the company must not go back to
-   * them when it is undone. It passes to its last person, and the notes keep
-   * who gave it.
+   * What others gave for the company must not go to them when it is undone. It
+   * passes to its last person, and the notes keep who gave it.
    */
   private async inherit(
     tx: Prisma.TransactionClient,
     organizationId: string,
     heirId: string,
   ): Promise<void> {
-    const former = await tx.user.findMany({
-      where: { id: { not: heirId }, sessions: { some: { organizationId } } },
-    });
-    for (const host of former) {
+    // Kept as they are: one of them may be erasing their account, and their name with it.
+    const others = await tx.$queryRaw<Pick<User, 'id' | 'name' | 'email'>[]>`
+      SELECT "id", "name", "email" FROM "User"
+      WHERE "id" <> ${heirId} AND "id" IN (
+        SELECT "hostUserId" FROM "Session" WHERE "organizationId" = ${organizationId}
+      )
+      FOR KEY SHARE`;
+    for (const host of others) {
       await tx.$executeRaw`
         UPDATE "Session" SET
           "hostUserId" = ${heirId},
-          "notes" = concat_ws(chr(10) || chr(10), "notes", ${`Atendida por: ${nameOf(host)}`}::text),
+          "hostName" = NULL,
+          "notes" = concat_ws(
+            chr(10) || chr(10), "notes", 'Atendida por: ' || coalesce("hostName", ${nameOf(host)})
+          ),
           "updatedAt" = now() AT TIME ZONE 'UTC'
         WHERE "organizationId" = ${organizationId} AND "hostUserId" = ${host.id}`;
     }

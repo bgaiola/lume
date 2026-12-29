@@ -2,6 +2,7 @@ import {
   joinTokenPayloadSchema,
   sessionTechnicianTokenPayloadSchema,
   type AuthenticatedUser,
+  type SessionTechnicianTokenPayload,
 } from '@lume/protocol';
 import {
   Injectable,
@@ -15,16 +16,17 @@ import { type Request } from 'express';
 
 import { bearerToken } from '../../common/http/bearer';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { toAuthenticatedUser } from '../users/person';
 
 import { SignInsService } from './sign-ins.service';
 import { TokensService } from './tokens.service';
 
+/** Whoever attends: somebody who has signed in, or who has the link of one session. */
+export type Attendant =
+  | { kind: 'person'; user: AuthenticatedUser; signInId: string }
+  | { kind: 'link'; hostUserId: string; sessionId: string };
+
 /** Who is asking, once the guard has let them through. */
-export type Caller =
-  /** Without a sign-in when what they have is the link of one session. */
-  | { kind: 'person'; user: AuthenticatedUser; signInId: string | null }
-  | { kind: 'customer'; sessionId: string };
+export type Caller = Attendant | { kind: 'customer'; sessionId: string };
 
 export interface RequestWithCaller extends Request<{ key?: string }> {
   caller?: Caller;
@@ -80,7 +82,7 @@ export class AuthGuard implements CanActivate {
       const pass = await this.tokens.read(sessionTechnicianTokenPayloadSchema, token);
       if (pass) {
         onlyItsOwn(pass, key);
-        return this.technician(pass);
+        return this.withLink(pass);
       }
     }
     if (taken.includes('session-join')) {
@@ -95,16 +97,22 @@ export class AuthGuard implements CanActivate {
     return null;
   }
 
-  private async technician(pass: { sub: string; sessionId: string }): Promise<Caller | null> {
+  private async withLink({
+    sub: hostUserId,
+    sessionId,
+  }: SessionTechnicianTokenPayload): Promise<Caller | null> {
     const session = await this.prisma.session.findUnique({
-      where: { id: pass.sessionId, hostUserId: pass.sub },
+      where: { id: sessionId, hostUserId },
       include: { hostUser: true },
     });
-    // Whoever leaves the company leaves its sessions, also with a link in hand.
-    if (!session || session.hostUser.organizationId !== session.organizationId) {
+    if (!session) {
       return null;
     }
-    return { kind: 'person', user: toAuthenticatedUser(session.hostUser), signInId: null };
+    // Whoever leaves the company leaves its sessions, also with a link in hand.
+    // Somebody from outside, whom a program named, was never in it.
+    const { hostName, hostUser, organizationId } = session;
+    const still = hostName !== null || hostUser.organizationId === organizationId;
+    return still ? { kind: 'link', hostUserId, sessionId } : null;
   }
 }
 

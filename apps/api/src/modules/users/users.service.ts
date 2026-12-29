@@ -8,7 +8,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { SignInsService } from '../auth/sign-ins.service';
 import { holdTeam } from '../organizations/team-lock';
 import { visibleTo } from '../sessions/session-access.service';
-import { SessionEndingService } from '../sessions/session-ending.service';
+import { SessionEndingService, stillOpen } from '../sessions/session-ending.service';
 import { SessionHistoryService } from '../sessions/session-history.service';
 
 import { erasedAddress, nobody, toAuthenticatedUser } from './person';
@@ -30,7 +30,7 @@ export class UsersService {
   }
 
   /** All we know about somebody. */
-  async export(user: AuthenticatedUser, signInId: string | null): Promise<Readable> {
+  async export(user: AuthenticatedUser, signInId: string): Promise<Readable> {
     const organization = user.organizationId
       ? await this.prisma.organization.findUnique({
           where: { id: user.organizationId },
@@ -52,11 +52,11 @@ export class UsersService {
   async erase(id: string): Promise<void> {
     const erased = await this.prisma.$transaction(
       async (tx) => {
-        const person = await this.withTeamHeld(tx, id);
+        const person = await this.take(tx, id);
         if (!person) {
           return null;
         }
-        const { email, organizationId } = person;
+        const { organizationId } = person;
         const lastOf = (await this.isLastOf(tx, person)) ? organizationId : null;
 
         const theirs: Prisma.SessionWhereInput = {
@@ -66,7 +66,7 @@ export class UsersService {
           ],
         };
         const open = await tx.session.findMany({
-          where: { ...theirs, status: { in: ['PENDING', 'ACTIVE'] } },
+          where: { ...theirs, ...stillOpen },
           select: { id: true },
         });
         // The record of a session only goes where the database is told so.
@@ -75,8 +75,10 @@ export class UsersService {
         if (lastOf) {
           await tx.organization.delete({ where: { id: lastOf } });
         }
-        await tx.emailLoginCode.deleteMany({ where: { email } });
-
+        await tx.session.updateMany({
+          where: { hostUserId: id, hostName: { not: null } },
+          data: { hostName: null },
+        });
         if (await tx.session.count({ where: { hostUserId: id } })) {
           await tx.loginSession.deleteMany({ where: { userId: id } });
           await tx.user.update({
@@ -91,24 +93,32 @@ export class UsersService {
         } else {
           await tx.user.deleteMany({ where: { id } });
         }
-        return { open, left: lastOf ? null : organizationId };
+        return { open };
       },
       { timeout: erasingLimitMs },
     );
     if (erased) {
       await this.ending.cut(erased.open, 'technician');
-    }
-    if (erased?.left) {
-      await this.ending.endAllOf(id, erased.left);
+      await this.ending.endAllOf(id);
     }
   }
 
-  /** Somebody as they are now, with the people of their company unable to change meanwhile. */
-  private async withTeamHeld(tx: Prisma.TransactionClient, id: string): Promise<User | null> {
-    const before = await tx.user.findUnique({ where: { id }, select: { organizationId: true } });
-    if (before?.organizationId) {
+  /**
+   * Somebody as they are now, and with no way in. Until this is over the people
+   * of their company do not change, and no program gives them a session. Others
+   * take the company, the code and the person in this order too, or two of them
+   * could be waiting for each other.
+   */
+  private async take(tx: Prisma.TransactionClient, id: string): Promise<User | null> {
+    const before = await tx.user.findUnique({ where: { id } });
+    if (!before) {
+      return null;
+    }
+    if (before.organizationId) {
       await holdTeam(tx, before.organizationId);
     }
+    await tx.emailLoginCode.deleteMany({ where: { email: before.email } });
+    await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${id} FOR UPDATE`;
     return tx.user.findUnique({ where: { id } });
   }
 

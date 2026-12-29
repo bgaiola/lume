@@ -10,8 +10,9 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { type Attendant } from '../auth/auth.guard';
 
-import { visibleTo, type SessionScope } from './session-access.service';
+import { reachOf, visibleTo, type SessionScope } from './session-access.service';
 import { sessionNotFound, type SessionKey } from './session-key';
 import { toSessionDetail, withHost, withTimeline, type SessionRow } from './session.presenter';
 
@@ -90,9 +91,9 @@ export class SessionHistoryService {
       ORDER BY "createdAt" DESC, "id" DESC LIMIT ${count}`;
   }
 
-  async detail(scopes: SessionScope[], key: SessionKey): Promise<SessionDetailResponse> {
+  async detail(who: Attendant, key: SessionKey): Promise<SessionDetailResponse> {
     const session = await this.prisma.session.findFirst({
-      where: { ...key, OR: scopes },
+      where: { AND: [key, reachOf(who)] },
       include: withTimeline,
     });
     if (!session) {

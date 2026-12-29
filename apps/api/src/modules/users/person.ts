@@ -1,5 +1,14 @@
+import { randomBytes } from 'node:crypto';
+
 import { type AuthenticatedUser } from '@lume/protocol';
 import { type User } from '@prisma/client';
+
+/**
+ * An id for somebody new. The ones the database client makes have inside the
+ * moment they were made, and a program sees the id of whoever it names: it
+ * would learn who was already here, and since when.
+ */
+export const newPersonId = (): string => `c${randomBytes(12).toString('hex')}`;
 
 /** What the API tells about a person, wherever it does. */
 export function toAuthenticatedUser(user: User): AuthenticatedUser {

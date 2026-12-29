@@ -99,9 +99,12 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
     await tx.usedMagicLink.deleteMany(expired);
     await tx.emailLoginCode.deleteMany(expired);
     await tx.invitation.deleteMany(expired);
-    // Whoever erased their account was only still here for the sessions they had given.
+    // Whoever erased their account, or never had one, is only here for the sessions they gave.
     await tx.user.deleteMany({
-      where: { email: { endsWith: erasedDomain }, sessions: { none: {} } },
+      where: {
+        OR: [{ email: { endsWith: erasedDomain } }, { guest: true }],
+        sessions: { none: {} },
+      },
     });
   }
 }

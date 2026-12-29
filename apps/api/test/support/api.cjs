@@ -5,6 +5,8 @@ const {
   apiErrorSchema,
   authSessionSchema,
   authenticatedUserSchema,
+  connectCreateSessionResponseSchema,
+  createApiKeyResponseSchema,
   createSessionResponseSchema,
   invitationSchema,
   joinSessionResponseSchema,
@@ -21,6 +23,11 @@ const customers = 'http://soporte.lume.test';
 
 const secret = () => randomBytes(32).toString('hex');
 const newEmail = (name = 'persona') => `${name}-${randomBytes(5).toString('hex')}@example.invalid`;
+
+/** Somebody as a program names them. */
+const technician = (email = newEmail('erp')) => ({ email, name: 'Técnico del ERP' });
+/** What the link of a technician opens the session with. */
+const passOf = ({ technicianUrl }) => new URL(technicianUrl).hash.replace('#acceso=', '');
 
 /** What a token says, without checking it. */
 const contents = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
@@ -217,6 +224,26 @@ async function startApi({ env = {}, database: existing } = {}) {
       }
       return { ...person, user: { ...user, role } };
     },
+    /** A company with a program that opens sessions for it. */
+    async connected(name) {
+      const owner = await api.company(name);
+      const { secret: key, apiKey } = await api.post('/organizations/me/api-keys', {
+        token: owner.token,
+        body: { name: 'ERP' },
+        status: 201,
+        schema: createApiKeyResponseSchema,
+      });
+      return { ...owner, key, keyId: apiKey.id };
+    },
+    /** What that program does with a ticket: a session for somebody, who gets a link. */
+    openFrom: ({ key }, body = {}, options = {}) =>
+      api.post('/connect/sessions', {
+        token: key,
+        body: { technician: technician(), ...body },
+        status: 201,
+        schema: connectCreateSessionResponseSchema,
+        ...options,
+      }),
     openSession: (host, body = {}, options = {}) =>
       api.post('/sessions', {
         token: host.token,
@@ -285,7 +312,9 @@ module.exports = {
   invitationToken,
   newEmail,
   panel,
+  passOf,
   readAccessMail,
   startApi,
+  technician,
   wait,
 };

@@ -7,7 +7,7 @@ const {
   invitationSchema,
 } = require('@lume/protocol');
 
-const { invitationToken, newEmail, startApi } = require('./support/api.cjs');
+const { invitationToken, newEmail, passOf, startApi } = require('./support/api.cjs');
 
 /**
  * Every route of the API, with the credentials it takes and, when it names
@@ -131,10 +131,12 @@ async function company(name) {
       schema: invitationSchema,
     }),
   ]);
+  // Who attends owns another company. Their link must not open that one either.
+  const outsider = await api.company('Vecina');
   const opened = await api.post('/connect/sessions', {
     token: secret,
     body: {
-      technician: { email: worker.email, name: 'x' },
+      technician: { email: outsider.email, name: 'x' },
       clientName: `Cliente de ${name}`,
       externalRef: `Ref de ${name}`,
     },
@@ -143,8 +145,9 @@ async function company(name) {
   });
   const { session } = opened;
   const customer = await api.join(session.code);
+  const technician = passOf(opened);
   const host = await api.post(`/sessions/${session.id}/host-token`, {
-    token: worker.token,
+    token: technician,
     schema: null,
   });
   const device = await api.prisma.loginSession.findFirst({ where: { userId: worker.user.id } });
@@ -153,7 +156,7 @@ async function company(name) {
     organizationId: owner.organization.id,
     credentials: {
       person: owner.token,
-      technician: new URL(opened.technicianUrl).hash.replace('#acceso=', ''),
+      technician,
       customer: customer.joinToken,
       feedback: customer.feedbackToken,
       host: host.hostToken,

@@ -1,9 +1,4 @@
-import {
-  createParamDecorator,
-  Injectable,
-  UnauthorizedException,
-  type ExecutionContext,
-} from '@nestjs/common';
+import { createParamDecorator, Injectable, type ExecutionContext } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import {
@@ -17,7 +12,7 @@ import { type Request } from 'express';
 import { type AppConfig } from '../../common/config/app.config';
 import { bearerToken } from '../../common/http/bearer';
 import { RateLimitGuard } from '../../common/throttling/rate-limit.guard';
-import { ApiKeysService, type KnownKey } from '../organizations/api-keys.service';
+import { ApiKeysService, invalidKey, type KnownKey } from '../organizations/api-keys.service';
 
 interface RequestWithKey extends Request {
   apiKey?: KnownKey | null;
@@ -46,7 +41,7 @@ export class ApiKeyGuard extends RateLimitGuard {
     req.apiKey = secret ? await this.apiKeys.identify(secret) : null;
     await super.canActivate(context);
     if (!req.apiKey) {
-      throw new UnauthorizedException('Missing or invalid API key');
+      throw invalidKey();
     }
     return true;
   }

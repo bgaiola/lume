@@ -1,7 +1,9 @@
 import { type AuthenticatedUser } from '@lume/protocol';
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { type Prisma, type Session } from '@prisma/client';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { type Attendant } from '../auth/auth.guard';
 
 import { sessionNotFound, type SessionKey } from './session-key';
 import { withHost, type SessionRow } from './session.presenter';
@@ -14,7 +16,8 @@ export interface SessionScope {
 
 /**
  * What somebody may see: the sessions of their company, and the ones they gave
- * before having any. What they did for a company they have left stays with it.
+ * before having any. What they did for another company, because they were in it
+ * or because its program named them, stays with it.
  */
 export function visibleTo({
   id,
@@ -24,15 +27,22 @@ export function visibleTo({
   return organizationId ? [{ organizationId }, own] : [own];
 }
 
+/** The same for whoever attends. A link reaches its session, whoever they are in Lume. */
+export function reachOf(who: Attendant): Prisma.SessionWhereInput {
+  return who.kind === 'link'
+    ? { id: who.sessionId, hostUserId: who.hostUserId }
+    : { OR: visibleTo(who.user) };
+}
+
 /** Who may see a session, change it, and be in it. Every route by session starts here. */
 @Injectable()
 export class SessionAccessService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** The whole team shares the history. */
-  async toRead(user: AuthenticatedUser, key: SessionKey): Promise<SessionRow> {
+  async toRead(who: Attendant, key: SessionKey): Promise<SessionRow> {
     const session = await this.prisma.session.findFirst({
-      where: { ...key, OR: visibleTo(user) },
+      where: { AND: [key, reachOf(who)] },
       include: withHost,
     });
     if (!session) {
@@ -42,20 +52,24 @@ export class SessionAccessService {
   }
 
   /** To write in it or end it: whoever gives it, or whoever runs the company. */
-  async toManage(user: AuthenticatedUser, key: SessionKey): Promise<SessionRow> {
-    const session = await this.toRead(user, key);
-    if (session.hostUserId !== user.id && user.role !== 'OWNER' && user.role !== 'ADMIN') {
+  async toManage(who: Attendant, key: SessionKey): Promise<SessionRow> {
+    const session = await this.toRead(who, key);
+    const role = who.kind === 'person' ? who.user.role : null;
+    if (!gives(who, session) && role !== 'OWNER' && role !== 'ADMIN') {
       throw new ForbiddenException('Esta sesión la atiende otra persona.');
     }
     return session;
   }
 
   /** To be in it and speak for the technician: only whoever gives it. */
-  async toHost(user: AuthenticatedUser, key: SessionKey): Promise<SessionRow> {
-    const session = await this.toRead(user, key);
-    if (session.hostUserId !== user.id) {
+  async toHost(who: Attendant, key: SessionKey): Promise<SessionRow> {
+    const session = await this.toRead(who, key);
+    if (!gives(who, session)) {
       throw new ForbiddenException('Esta sesión la atiende otra persona.');
     }
     return session;
   }
 }
+
+const gives = (who: Attendant, { hostUserId }: Session): boolean =>
+  hostUserId === (who.kind === 'link' ? who.hostUserId : who.user.id);

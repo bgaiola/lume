@@ -16,6 +16,7 @@ import { digestOf, newSecret } from '../../common/crypto/secrets';
 import { timingSafeEqualString } from '../../common/crypto/timing-safe-equal';
 import { EmailService } from '../../common/email/email.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { newPersonId } from '../users/person';
 
 import { MagicLinkService, type AccessLink } from './magic-link.service';
 
@@ -136,12 +137,18 @@ export class AuthService {
     if (!open && !(await this.isExpected(tx, email))) {
       return null;
     }
-    return tx.user.upsert({ where: { email }, update: {}, create: { email } });
+    // Somebody a program had named has an account from now on, like anybody else.
+    return tx.user.upsert({
+      where: { email },
+      update: { guest: false },
+      create: { id: newPersonId(), email },
+    });
   }
 
+  /** Whoever has an account or an invitation. A program that names somebody gives them neither. */
   private async isExpected(client: Prisma.TransactionClient, email: string): Promise<boolean> {
     const [person, invitation] = await Promise.all([
-      client.user.findUnique({ where: { email }, select: { id: true } }),
+      client.user.findUnique({ where: { email, guest: false }, select: { id: true } }),
       client.invitation.findFirst({
         where: { email, expiresAt: { gt: new Date() } },
         select: { id: true },

@@ -66,9 +66,13 @@ test('existing data survives the new migrations, and the old version keeps writi
     ],
     'nobody knows since when they are there',
   );
+  assert.ok(
+    people.every(({ guest }) => guest === false),
+    'everybody who was here has an account',
+  );
   const sessions = await db.session.findMany({ orderBy: { id: 'asc' } });
   assert.deepEqual(
-    sessions.map(({ id, code, clientName, status, source, outcome, rating }) => [
+    sessions.map(({ id, code, clientName, status, source, outcome, rating, hostName }) => [
       id,
       code,
       clientName,
@@ -76,10 +80,11 @@ test('existing data survives the new migrations, and the old version keeps writi
       source,
       outcome,
       rating,
+      hostName,
     ]),
     [
-      ['s-1', 'AAAAA', 'Cliente de antes', 'ENDED', 'PANEL', null, null],
-      ['s-2', 'BBBBB', null, 'ACTIVE', 'PANEL', null, null],
+      ['s-1', 'AAAAA', 'Cliente de antes', 'ENDED', 'PANEL', null, null, null],
+      ['s-2', 'BBBBB', null, 'ACTIVE', 'PANEL', null, null, null],
     ],
   );
 

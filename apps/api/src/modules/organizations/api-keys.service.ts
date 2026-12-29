@@ -4,7 +4,13 @@ import {
   type CreateApiKeyRequest,
   type CreateApiKeyResponse,
 } from '@lume/protocol';
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { type Prisma } from '@prisma/client';
 
 import { digestOf, newSecret } from '../../common/crypto/secrets';
@@ -79,6 +85,19 @@ export class ApiKeysService {
     }
   }
 
+  /**
+   * Keeps a key, and its company, until what a program does with it is done.
+   * The company goes first, because whoever changes or undoes it starts there.
+   */
+  async hold(tx: Prisma.TransactionClient, { id, organizationId }: KnownKey): Promise<void> {
+    await tx.$queryRaw`SELECT 1 FROM "Organization" WHERE "id" = ${organizationId} FOR SHARE`;
+    const found = await tx.$queryRaw<unknown[]>`
+      SELECT 1 FROM "ApiKey" WHERE "id" = ${id} FOR KEY SHARE`;
+    if (!found.length) {
+      throw invalidKey();
+    }
+  }
+
   /** Whose key it is, or null. */
   async identify(secret: string): Promise<KnownKey | null> {
     if (!wellFormed.test(secret)) {
@@ -98,6 +117,8 @@ export class ApiKeysService {
     return { id, organizationId };
   }
 }
+
+export const invalidKey = (): Error => new UnauthorizedException('Missing or invalid API key');
 
 function toApiKey({ id, name, prefix, createdBy, createdAt, lastUsedAt }: ApiKeyRow): ApiKey {
   return {

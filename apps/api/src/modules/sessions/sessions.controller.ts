@@ -44,17 +44,16 @@ import { Throttle } from '@nestjs/throttler';
 import { type Request } from 'express';
 
 import { type AppConfig } from '../../common/config/app.config';
-import { digestOf } from '../../common/crypto/secrets';
 import { timingSafeEqualString } from '../../common/crypto/timing-safe-equal';
 import { bearerToken } from '../../common/http/bearer';
 import { IdempotencyKey } from '../../common/http/idempotency-key';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ForWholeOffice } from '../../common/throttling/rate-limit.guard';
-import { AlsoTakes, AuthGuard, type Caller } from '../auth/auth.guard';
-import { CurrentCaller, CurrentUser } from '../auth/caller.decorators';
+import { AlsoTakes, AuthGuard, type Attendant, type Caller } from '../auth/auth.guard';
+import { CurrentAttendant, CurrentCaller, CurrentUser } from '../auth/caller.decorators';
 import { TokensService } from '../auth/tokens.service';
 
-import { SessionAccessService, visibleTo } from './session-access.service';
+import { SessionAccessService } from './session-access.service';
 import { SessionEndingService } from './session-ending.service';
 import { SessionEventsService } from './session-events.service';
 import { SessionHistoryService } from './session-history.service';
@@ -84,18 +83,11 @@ export class SessionsController {
   @Post()
   @UseGuards(AuthGuard)
   async create(
-    @CurrentUser() { id, organizationId }: AuthenticatedUser,
+    @CurrentUser() user: AuthenticatedUser,
     @IdempotencyKey() key: string | undefined,
     @Body(new ZodValidationPipe(createSessionRequestSchema)) { clientName }: CreateSessionRequest,
   ): Promise<CreateSessionResponse> {
-    const session = await this.sessions.create({
-      hostUserId: id,
-      organizationId,
-      source: 'PANEL',
-      clientName,
-      idempotencyKey: key ? digestOf(`panel:${id}:${organizationId}:${key}`) : null,
-    });
-    return this.sessions.enterAsHost(session);
+    return this.sessions.enterAsHost(await this.sessions.openBy(user, clientName, key));
   }
 
   @Get()
@@ -124,10 +116,10 @@ export class SessionsController {
   @AlsoTakes(['session-technician'])
   @UseGuards(AuthGuard)
   detail(
-    @CurrentUser() user: AuthenticatedUser,
+    @CurrentAttendant() who: Attendant,
     @Param('key', SessionKeyPipe) key: SessionKey,
   ): Promise<SessionDetailResponse> {
-    return this.history.detail(visibleTo(user), key);
+    return this.history.detail(who, key);
   }
 
   // The panel saves the notes each time whoever writes them stops to think.
@@ -136,12 +128,12 @@ export class SessionsController {
   @AlsoTakes(['session-technician'])
   @UseGuards(AuthGuard)
   async update(
-    @CurrentUser() user: AuthenticatedUser,
+    @CurrentAttendant() who: Attendant,
     @Param('key', SessionKeyPipe) key: SessionKey,
     @Body(new ZodValidationPipe(updateSessionRequestSchema)) body: UpdateSessionRequest,
   ): Promise<SessionDetailResponse> {
-    await this.sessions.update(await this.access.toManage(user, key), body);
-    return this.history.detail(visibleTo(user), key);
+    await this.sessions.update(await this.access.toManage(who, key), body);
+    return this.history.detail(who, key);
   }
 
   @Post(':key/end')
@@ -149,12 +141,12 @@ export class SessionsController {
   @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)
   async end(
-    @CurrentUser() user: AuthenticatedUser,
+    @CurrentAttendant() who: Attendant,
     @Param('key', SessionKeyPipe) key: SessionKey,
   ): Promise<{ session: Session }> {
-    const { id } = await this.access.toManage(user, key);
+    const { id } = await this.access.toManage(who, key);
     await this.ending.end(id, 'technician');
-    return { session: toSession(await this.access.toRead(user, key)) };
+    return { session: toSession(await this.access.toRead(who, key)) };
   }
 
   /** To enter a session one has open, or come back to it, with the same code the customer has. */
@@ -163,10 +155,10 @@ export class SessionsController {
   @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)
   async hostToken(
-    @CurrentUser() user: AuthenticatedUser,
+    @CurrentAttendant() who: Attendant,
     @Param('key', SessionKeyPipe) key: SessionKey,
   ): Promise<HostTokenResponse> {
-    const session = await this.access.toHost(user, key);
+    const session = await this.access.toHost(who, key);
     this.sessions.assertOpen(session);
     return this.sessions.enterAsHost(session);
   }
@@ -186,7 +178,7 @@ export class SessionsController {
     if (caller.kind === 'customer') {
       return { accepted: await this.events.report(caller.sessionId, 'CUSTOMER', events) };
     }
-    const { id } = await this.access.toHost(caller.user, key);
+    const { id } = await this.access.toHost(caller, key);
     return { accepted: await this.events.report(id, 'TECHNICIAN', events) };
   }
 

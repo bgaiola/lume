@@ -8,7 +8,15 @@ const {
   requestMagicLinkResponseSchema,
 } = require('@lume/protocol');
 
-const { contents, eventually, newEmail, panel, startApi, wait } = require('./support/api.cjs');
+const {
+  contents,
+  eventually,
+  newEmail,
+  panel,
+  startApi,
+  technician,
+  wait,
+} = require('./support/api.cjs');
 
 const day = 24 * 60 * 60 * 1000;
 const chromeOnWindows =
@@ -312,14 +320,19 @@ test('a token of a person who is gone, or that was tampered with, opens nothing'
 
 test('by invitation only, strangers get the same answer and no message', async (t) => {
   const { database } = api;
-  const guests = await api.company('Con invitados');
+  const guests = await api.connected('Con invitados');
   const invited = newEmail('invitada');
-  await api.post('/organizations/me/invitations', {
-    token: guests.token,
-    body: { email: invited },
-    status: 201,
-    schema: invitationSchema,
-  });
+  const invite = (email) =>
+    api.post('/organizations/me/invitations', {
+      token: guests.token,
+      body: { email },
+      status: 201,
+      schema: invitationSchema,
+    });
+  await invite(invited);
+  // A program may give sessions to anybody. Letting them in is for people to decide.
+  const named = newEmail('nombrada');
+  await api.openFrom(guests, { technician: technician(named) });
   const closed = await startApi({ database, env: { SIGNUP_MODE: 'invite' } });
   t.after(() => closed.stop());
   const ask = (email, options = {}) =>
@@ -334,8 +347,12 @@ test('by invitation only, strangers get the same answer and no message', async (
   await eventually(() => messages(guests.email).length === 2, 'members still get in');
   await ask(invited);
   await eventually(() => messages(invited).length === 1, 'so do the people they invite');
+  await ask(named);
   await wait(100);
-  assert.equal(messages(stranger).length, 0);
+  assert.deepEqual([messages(stranger).length, messages(named).length], [0, 0]);
+  await invite(named);
+  await ask(named);
+  await eventually(() => messages(named).length === 1, 'and she does once she is invited');
   // The limit on requests must not tell them apart either.
   for (let i = 0; i < 4; i += 1) {
     await ask(stranger);

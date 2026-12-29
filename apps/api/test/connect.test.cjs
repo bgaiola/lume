@@ -1,17 +1,23 @@
 const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
 const {
-  authenticatedUserSchema,
   connectCreateSessionResponseSchema,
   connectListSessionsResponseSchema,
   connectSessionResponseSchema,
-  createApiKeyResponseSchema,
   hostTokenResponseSchema,
   sessionDetailResponseSchema,
   sessionTechnicianTokenPayloadSchema,
 } = require('@lume/protocol');
 
-const { contents, customers, newEmail, panel, startApi } = require('./support/api.cjs');
+const {
+  contents,
+  customers,
+  newEmail,
+  panel,
+  passOf,
+  startApi,
+  technician,
+} = require('./support/api.cjs');
 
 const minute = 60_000;
 
@@ -21,27 +27,7 @@ before(async () => {
 });
 after(() => api.stop());
 
-/** A company with a program that opens sessions for it. */
-async function connected(name) {
-  const owner = await api.company(name);
-  const { secret, apiKey } = await api.post('/organizations/me/api-keys', {
-    token: owner.token,
-    body: { name: 'ERP' },
-    status: 201,
-    schema: createApiKeyResponseSchema,
-  });
-  return { ...owner, key: secret, keyId: apiKey.id };
-}
-const technician = (email = newEmail('erp')) => ({ email, name: 'Técnico del ERP' });
-const open = (company, body = {}, options = {}) =>
-  api.post('/connect/sessions', {
-    token: company.key,
-    body: { technician: technician(), ...body },
-    status: 201,
-    schema: connectCreateSessionResponseSchema,
-    ...options,
-  });
-const pass = ({ technicianUrl }) => new URL(technicianUrl).hash.replace('#acceso=', '');
+const open = (...ask) => api.openFrom(...ask);
 const get = (company, id, options = {}) =>
   api.get(`/connect/sessions/${id}`, {
     token: company.key,
@@ -55,7 +41,7 @@ const list = (company, query = {}) =>
   });
 
 test('a ticket opens a session, with a link for each person', async () => {
-  const company = await connected();
+  const company = await api.connected();
   const email = newEmail('erp');
   const opened = await open(company, {
     technician: { email: email.toUpperCase(), name: ' Rosa Díaz ' },
@@ -72,10 +58,6 @@ test('a ticket opens a session, with a link for each person', async () => {
   assert.equal(opened.technicianUrl.split('#')[0], `${panel}/session/${session.code}`);
 
   const created = await api.prisma.user.findUnique({ where: { email } });
-  assert.deepEqual(
-    [created.organizationId, created.role, created.name],
-    [company.organization.id, 'TECHNICIAN', 'Rosa Díaz'],
-  );
   const stored = await api.prisma.session.findUnique({
     where: { id: session.id },
     include: { events: true },
@@ -85,16 +67,16 @@ test('a ticket opens a session, with a link for each person', async () => {
     stored.events.map(({ kind, actor }) => [kind, actor]),
     [['SESSION_CREATED', 'SYSTEM']],
   );
-  const token = sessionTechnicianTokenPayloadSchema.parse(contents(pass(opened)));
+  const token = sessionTechnicianTokenPayloadSchema.parse(contents(passOf(opened)));
   assert.equal(token.sub, created.id);
-  const lasts = contents(pass(opened)).exp * 1000 - new Date(session.createdAt);
+  const lasts = contents(passOf(opened)).exp * 1000 - new Date(session.createdAt);
   assert.ok(Math.abs(lasts - (15 + 240) * minute) < 5_000);
 });
 
 test('the technician works in it without signing in, and only in it', async () => {
-  const company = await connected();
+  const company = await api.connected();
   const opened = await open(company);
-  const token = pass(opened);
+  const token = passOf(opened);
   const { id, code } = opened.session;
   const host = await api.post(`/sessions/${code}/host-token`, {
     token,
@@ -142,14 +124,14 @@ test('the technician works in it without signing in, and only in it', async () =
 });
 
 test('the same Idempotency-Key never opens a second session', async () => {
-  const [company, other] = [await connected(), await connected()];
+  const [company, other] = [await api.connected(), await api.connected()];
   const body = { technician: technician(), externalRef: 'TCK-2' };
   const headers = { 'idempotency-key': 'TCK-2/primera' };
   const first = await open(company, body, { headers });
   // The repeated request may even come with other data: it is the same session.
   const again = await open(company, { externalRef: 'other' }, { headers });
   assert.deepEqual(again.session, first.session);
-  assert.equal(contents(pass(again)).sub, contents(pass(first)).sub);
+  assert.equal(contents(passOf(again)).sub, contents(passOf(first)).sub);
 
   const together = await Promise.all(
     Array.from({ length: 6 }, () =>
@@ -172,34 +154,8 @@ test('the same Idempotency-Key never opens a second session', async () => {
   await open(company, body, { headers: { 'idempotency-key': 'x'.repeat(120) } });
 });
 
-test('it takes the technician from the company, and never from another one', async () => {
-  const [company, other] = [await connected(), await connected()];
-  const [admin, alone] = [await api.member(company, 'ADMIN'), await api.signIn()];
-  const opened = await open(company, { technician: { email: admin.email, name: 'Renamed' } });
-  const known = await api.prisma.user.findUnique({ where: { id: admin.user.id } });
-  assert.deepEqual([known.role, known.name], ['ADMIN', null], 'they stay as they were');
-  assert.equal(contents(pass(opened)).sub, admin.user.id);
-
-  const refusals = [];
-  for (const email of [other.email, alone.email]) {
-    refusals.push(await open(company, { technician: technician(email) }, { status: 409 }));
-  }
-  assert.match(refusals[0].message, /[Ii]nvit/);
-  assert.equal(refusals[0].message, refusals[1].message, 'it does not say which of the two it is');
-  for (const [person, organizationId] of [
-    [other, other.organization.id],
-    [alone, null],
-  ]) {
-    const user = await api.get('/auth/me', {
-      token: person.token,
-      schema: authenticatedUserSchema,
-    });
-    assert.equal(user.organizationId, organizationId);
-  }
-});
-
 test('a program finds the sessions of its ticket, and only those of its company', async () => {
-  const [company, other] = [await connected(), await connected()];
+  const [company, other] = [await api.connected(), await api.connected()];
   const ids = [];
   for (let i = 0; i < 3; i += 1) {
     ids.unshift((await open(company, { externalRef: 'TCK-3' })).session.id);
@@ -231,7 +187,7 @@ test('a program finds the sessions of its ticket, and only those of its company'
 });
 
 test('a program ends a session and signaling is told', async () => {
-  const company = await connected();
+  const company = await api.connected();
   const { session } = await open(company);
   const end = () =>
     api.post(`/connect/sessions/${session.id}/end`, {
@@ -253,7 +209,7 @@ test('a program ends a session and signaling is told', async () => {
 });
 
 test('a new link for the technician, while there is something to enter', async () => {
-  const company = await connected();
+  const company = await api.connected();
   const opened = await open(company);
   const link = (options = {}) =>
     api.post(`/connect/sessions/${opened.session.id}/technician-link`, {
@@ -263,7 +219,7 @@ test('a new link for the technician, while there is something to enter', async (
     });
   const fresh = await link();
   await api.post(`/sessions/${opened.session.code}/host-token`, {
-    token: pass(fresh),
+    token: passOf(fresh),
     schema: hostTokenResponseSchema,
   });
   await api.post(`/connect/sessions/${opened.session.id}/end`, {
@@ -274,12 +230,12 @@ test('a new link for the technician, while there is something to enter', async (
 });
 
 test('a link stops working when its technician leaves the company', async () => {
-  const company = await connected();
+  const company = await api.connected();
   const person = await api.member(company);
   const opened = await open(company, { technician: technician(person.email) });
   const read = (status) =>
     api.get(`/sessions/${opened.session.id}`, {
-      token: pass(opened),
+      token: passOf(opened),
       status,
       schema: sessionDetailResponseSchema,
     });
@@ -292,8 +248,8 @@ test('a link stops working when its technician leaves the company', async () => 
 });
 
 test('only with a key, and with a request that makes sense', async () => {
-  const company = await connected();
-  for (const token of [undefined, company.token, pass(await open(company)), 'lume_x']) {
+  const company = await api.connected();
+  for (const token of [undefined, company.token, passOf(await open(company)), 'lume_x']) {
     await api.get('/connect/sessions', { token, status: 401 });
   }
   for (const body of [

@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { after, before, test } = require('node:test');
 const { PrismaClient } = require('@prisma/client');
 
-const { eventually, startApi } = require('./support/api.cjs');
+const { eventually, newEmail, startApi, technician } = require('./support/api.cjs');
 
 let api;
 let retention;
@@ -137,6 +137,29 @@ test('whoever erased their account leaves with the last of their sessions', asyn
   assert.deepEqual(
     (await stillThere()).map(({ id }) => id),
     [lately.user.id],
+  );
+});
+
+test('whoever was only named by a program leaves with the last session, unless they came in', async () => {
+  const company = await api.connected();
+  const [never, entered, lately] = ['nunca', 'entro', 'reciente'].map((name) => newEmail(name));
+  const open = async (email) =>
+    (await api.openFrom(company, { technician: technician(email) })).session.id;
+  const old = [await open(never), await open(never), await open(entered), await open(lately)];
+  await open(lately);
+  await api.signIn(entered);
+  await api.prisma.session.updateMany({
+    where: { id: { in: old } },
+    data: { createdAt: ago(30), endedAt: ago(30), status: 'ENDED' },
+  });
+  await retention.runOnce();
+  const left = await api.prisma.user.findMany({
+    where: { email: { in: [never, entered, lately] } },
+    orderBy: { createdAt: 'asc' },
+  });
+  assert.deepEqual(
+    left.map(({ email }) => email),
+    [entered, lately],
   );
 });
 

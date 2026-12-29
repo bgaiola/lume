@@ -105,7 +105,7 @@ export class SignInsService {
     return { user: toAuthenticatedUser(row), signInId: payload.sid };
   }
 
-  async devices(userId: string, currentId: string | null): Promise<LoginDevice[]> {
+  async devices(userId: string, currentId: string): Promise<LoginDevice[]> {
     const places = await this.prisma.loginSession.findMany({
       where: { userId, ...stillOpen() },
       orderBy: { lastUsedAt: 'desc' },
