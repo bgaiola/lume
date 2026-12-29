@@ -20,6 +20,7 @@ async function main(): Promise<void> {
       email: 'demo@lume.app',
       name: 'Demo Technician',
       organizationId: org.id,
+      role: 'OWNER',
     },
   });
 

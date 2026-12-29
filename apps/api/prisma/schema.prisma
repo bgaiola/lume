@@ -17,6 +17,13 @@ enum Plan {
   ENTERPRISE
 }
 
+// The enums below mirror packages/protocol. A test compares both sides.
+enum OrganizationRole {
+  OWNER
+  ADMIN
+  TECHNICIAN
+}
+
 enum SessionStatus {
   PENDING
   ACTIVE
@@ -24,42 +31,104 @@ enum SessionStatus {
   CANCELLED
 }
 
+enum SessionOutcome {
+  RESOLVED
+  PENDING
+  UNRESOLVED
+}
+
+// Where the session was opened: the technician's panel, or another program.
+enum SessionSource {
+  PANEL
+  CONNECT
+}
+
+enum SessionActor {
+  TECHNICIAN
+  CUSTOMER
+  SYSTEM
+}
+
+enum SessionEventKind {
+  SESSION_CREATED
+  CUSTOMER_JOINED
+  CUSTOMER_LEFT
+  SESSION_ENDED
+  SHARE_STARTED
+  SHARE_STOPPED
+  CONTROL_ALLOWED
+  CONTROL_DENIED
+  CONTROL_ENDED
+  CAPTURE_ALLOWED
+  CAPTURE_DENIED
+  RECORD_ALLOWED
+  RECORD_DENIED
+  RECORD_ENDED
+  DISPLAY_ALLOWED
+  DISPLAY_DENIED
+  CLIPBOARD_ALLOWED
+  CLIPBOARD_DENIED
+  CLIPBOARD_ENDED
+  FILE_TO_CUSTOMER
+  FILE_TO_TECHNICIAN
+  VOICE_STARTED
+  VOICE_ENDED
+  RATED
+}
+
 model User {
-  id             String        @id @default(cuid())
-  email          String        @unique
+  id             String            @id @default(cuid())
+  email          String            @unique
   name           String?
   avatarUrl      String?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
   organizationId String?
-  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  // Set exactly while there is a company. A trigger keeps the pair together,
+  // also for rows written by a version that does not know about roles.
+  role           OrganizationRole?
+  // Since when they are in it. Written by the same trigger, so it is unknown
+  // for whoever was already there.
+  joinedAt       DateTime?
+  // Without an account: a program named them, or they erased it. They are here
+  // for the sessions they gave, and leave with the last one.
+  guest          Boolean           @default(false)
   sessions       Session[]
+  loginSessions  LoginSession[]
+  invitations    Invitation[]
+  apiKeys        ApiKey[]
 
   @@index([organizationId])
 }
 
 model Organization {
-  id        String    @id @default(cuid())
-  name      String
-  slug      String    @unique
-  plan      Plan      @default(FREE)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  users     User[]
-  sessions  Session[]
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  plan        Plan         @default(FREE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  users       User[]
+  sessions    Session[]
+  invitations Invitation[]
+  apiKeys     ApiKey[]
 }
 
 model Session {
-  id             String        @id @default(cuid())
+  id             String          @id @default(cuid())
   // Five-character non-ambiguous code. See packages/shared/src/session-code.ts
   // for the alphabet. Indexed because we resolve sessions by code on the
   // public client-web endpoint.
-  code           String        @unique
-  status         SessionStatus @default(PENDING)
+  code           String          @unique
+  status         SessionStatus   @default(PENDING)
   hostUserId     String
-  hostUser       User          @relation(fields: [hostUserId], references: [id], onDelete: Cascade)
+  hostUser       User            @relation(fields: [hostUserId], references: [id], onDelete: Cascade)
+  // How the program that opened it calls whoever gives it, when they are not in
+  // the company. The name they chose for themselves is none of its business.
+  hostName       String?
   organizationId String?
-  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  organization   Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   clientName     String?
   startedAt      DateTime?
   endedAt        DateTime?
@@ -67,16 +136,106 @@ model Session {
   // code forwarded over WhatsApp still opened the customer's machine months
   // later, and scanning the 5-character code space stayed profitable forever.
   expiresAt      DateTime
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
   // Free-form environment metadata about the customer (OS, screen, etc).
   metadata       Json?
+  // How the technician leaves the matter.
+  outcome        SessionOutcome?
+  summary        String?
+  notes          String?
+  // What the customer thought of it, once, after the session.
+  rating         Int?            @db.SmallInt
+  ratingComment  String?
+  ratedAt        DateTime?
+  // Reference in the program that opened the session, such as a ticket number.
+  externalRef    String?
+  source         SessionSource   @default(PANEL)
+  // Digest of the caller plus the key it sent, so a repeated request finds the
+  // session it already opened and two callers never share one.
+  idempotencyKey String?         @unique @db.Char(64)
+  events         SessionEvent[]
 
   @@index([hostUserId])
   @@index([organizationId])
   @@index([status, createdAt])
   // Drives the sweep that closes sessions nobody ever joined.
   @@index([status, expiresAt])
+  // The history, newest first: a company's, a person's, and that of one reference.
+  @@index([organizationId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([hostUserId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([organizationId, externalRef, createdAt(sort: Desc), id(sort: Desc)])
+}
+
+// What happened in a session. Append-only: a trigger refuses to change a row,
+// and to delete one unless the transaction says it is erasing a session.
+model SessionEvent {
+  sessionId  String
+  session    Session          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  // Made by whoever reports it. Unique within the session only, so nobody can
+  // find out whether an id exists in somebody else's.
+  id         String           @default(uuid())
+  // Order of arrival, for events with the same instant.
+  seq        BigInt           @default(autoincrement())
+  at         DateTime
+  actor      SessionActor
+  kind       SessionEventKind
+  detail     Json?
+  recordedAt DateTime         @default(now())
+
+  @@id([sessionId, id])
+}
+
+// One place where a person is signed in. The browser holds the secret.
+model LoginSession {
+  id          String    @id @default(cuid())
+  digest      String    @unique @db.Char(64)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // "Chrome en Windows", never the raw user agent.
+  description String
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime  @default(now())
+  expiresAt   DateTime
+  revokedAt   DateTime?
+
+  @@index([userId, lastUsedAt])
+  @@index([createdAt])
+}
+
+// Exists only while it can be accepted: using it, withdrawing it or inviting
+// the same address again removes it.
+model Invitation {
+  id             String           @id @default(cuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  email          String
+  role           OrganizationRole
+  digest         String           @unique @db.Char(64)
+  invitedById    String?
+  invitedBy      User?            @relation(fields: [invitedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime         @default(now())
+  expiresAt      DateTime
+
+  @@unique([organizationId, email])
+  @@index([email])
+}
+
+// Lets another program open sessions for a company.
+model ApiKey {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  // First characters, to tell two keys apart.
+  prefix         String
+  digest         String       @unique @db.Char(64)
+  createdById    String?
+  createdBy      User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime?
+
+  @@index([organizationId])
 }
 
 model UsedMagicLink {

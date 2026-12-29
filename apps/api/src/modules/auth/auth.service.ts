@@ -1,80 +1,92 @@
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomInt } from 'node:crypto';
 
+import { type EmailCodeRequest, type RequestMagicLinkRequest } from '@lume/protocol';
 import {
-  accessTokenPayloadSchema,
-  type AccessTokenPayload,
-  type AuthSession,
-  type AuthenticatedUser,
-  type RequestMagicLinkRequest,
-  type EmailCodeRequest,
-} from '@lume/protocol';
-import { HttpException, HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
-import type { Prisma, User } from '@prisma/client';
+import { type Prisma, type User } from '@prisma/client';
 
 import { type AppConfig } from '../../common/config/app.config';
+import { digestOf, newSecret } from '../../common/crypto/secrets';
+import { timingSafeEqualString } from '../../common/crypto/timing-safe-equal';
+import { EmailService } from '../../common/email/email.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { newPersonId } from '../users/person';
 
-import { EmailService } from './email.service';
-import { MagicLinkService } from './magic-link.service';
+import { MagicLinkService, type AccessLink } from './magic-link.service';
 
+/** Proves that somebody reads a mailbox: with the link we send there, or with its code. */
 @Injectable()
 export class AuthService {
+  private readonly log = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwt: JwtService,
     private readonly magicLink: MagicLinkService,
     private readonly email: EmailService,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
 
-  async requestMagicLink(input: RequestMagicLinkRequest): Promise<void> {
-    const { email } = input;
+  /**
+   * Sends the access message. New people are welcome too: their account is
+   * made when they use it. With SIGNUP_MODE=invite, whoever may not come in
+   * goes through the same steps and only the message is missing, so the
+   * answer does not tell who is here.
+   */
+  async requestAccess({ email }: RequestMagicLinkRequest): Promise<void> {
+    const byInvitation = this.config.get('signupMode', { infer: true }) === 'invite';
+    const welcome = !byInvitation || (await this.isExpected(this.prisma, email));
 
-    // We always create the user lazily on the first magic-link click
-    // (in completeMagicLink). Sending the email even if the user does
-    // not exist yet is intentional: it doubles as the sign-up path.
-    const token = await this.magicLink.issue(email);
-
-    const callbackUrl = new URL(
-      '/auth/callback',
-      this.config.get('lumePublicUrl', { infer: true }),
-    );
-    callbackUrl.searchParams.set('token', token);
-
-    const { digest, expiresAt } = await this.magicLink.verify(token);
+    const { token, link } = await this.magicLink.issue(email);
     const code = randomInt(1_000_000).toString().padStart(6, '0');
-    const codeHash = this.hashCode(digest, code);
     await this.prisma.$transaction(async (tx) => {
       // Bound new guessing budgets per address even across concurrent resends.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${email}))`;
-      const now = new Date();
-      await tx.emailLoginCode.deleteMany({ where: { expiresAt: { lte: now } } });
+      await tx.emailLoginCode.deleteMany({ where: { expiresAt: { lte: new Date() } } });
       const requests = await tx.emailLoginCode.count({ where: { email } });
       if (requests >= 5) {
         throw new HttpException('Too many access requests', HttpStatus.TOO_MANY_REQUESTS);
       }
-      await tx.emailLoginCode.create({ data: { digest, email, codeHash, expiresAt } });
+      const codeHash = welcome ? this.hashCode(link.digest, code) : digestOf(newSecret());
+      await tx.emailLoginCode.create({ data: { ...link, codeHash } });
     });
-    try {
-      await this.email.sendMagicLink({ to: email, url: callbackUrl.toString(), code });
-    } catch (error) {
-      await this.prisma.emailLoginCode.deleteMany({ where: { digest } });
-      throw error;
+    if (!welcome) {
+      return;
     }
+
+    const url = new URL('/auth/callback', this.config.get('lumePublicUrl', { infer: true }));
+    url.searchParams.set('token', token);
+    const minutes = Math.round((link.expiresAt.getTime() - Date.now()) / 60_000);
+    const delivery = this.email
+      .sendAccess({ to: email, url: url.toString(), code, minutes })
+      .catch(async (error: unknown) => {
+        // What never arrived does not count against asking again.
+        await this.prisma.emailLoginCode.deleteMany({ where: { digest: link.digest } });
+        throw error;
+      });
+    if (byInvitation) {
+      // Waiting for it would tell the two cases apart. A failure is already in the log.
+      delivery.catch((err: unknown) => this.log.warn({ err }, 'access message not sent'));
+      return;
+    }
+    await delivery;
   }
 
-  async completeMagicLink(token: string): Promise<AuthSession> {
+  async completeMagicLink(token: string): Promise<User> {
     const link = await this.magicLink.verify(token);
-    const user = await this.prisma.$transaction((tx) => this.claimLogin(tx, link));
+    const user = await this.prisma.$transaction((tx) => this.claim(tx, link));
     if (!user) {
       throw new UnauthorizedException('Magic link is invalid or expired');
     }
-    return this.createSession(user);
+    return user;
   }
 
-  async completeEmailCode({ email, code }: EmailCodeRequest): Promise<AuthSession> {
+  async completeEmailCode({ email, code }: EmailCodeRequest): Promise<User> {
     const user = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${email}))`;
       const current = await tx.emailLoginCode.findFirst({
@@ -84,21 +96,18 @@ export class AuthService {
       if (!current || current.attemptsLeft === 0 || current.expiresAt <= new Date()) {
         return null;
       }
-      const matches = timingSafeEqual(
-        Buffer.from(current.codeHash, 'hex'),
-        Buffer.from(this.hashCode(current.digest, code), 'hex'),
-      );
+      const matches = timingSafeEqualString(current.codeHash, this.hashCode(current.digest, code));
       await tx.emailLoginCode.update({
         where: { digest: current.digest },
         data: { attemptsLeft: matches ? 0 : current.attemptsLeft - 1 },
       });
       // Return on a miss so the transaction commits the spent attempt.
-      return matches ? this.claimLogin(tx, current) : null;
+      return matches ? this.claim(tx, current) : null;
     });
     if (!user) {
       throw new UnauthorizedException('Invalid or expired email code');
     }
-    return this.createSession(user);
+    return user;
   }
 
   private hashCode(digest: string, code: string): string {
@@ -107,9 +116,10 @@ export class AuthService {
       .digest('hex');
   }
 
-  private async claimLogin(
+  /** Uses the link up, and finds or makes the account it is for. */
+  private async claim(
     tx: Prisma.TransactionClient,
-    { email, digest, expiresAt }: { email: string; digest: string; expiresAt: Date },
+    { email, digest, expiresAt }: AccessLink,
   ): Promise<User | null> {
     if (expiresAt <= new Date()) {
       return null;
@@ -122,87 +132,28 @@ export class AuthService {
       return null;
     }
     await tx.usedMagicLink.deleteMany({ where: { expiresAt: { lt: new Date() } } });
-    return tx.user.upsert({ where: { email }, update: {}, create: { email } });
-  }
-
-  private async createSession(user: User): Promise<AuthSession> {
-    const accessTokenPayload: AccessTokenPayload = accessTokenPayloadSchema.parse({
-      sub: user.id,
-      email: user.email,
-      organizationId: user.organizationId,
-      type: 'access',
+    // The message may be from before the invitation was withdrawn, or the door closed.
+    const open = this.config.get('signupMode', { infer: true }) === 'open';
+    if (!open && !(await this.isExpected(tx, email))) {
+      return null;
+    }
+    // Somebody a program had named has an account from now on, like anybody else.
+    return tx.user.upsert({
+      where: { email },
+      update: { guest: false },
+      create: { id: newPersonId(), email },
     });
-
-    const accessTtl = this.config.get('jwtAccessTtl', { infer: true });
-    const accessToken = await this.jwt.signAsync(accessTokenPayload);
-    const expiresAt = new Date(Date.now() + parseTtlMs(accessTtl));
-
-    return {
-      user: this.toAuthenticatedUser(user),
-      accessToken,
-      accessTokenExpiresAt: expiresAt.toISOString() as AuthSession['accessTokenExpiresAt'],
-    };
   }
 
-  async verifyAccessToken(token: string): Promise<AuthenticatedUser> {
-    let raw: unknown;
-    try {
-      raw = await this.jwt.verifyAsync(token);
-    } catch {
-      throw new UnauthorizedException('Invalid or expired token');
-    }
-    const parsed = accessTokenPayloadSchema.safeParse(raw);
-    if (!parsed.success || parsed.data.type !== 'access') {
-      throw new UnauthorizedException('Malformed token payload');
-    }
-
-    const user = await this.prisma.user.findUnique({ where: { id: parsed.data.sub } });
-    if (!user) {
-      throw new UnauthorizedException('User no longer exists');
-    }
-    return this.toAuthenticatedUser(user);
-  }
-
-  private toAuthenticatedUser(user: {
-    id: string;
-    email: string;
-    name: string | null;
-    avatarUrl: string | null;
-    organizationId: string | null;
-    createdAt: Date;
-  }): AuthenticatedUser {
-    return {
-      id: user.id as AuthenticatedUser['id'],
-      email: user.email as AuthenticatedUser['email'],
-      name: user.name,
-      avatarUrl: user.avatarUrl,
-      organizationId: user.organizationId as AuthenticatedUser['organizationId'],
-      createdAt: user.createdAt.toISOString() as AuthenticatedUser['createdAt'],
-    };
-  }
-}
-
-/**
- * Best-effort conversion from a `1h` / `15m` / `30d` style TTL to ms.
- * Used purely to compute the `expiresAt` field returned to the client.
- */
-function parseTtlMs(ttl: string): number {
-  const match = /^(\d+)([smhd])$/.exec(ttl.trim());
-  if (!match) {
-    return 15 * 60 * 1000;
-  }
-  const value = Number(match[1]);
-  const unit = match[2];
-  switch (unit) {
-    case 's':
-      return value * 1000;
-    case 'm':
-      return value * 60 * 1000;
-    case 'h':
-      return value * 60 * 60 * 1000;
-    case 'd':
-      return value * 24 * 60 * 60 * 1000;
-    default:
-      return 15 * 60 * 1000;
+  /** Whoever has an account or an invitation. A program that names somebody gives them neither. */
+  private async isExpected(client: Prisma.TransactionClient, email: string): Promise<boolean> {
+    const [person, invitation] = await Promise.all([
+      client.user.findUnique({ where: { email, guest: false }, select: { id: true } }),
+      client.invitation.findFirst({
+        where: { email, expiresAt: { gt: new Date() } },
+        select: { id: true },
+      }),
+    ]);
+    return Boolean(person ?? invitation);
   }
 }

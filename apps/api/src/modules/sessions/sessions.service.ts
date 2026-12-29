@@ -1,428 +1,322 @@
-import { randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 import {
-  type CreateSessionRequest,
-  type CreateSessionResponse,
+  type AuthenticatedUser,
+  type HostTokenResponse,
   type JoinSessionRequest,
   type JoinSessionResponse,
-  type ListSessionsQuery,
-  type ListSessionsResponse,
-  type Session,
+  type RateSessionRequest,
   type SessionInfoResponse,
-  type SessionMetadata,
-  type SessionStatus,
+  type UpdateSessionRequest,
 } from '@lume/protocol';
-import { generateSessionCode, type SessionCode } from '@lume/shared';
+import { generateSessionCode } from '@lume/shared';
 import {
   ConflictException,
-  ForbiddenException,
   GoneException,
   Injectable,
   Logger,
-  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
-import { Prisma, type Session as PrismaSession } from '@prisma/client';
+import { type Prisma, type Session, type SessionSource } from '@prisma/client';
 
 import { type AppConfig } from '../../common/config/app.config';
-import { PrismaService } from '../../common/prisma/prisma.service';
+import { digestOf } from '../../common/crypto/secrets';
+import { isUniqueViolation, PrismaService } from '../../common/prisma/prisma.service';
+
+import { IceServersService } from './ice-servers.service';
+import { SessionEventsService } from './session-events.service';
+import { sessionNotFound, type SessionKey } from './session-key';
+import { SessionTokensService } from './session-tokens.service';
+import {
+  hostNameOf,
+  toCustomerSession,
+  toSession,
+  withHost,
+  type SessionRow,
+} from './session.presenter';
 
 const MAX_CODE_GENERATION_RETRIES = 5;
 
+export interface NewSession {
+  organizationId: string | null;
+  source: SessionSource;
+  clientName?: string;
+  externalRef?: string;
+  /** Digest of what makes a repeated request the same request. */
+  idempotencyKey: string | null;
+}
+
+/**
+ * Finds who gives a session, in the transaction that opens it. What it checks
+ * has to hold until then, and if it fails there is nobody and no session.
+ */
+export type FindHost = (
+  tx: Prisma.TransactionClient,
+) => Promise<Pick<Session, 'hostUserId' | 'hostName'>>;
+
+/** A session while it is being used: opened, entered, written about and rated. */
 @Injectable()
 export class SessionsService {
   private readonly log = new Logger(SessionsService.name);
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwt: JwtService,
     private readonly config: ConfigService<AppConfig, true>,
+    private readonly tokens: SessionTokensService,
+    private readonly iceServers: IceServersService,
+    private readonly events: SessionEventsService,
   ) {}
 
-  /**
-   * Create a session with a freshly minted unique code. Retries on the rare
-   * event of a code collision (Postgres unique violation -> P2002).
-   */
-  async create(
-    hostUserId: string,
-    organizationId: string | null,
-    input: CreateSessionRequest,
-  ): Promise<CreateSessionResponse> {
-    const pendingTtlMs =
-      this.config.get('sessionPendingTtlMinutes', { infer: true }) * 60 * 1000;
+  /** Somebody opens a session from the panel. */
+  openBy(
+    { id, organizationId }: AuthenticatedUser,
+    clientName: string | undefined,
+    key: string | undefined,
+  ): Promise<SessionRow> {
+    return this.create(
+      {
+        organizationId,
+        source: 'PANEL',
+        clientName,
+        idempotencyKey: key ? digestOf(`panel:${id}:${organizationId}:${key}`) : null,
+      },
+      async (tx) => {
+        await this.assertStillIn(tx, id, organizationId);
+        return { hostUserId: id, hostName: null };
+      },
+    );
+  }
 
-    let lastError: unknown;
+  /**
+   * Opens a session with a code nobody else has. A repeated request gets the
+   * session it opened the first time: the unique key in the database decides,
+   * so it holds when both arrive at once.
+   */
+  async create(session: NewSession, findHost: FindHost): Promise<SessionRow> {
+    const { organizationId, source, clientName, externalRef, idempotencyKey } = session;
+    const pendingMs = this.config.get('sessionPendingTtlMinutes', { infer: true }) * 60_000;
     for (let attempt = 0; attempt < MAX_CODE_GENERATION_RETRIES; attempt += 1) {
-      const code = generateSessionCode();
+      const opened = idempotencyKey && (await this.openedWith(idempotencyKey));
+      if (opened) {
+        return opened;
+      }
+      const now = new Date();
       try {
-        const created = await this.prisma.session.create({
-          data: {
-            code,
-            hostUserId,
-            organizationId,
-            clientName: input.clientName,
-            status: 'PENDING',
-            expiresAt: new Date(Date.now() + pendingTtlMs),
-          },
-        });
-        const session = this.toDto(created);
-        const host = await this.mintHostToken(created);
-        return {
-          session,
-          joinUrl: this.buildJoinUrl(code),
-          hostToken: host.token,
-          hostTokenExpiresAt: host.expiresAt.toISOString() as CreateSessionResponse['hostTokenExpiresAt'],
-          iceServers: await this.buildIceServers(),
-          signalingUrl: this.config.get('lumeSignalingPublicUrl', { infer: true }),
-        };
-      } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-          this.log.warn({ attempt, code }, 'session code collision, retrying');
-          lastError = e;
-          continue;
+        return await this.prisma.$transaction(async (tx) =>
+          tx.session.create({
+            data: {
+              ...(await findHost(tx)),
+              code: newCode(),
+              organizationId,
+              source,
+              clientName,
+              externalRef,
+              idempotencyKey,
+              createdAt: now,
+              expiresAt: new Date(now.getTime() + pendingMs),
+              events: {
+                create: {
+                  id: randomUUID(),
+                  at: now,
+                  actor: source === 'PANEL' ? 'TECHNICIAN' : 'SYSTEM',
+                  kind: 'SESSION_CREATED',
+                },
+              },
+            },
+            include: withHost,
+          }),
+        );
+      } catch (error) {
+        // Another request took the code, or the key, or was first to write down
+        // the same person. The next round finds out which.
+        if (!isUniqueViolation(error)) {
+          throw error;
         }
-        throw e;
+        this.log.warn({ attempt }, 'something of a new session was already in use');
       }
     }
-    this.log.error({ err: lastError }, 'exhausted retries generating session code');
     throw new ServiceUnavailableException('Could not allocate a unique session code');
   }
 
-  async list(
-    organizationId: string | null,
-    hostUserId: string,
-    query: ListSessionsQuery,
-  ): Promise<ListSessionsResponse> {
-    const where: Prisma.SessionWhereInput = organizationId ? { organizationId } : { hostUserId };
-    if (query.status) {
-      where.status = query.status;
-    }
+  private openedWith(idempotencyKey: string): Promise<SessionRow | null> {
+    return this.prisma.session.findUnique({ where: { idempotencyKey }, include: withHost });
+  }
 
-    const sessions = await this.prisma.session.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      take: query.limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
-    });
-
-    const hasMore = sessions.length > query.limit;
-    const items = hasMore ? sessions.slice(0, -1) : sessions;
-    const nextCursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
-
+  /** Everything the technician needs to be in a session. */
+  async enterAsHost(session: SessionRow): Promise<HostTokenResponse> {
+    const [{ token, expiresAt }, iceServers] = await Promise.all([
+      this.tokens.forHost(session),
+      this.iceServers.forOnePerson(),
+    ]);
     return {
-      sessions: items.map((s) => this.toDto(s)),
-      nextCursor: nextCursor as ListSessionsResponse['nextCursor'],
+      session: toSession(session),
+      joinUrl: this.joinUrl(session),
+      hostToken: token,
+      hostTokenExpiresAt: expiresAt.toISOString(),
+      iceServers,
+      signalingUrl: this.config.get('lumeSignalingPublicUrl', { infer: true }),
     };
+  }
+
+  /** The address to give to the customer. */
+  joinUrl({ code }: Session): string {
+    return `${this.config.get('lumeClientPublicUrl', { infer: true }).replace(/\/$/, '')}/${code}`;
   }
 
   async getPublicInfo(code: string): Promise<SessionInfoResponse> {
     const session = await this.prisma.session.findUnique({
       where: { code },
-      include: {
-        hostUser: { select: { name: true, email: true } },
-        organization: { select: { name: true } },
-      },
+      include: { ...withHost, organization: { select: { name: true } } },
     });
     if (!session) {
-      throw new NotFoundException('Session not found');
+      throw sessionNotFound();
     }
-    this.assertJoinable(session);
-
-    const hostName =
-      session.hostUser.name ?? session.hostUser.email.split('@')[0] ?? 'A Lume technician';
-
+    this.assertOpen(session);
     return {
-      code: session.code as SessionInfoResponse['code'],
+      code: session.code,
       status: session.status,
-      hostName,
+      hostName: hostNameOf(session),
       organizationName: session.organization?.name ?? null,
     };
   }
 
   async join(code: string, input: JoinSessionRequest): Promise<JoinSessionResponse> {
-    const session = await this.prisma.session.findUnique({ where: { code } });
-    if (!session) {
-      throw new NotFoundException('Session not found');
-    }
-    this.assertJoinable(session);
-
-    // The customer just arrived, so the short PENDING window is replaced by
-    // the ceiling for a live session. Without this the session would expire
-    // 15 minutes into a support call that is going fine.
-    const startedAt = session.startedAt ?? new Date();
-    const maxDurationMs =
-      this.config.get('sessionMaxDurationMinutes', { infer: true }) * 60 * 1000;
-    const expiresAt =
-      session.status === 'ACTIVE'
-        ? session.expiresAt
-        : new Date(startedAt.getTime() + maxDurationMs);
-
-    const updated = await this.prisma.session.update({
-      where: { id: session.id },
-      data: {
-        clientName: input.clientName ?? session.clientName,
-        metadata: (input.metadata as Prisma.InputJsonValue | undefined) ?? undefined,
-        status: 'ACTIVE',
-        startedAt,
-        expiresAt,
-      },
-    });
-
-    // The join token must never outlive the session it unlocks, otherwise a
-    // leaked token keeps working after the session is closed.
-    const joinTokenExpiresAt = earliest(expiresAt, new Date(Date.now() + 15 * 60 * 1000));
-    const joinToken = await this.jwt.signAsync(
-      {
-        sub: `session-join:${session.id}`,
-        type: 'session-join',
-        sessionCode: session.code,
-        sessionId: session.id,
-      },
-      { expiresIn: secondsUntil(joinTokenExpiresAt) },
-    );
-
+    const session = await this.enterAsCustomer(code, input);
+    const [join, feedback, iceServers] = await Promise.all([
+      this.tokens.forCustomer(session, input.previousToken),
+      this.tokens.forFeedback(session),
+      this.iceServers.forOnePerson(),
+    ]);
     return {
-      session: this.toDto(updated),
-      joinToken,
-      joinTokenExpiresAt:
-        joinTokenExpiresAt.toISOString() as JoinSessionResponse['joinTokenExpiresAt'],
-      iceServers: await this.buildIceServers(),
+      session: toCustomerSession(session),
+      joinToken: join.token,
+      joinTokenExpiresAt: join.expiresAt.toISOString(),
+      feedbackToken: feedback.token,
+      iceServers,
       signalingUrl: this.config.get('lumeSignalingPublicUrl', { infer: true }),
     };
   }
 
-  /**
-   * Mark a session ended. Called by the signaling service over an internal
-   * webhook when the room empties, and by the sweep below.
-   */
-  async markEnded(sessionId: string): Promise<void> {
-    const result = await this.prisma.session.updateMany({
-      where: { id: sessionId, status: { in: ['PENDING', 'ACTIVE'] } },
-      data: { status: 'ENDED', endedAt: new Date() },
+  async update(
+    { id }: Session,
+    { clientName, outcome, summary, notes }: UpdateSessionRequest,
+  ): Promise<void> {
+    // `updateMany`, because it may have been erased since.
+    await this.prisma.session.updateMany({
+      where: { id },
+      // An emptied field is a field without anything written in it.
+      data: { clientName, outcome, summary: orNull(summary), notes: orNull(notes) },
     });
-    if (result.count > 0) {
-      this.log.log({ sessionId }, 'session ended');
-    }
+  }
+
+  /** The customer's opinion, once. */
+  async rate(
+    key: SessionKey,
+    ratedSessionId: string,
+    { rating, comment }: RateSessionRequest,
+  ): Promise<void> {
+    const at = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      const session = await tx.session.findFirst({ where: { AND: [key, { id: ratedSessionId }] } });
+      if (!session) {
+        throw sessionNotFound();
+      }
+      const { count } = await tx.session.updateMany({
+        where: { id: session.id, ratedAt: null },
+        data: { rating, ratingComment: orNull(comment), ratedAt: at },
+      });
+      if (!count) {
+        throw new ConflictException('Esta sesión ya está valorada.');
+      }
+      await tx.sessionEvent.create({
+        data: { sessionId: session.id, id: randomUUID(), at, actor: 'CUSTOMER', kind: 'RATED' },
+      });
+    });
   }
 
   /**
-   * End a session on the technician's request. Ownership is checked here and
-   * not in the controller so every caller goes through the same rule: you may
-   * only end a session you host, or one belonging to your organization.
+   * A session accepts people only while it is open AND unexpired. Expiry has
+   * its own status, so that an application can tell the two apart.
    */
-  async endAsHost(
-    sessionId: string,
-    userId: string,
-    organizationId: string | null,
-  ): Promise<Session> {
-    const session = await this.prisma.session.findUnique({ where: { id: sessionId } });
-    if (!session) {
-      throw new NotFoundException('Session not found');
-    }
-    const ownsIt =
-      session.hostUserId === userId ||
-      (organizationId !== null && session.organizationId === organizationId);
-    if (!ownsIt) {
-      throw new ForbiddenException('Not your session');
-    }
+  assertOpen(session: Pick<Session, 'status' | 'expiresAt'>): void {
     if (session.status === 'ENDED' || session.status === 'CANCELLED') {
-      return this.toDto(session);
-    }
-    const updated = await this.prisma.session.update({
-      where: { id: sessionId },
-      data: { status: 'ENDED', endedAt: new Date() },
-    });
-    return this.toDto(updated);
-  }
-
-  /**
-   * Close sessions that ran past their expiry. Covers the cases the disconnect
-   * webhook cannot: the API restarted, the signaling service died, or a tab
-   * was left open. Returns how many were closed so the caller can log it.
-   */
-  async sweepExpired(now: Date = new Date()): Promise<number> {
-    const result = await this.prisma.session.updateMany({
-      where: { status: { in: ['PENDING', 'ACTIVE'] }, expiresAt: { lt: now } },
-      data: { status: 'ENDED', endedAt: now },
-    });
-    return result.count;
-  }
-
-  /**
-   * A session accepts clients only while it is open AND unexpired. Expiry is
-   * reported separately from "ended" so the customer sees "este enlace ha
-   * caducado" instead of a generic conflict.
-   */
-  private assertJoinable(session: Pick<PrismaSession, 'status' | 'expiresAt'>): void {
-    if (session.status === 'ENDED' || session.status === 'CANCELLED') {
-      throw new ConflictException('Session is no longer accepting clients');
+      throw new ConflictException('Esta sesión ya ha terminado.');
     }
     if (session.expiresAt.getTime() <= Date.now()) {
-      throw new GoneException('Session link has expired');
+      throw new GoneException('Esta sesión ha caducado.');
     }
   }
 
   /**
-   * Mint the token that lets this technician host this specific session.
-   *
-   * The signaling service used to accept a plain access token plus whatever
-   * session code the caller typed, so any account could take over any live
-   * session. Binding the code into the signature is what closes that.
+   * Keeps whoever opens a session in their company until it exists. If they
+   * are being removed at that moment, either it is ended with the rest, or
+   * they are out already and do not open it.
    */
-  private async mintHostToken(
-    session: PrismaSession,
-  ): Promise<{ token: string; expiresAt: Date }> {
-    const expiresAt = earliest(session.expiresAt, new Date(Date.now() + 8 * 60 * 60 * 1000));
-    const token = await this.jwt.signAsync(
-      {
-        sub: session.hostUserId,
-        type: 'session-host',
-        sessionCode: session.code,
-        sessionId: session.id,
-        organizationId: session.organizationId,
-      },
-      { expiresIn: secondsUntil(expiresAt) },
-    );
-    return { token, expiresAt };
+  private async assertStillIn(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    organizationId: string | null,
+  ): Promise<void> {
+    const found = await tx.$queryRaw<unknown[]>`
+      SELECT 1 FROM "User"
+      WHERE "id" = ${userId} AND "organizationId" IS NOT DISTINCT FROM ${organizationId}
+      FOR SHARE`;
+    if (!found.length) {
+      throw new ConflictException(
+        'La empresa de esta cuenta acaba de cambiar. Vuelve a intentarlo.',
+      );
+    }
   }
 
-  /**
-   * Re-mint a host token for a session the technician already owns, so a
-   * reconnect does not require creating a new session (and a new code the
-   * customer would have to be sent again).
-   */
-  async refreshHostToken(
-    idOrCode: string,
-    userId: string,
-  ): Promise<{ token: string; expiresAt: Date; iceServers: JoinSessionResponse['iceServers'] }> {
-    // The panel reaches a live session by its code (that is what the URL
-    // carries), while other callers hold the id. Accepting either saves the
-    // round trip that translating one into the other would need.
-    const session = await this.prisma.session.findFirst({
-      where: { OR: [{ id: idOrCode }, { code: idOrCode.toUpperCase() }] },
+  private async enterAsCustomer(
+    code: string,
+    { clientName, metadata }: JoinSessionRequest,
+  ): Promise<SessionRow> {
+    const now = new Date();
+    const maxDurationMs = this.config.get('sessionMaxDurationMinutes', { infer: true }) * 60_000;
+    const changes = { clientName, metadata } satisfies Prisma.SessionUpdateManyMutationInput;
+    const session = await this.prisma.$transaction(async (tx) => {
+      // The state is part of each condition: an end that arrives at the same
+      // time is final, and only the first arrival starts the clock.
+      let { count } = await tx.session.updateMany({
+        where: { code, status: 'PENDING', expiresAt: { gt: now } },
+        data: {
+          ...changes,
+          status: 'ACTIVE',
+          startedAt: now,
+          expiresAt: new Date(now.getTime() + maxDurationMs),
+        },
+      });
+      if (!count) {
+        ({ count } = await tx.session.updateMany({
+          where: { code, status: 'ACTIVE', expiresAt: { gt: now } },
+          data: changes,
+        }));
+      }
+      const entered = await tx.session.findUnique({ where: { code }, include: withHost });
+      if (entered && count) {
+        await this.events.note(tx, entered.id, {
+          actor: 'CUSTOMER',
+          kind: 'CUSTOMER_JOINED',
+          at: now,
+        });
+      }
+      return entered;
     });
     if (!session) {
-      throw new NotFoundException('Session not found');
+      throw sessionNotFound();
     }
-    if (session.hostUserId !== userId) {
-      throw new ForbiddenException('Not your session');
-    }
-    this.assertJoinable(session);
-    const { token, expiresAt } = await this.mintHostToken(session);
-    // The technician needs relay credentials too. Handing them only to the
-    // customer left the technician unable to connect from a factory network
-    // that blocks direct peer traffic, which is exactly where support happens.
-    return { token, expiresAt, iceServers: await this.buildIceServers() };
-  }
-
-  /**
-   * Mints an opaque session-join nonce. Currently unused but kept for the
-   * client-web flow when we move from URL-based codes to QR-bound nonces.
-   */
-  static newOpaqueNonce(): string {
-    return randomBytes(16).toString('base64url');
-  }
-
-  private buildJoinUrl(code: string): string {
-    const base = this.config.get('lumeClientPublicUrl', { infer: true });
-    return `${base.replace(/\/$/, '')}/${code}`;
-  }
-
-  private async buildIceServers(): Promise<JoinSessionResponse['iceServers']> {
-    const cloudflareTokenId = this.config.get('cloudflareTurnTokenId', { infer: true });
-    const cloudflareApiToken = this.config.get('cloudflareTurnApiToken', { infer: true });
-
-    if (cloudflareTokenId && cloudflareApiToken) {
-      try {
-        return await this.fetchCloudflareCallsTurn(cloudflareTokenId, cloudflareApiToken);
-      } catch (err) {
-        this.log.error({ err }, 'Cloudflare Calls TURN unavailable, falling back to static config');
-      }
-    }
-
-    const stunUrls = this.config.get('stunUrls', { infer: true });
-    const turnUrl = this.config.get('turnUrl', { infer: true });
-    const turnUsername = this.config.get('turnUsername', { infer: true });
-    const turnPassword = this.config.get('turnPassword', { infer: true });
-    const turnUrls = [turnUrl, `${turnUrl}?transport=tcp`];
-    return [
-      { urls: stunUrls },
-      { urls: turnUrls, username: turnUsername, credential: turnPassword },
-    ];
-  }
-
-  /**
-   * Mint a fresh ICE-server config from Cloudflare Calls TURN. Credentials
-   * are short-lived (TTL controlled by env), so the customer browser gets
-   * a unique username / credential per session join. The long-lived API
-   * token never leaves the server.
-   */
-  private async fetchCloudflareCallsTurn(
-    tokenId: string,
-    apiToken: string,
-  ): Promise<JoinSessionResponse['iceServers']> {
-    const ttl = this.config.get('cloudflareTurnTtlSeconds', { infer: true });
-    const response = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(tokenId)}/credentials/generate`,
-      {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ ttl }),
-        signal: AbortSignal.timeout(5_000),
-      },
-    );
-    if (!response.ok) {
-      throw new Error(`Cloudflare Calls TURN responded ${response.status}`);
-    }
-    const data = (await response.json()) as {
-      iceServers: { urls: string[]; username: string; credential: string };
-    };
-    return [
-      {
-        urls: data.iceServers.urls,
-        username: data.iceServers.username,
-        credential: data.iceServers.credential,
-      },
-    ];
-  }
-
-  private toDto(s: PrismaSession): Session {
-    return {
-      id: s.id as Session['id'],
-      code: s.code as Session['code'],
-      status: s.status as SessionStatus,
-      hostUserId: s.hostUserId as Session['hostUserId'],
-      organizationId: s.organizationId as Session['organizationId'],
-      clientName: s.clientName,
-      startedAt: (s.startedAt?.toISOString() ?? null) as Session['startedAt'],
-      endedAt: (s.endedAt?.toISOString() ?? null) as Session['endedAt'],
-      createdAt: s.createdAt.toISOString() as Session['createdAt'],
-      metadata: (s.metadata as SessionMetadata | null) ?? null,
-    };
-  }
-
-  /** Exposed for tests / local dev. */
-  static codeBrand(code: string): SessionCode {
-    return code as SessionCode;
+    this.assertOpen(session);
+    return session;
   }
 }
 
-/** The earlier of two instants. */
-function earliest(a: Date, b: Date): Date {
-  return a.getTime() <= b.getTime() ? a : b;
+/** One of the codes would be read as the address of the figures. */
+function newCode(): string {
+  const code = generateSessionCode();
+  return code === 'STATS' ? newCode() : code;
 }
 
-/**
- * Whole seconds from now until `when`, floored at 1.
- *
- * `jsonwebtoken` rejects a zero or negative `expiresIn`, and a session that is
- * already expiring should mint a token that dies immediately rather than throw.
- */
-function secondsUntil(when: Date): number {
-  return Math.max(1, Math.floor((when.getTime() - Date.now()) / 1000));
-}
+const orNull = (text: string | null | undefined): string | null | undefined =>
+  text === undefined ? undefined : text || null;

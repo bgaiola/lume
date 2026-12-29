@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto';
+
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { LoggerModule as PinoLoggerModule } from 'nestjs-pino';
 
 import { type AppConfig } from '../config/app.config';
+import { loggableUrl } from '../http/loggable-url';
 
 @Module({
   imports: [
@@ -14,6 +17,8 @@ import { type AppConfig } from '../config/app.config';
         return {
           pinoHttp: {
             level: config.get('logLevel', { infer: true }),
+            // Goes back in every error, so that a customer's case can be found here.
+            genReqId: () => randomUUID(),
             transport: isDev
               ? {
                   target: 'pino-pretty',
@@ -29,7 +34,7 @@ import { type AppConfig } from '../config/app.config';
               req: (req: { id: string; method: string; url: string }) => ({
                 id: req.id,
                 method: req.method,
-                url: req.url,
+                url: loggableUrl(req.url),
               }),
               res: (res: { statusCode: number }) => ({
                 statusCode: res.statusCode,
