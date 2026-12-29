@@ -249,5 +249,7 @@
   "No se ha podido entrar": "Não foi possível entrar",
   "Pide otro código al técnico.": "Peça outro código ao técnico.",
   "Se ha perdido la conexión": "A conexão se perdeu",
-  "Comprueba tu conexión a internet y vuelve a entrar.": "Verifique a sua conexão com a internet e entre de novo."
+  "Comprueba tu conexión a internet y vuelve a entrar.": "Verifique a sua conexão com a internet e entre de novo.",
+  "Tienes una sesión abierta.": "Você tem uma sessão aberta.",
+  "Volver a la sesión {code}": "Voltar à sessão {code}"
 }

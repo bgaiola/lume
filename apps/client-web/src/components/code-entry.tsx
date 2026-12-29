@@ -4,12 +4,14 @@ import { ArrowRight } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 
 import { sessionPath } from '@/lib/env';
+import { interruptedSession } from '@/session/memory';
 
 /** For whoever has been told the code over the phone, or has lost the link. */
 export function CodeEntry(): JSX.Element {
   const [value, setValue] = useState('');
   const [wrong, setWrong] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  const [open] = useState(interruptedSession);
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
@@ -24,6 +26,14 @@ export function CodeEntry(): JSX.Element {
 
   return (
     <form onSubmit={submit} className="flex w-full flex-col gap-2" noValidate>
+      {open && (
+        <p className="interrupted">
+          {t('Tienes una sesión abierta.')}
+          <a className="action-primary" href={sessionPath(open)}>
+            {t('Volver a la sesión {code}', { code: open })}
+          </a>
+        </p>
+      )}
       <label htmlFor="session-code" className="text-sm font-semibold">
         {t('Código de sesión')}
       </label>
@@ -45,7 +55,7 @@ export function CodeEntry(): JSX.Element {
           aria-describedby={wrong ? 'session-code-error' : undefined}
           className="field flex-1 font-mono text-lg uppercase tracking-[.16em]"
         />
-        <button type="submit" className="action-primary">
+        <button type="submit" className={open ? 'action-secondary' : 'action-primary'}>
           {t('Entrar')}
           <ArrowRight size={17} aria-hidden />
         </button>

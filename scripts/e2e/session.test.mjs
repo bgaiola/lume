@@ -275,6 +275,29 @@ test('the customer can leave, come back and reload without asking for another co
   await s.close();
 });
 
+test('after turning the computer off and on, the session is one click away', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto' });
+  // The application opens again by itself, without the link that brought them.
+  await s.client.goto(`${stack.urls.client}/`);
+  await s.panel
+    .getByText(/Volviendo a conectar|Esperando|ha salido/)
+    .first()
+    .waitFor();
+  await s.client.getByText('Tienes una sesión abierta.').waitFor();
+  await s.client.getByRole('link', { name: `Volver a la sesión ${s.code}` }).click();
+  await s.client.getByText('Conectado con', { exact: false }).waitFor();
+  await say(s.client, s.panel, 'Ya ha arrancado');
+
+  // Once it is over there is nothing to go back to.
+  await s.panel.getByRole('button', { name: 'Finalizar' }).click();
+  await s.panel.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await s.client.getByText('La sesión ha terminado').waitFor();
+  await s.client.goto(`${stack.urls.client}/`);
+  await s.client.getByLabel('Código de sesión').waitFor();
+  assert.equal(await s.client.getByText('Tienes una sesión abierta.').count(), 0);
+  await s.close();
+});
+
 test('nobody else gets into a session in use', async () => {
   const s = await meet({ name: 'Ana Prieto' });
   const stranger = await customer(browser, stack);

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import { CustomerSession } from './customer-session';
 import { describeDevice, describeSelf, type Device } from './device';
 import { EndedScreen } from './ended-screen';
-import { rememberedSeat } from './memory';
+import { forgetSession, rememberedSeat } from './memory';
 import { Notice } from './notice';
 import { SessionScreen } from './session-screen';
 import { WelcomeScreen } from './welcome-screen';
@@ -72,6 +72,7 @@ export function Visit({
         if (canRetry(problem)) {
           setError(messageOf(problem));
         } else {
+          forgetSession(code);
           setFailure({ message: messageOf(problem), retry: false });
         }
         return null;
@@ -91,6 +92,7 @@ export function Visit({
           return;
         }
         if (found.status === 'ENDED' || found.status === 'CANCELLED') {
+          forgetSession(code);
           setFailure({
             message: t('Esta sesión ya ha terminado. Pide un código nuevo a tu técnico.'),
             retry: false,
@@ -106,6 +108,9 @@ export function Visit({
       })
       .catch((problem: unknown) => {
         if (wanted) {
+          if (!canRetry(problem)) {
+            forgetSession(code);
+          }
           setFailure({ message: messageOf(problem), retry: canRetry(problem) });
         }
       });

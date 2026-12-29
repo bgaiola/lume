@@ -24,12 +24,12 @@ function attempt<T>(action: () => T): T | null {
   }
 }
 
-function read(key: string): Seat | null {
+function read(key: string): (Seat & { at: number }) | null {
   const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Record<string, unknown> | null;
   return typeof saved?.token === 'string' &&
     typeof saved.at === 'number' &&
     Date.now() - saved.at < seatLifeMs
-    ? { token: saved.token, inside: saved.inside === true }
+    ? { token: saved.token, inside: saved.inside === true, at: saved.at }
     : null;
 }
 
@@ -45,7 +45,21 @@ export function rememberSeat(code: string, seat: Seat): void {
 }
 
 export const rememberedSeat = (code: string): Seat | null =>
-  attempt(() => read(seatPrefix + code));
+  attempt(() => {
+    const seat = read(seatPrefix + code);
+    return seat && { token: seat.token, inside: seat.inside };
+  });
+
+/** The session this device was in when it was turned off, or its window closed. */
+export const interruptedSession = (): string | null =>
+  attempt(() => {
+    const [last] = Object.keys(localStorage)
+      .filter((key) => key.startsWith(seatPrefix))
+      .map((key) => ({ code: key.slice(seatPrefix.length), seat: attempt(() => read(key)) }))
+      .filter(({ seat }) => seat?.inside)
+      .sort((a, b) => (b.seat?.at ?? 0) - (a.seat?.at ?? 0));
+    return last?.code ?? null;
+  });
 
 export function forgetSession(code: string): void {
   attempt(() => localStorage.removeItem(seatPrefix + code));

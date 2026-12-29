@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { chatMemory, forgetSession, rememberedSeat, rememberSeat } from '@/session/memory';
+import {
+  chatMemory,
+  forgetSession,
+  interruptedSession,
+  rememberedSeat,
+  rememberSeat,
+} from '@/session/memory';
 
 class FakeStorage {
   [key: string]: unknown;
@@ -51,11 +57,27 @@ describe('what this device remembers of a session', () => {
     expect(chatMemory('ABC23').load()).toBeNull();
   });
 
+  it('knows which session was interrupted, and not the ones that were left on purpose', () => {
+    expect(interruptedSession()).toBeNull();
+    rememberSeat('ABC23', { token: 'uno', inside: true });
+    vi.advanceTimersByTime(60_000);
+    rememberSeat('XYZ89', { token: 'dos', inside: true });
+    vi.advanceTimersByTime(60_000);
+    rememberSeat('QRS45', { token: 'tres', inside: false });
+    localStorage.setItem('lume-seat-TUV67', 'no es nada');
+    expect(interruptedSession()).toBe('XYZ89');
+    forgetSession('XYZ89');
+    expect(interruptedSession()).toBe('ABC23');
+    vi.advanceTimersByTime(6 * 60 * 60_000);
+    expect(interruptedSession()).toBeNull();
+  });
+
   it('works without a memory, as inside another page', () => {
     vi.stubGlobal('localStorage', undefined);
     vi.stubGlobal('sessionStorage', undefined);
     expect(() => rememberSeat('ABC23', { token: 'uno', inside: true })).not.toThrow();
     expect(rememberedSeat('ABC23')).toBeNull();
+    expect(interruptedSession()).toBeNull();
     expect(chatMemory('ABC23').load()).toBeNull();
   });
 
