@@ -260,6 +260,9 @@ impl Computer {
     }
     /// A window of another program that the window manager does not look after.
     fn notice(&self, place: Rect) -> Window {
+        self.notice_in(self.root, place, 1)
+    }
+    fn notice_in(&self, parent: Window, place: Rect, pid: u32) -> Window {
         let window = self.x.generate_id().unwrap();
         let look = CreateWindowAux::new()
             .background_pixel(0x20A020)
@@ -269,7 +272,7 @@ impl Computer {
             .create_window(
                 24,
                 window,
-                self.root,
+                parent,
                 place.x as i16,
                 place.y as i16,
                 place.width as u16,
@@ -280,16 +283,20 @@ impl Computer {
                 &look,
             )
             .unwrap();
-        self.belongs_to_another(window);
+        self.belongs_to(window, pid);
         self.x.map_window(window).unwrap();
         self.x.sync().unwrap();
         window
     }
     /// Pretends that a window is of another program.
     fn belongs_to_another(&self, window: Window) {
-        let pid = self.atom("_NET_WM_PID");
+        self.belongs_to(window, 1);
+    }
+    fn belongs_to(&self, window: Window, pid: u32) {
+        let owner = self.atom("_NET_WM_PID");
+        let (change, kind) = (PropMode::REPLACE, AtomEnum::CARDINAL);
         self.x
-            .change_property32(PropMode::REPLACE, window, pid, AtomEnum::CARDINAL, &[1])
+            .change_property32(change, window, owner, kind, &[pid])
             .unwrap();
     }
     fn focus(&self, window: Window) {
@@ -1040,9 +1047,10 @@ fn the_key_above_tab_is_of_the_desktop_whatever_is_written_on_it() {
     };
     let terminal = computer.terminal("60x10+40+60", "echo ready > $OUT; exec sleep 100");
     // Desktops ask for their combinations like this. The second key is the space bar, which this window
-    // manager already asked for with Alt alone.
-    let (shift, both) = (ModMask::SHIFT, ModMask::SHIFT | ModMask::M1);
-    for (key, modifiers) in [(49, ModMask::ANY), (65, shift), (65, both)] {
+    // manager already asked for with Alt alone. The last two write ` and ~ in France: some desktops look for
+    // the sign and not for the place.
+    let (shift, both, any) = (ModMask::SHIFT, ModMask::SHIFT | ModMask::M1, ModMask::ANY);
+    for (key, modifiers) in [(49, any), (65, shift), (65, both), (16, any), (11, any)] {
         let (root, mode) = (computer.root, GrabMode::ASYNC);
         let grab = computer.x.grab_key(false, root, modifiers, key, mode, mode);
         grab.unwrap().check().unwrap();
@@ -1052,7 +1060,7 @@ fn the_key_above_tab_is_of_the_desktop_whatever_is_written_on_it() {
     let technician = computer.control();
     let area = engine.shared_area().unwrap();
     let place = (area.x + 30, area.y + 30);
-    for (layout, signs) in [("us", "`~\u{A0}"), ("es", "ºª\u{A0}")] {
+    for (layout, signs) in [("us", "`~\u{A0}"), ("es", "ºª\u{A0}"), ("fr", "`~")] {
         let mut change = Command::new("setxkbmap");
         change.args([layout, "-option", "nbsp:level2"]);
         assert!(change.status().unwrap().success());
@@ -1105,72 +1113,95 @@ fn a_locker_that_tells_nobody_is_noticed() {
 }
 
 #[test]
-fn a_locker_is_noticed_without_knowing_its_process() {
+fn a_locker_is_noticed_by_its_name_or_for_having_none() {
     let Some(computer) = Computer::with_two_monitors() else {
         return;
     };
     computer.share_monitor("Pantalla 1");
     computer.picture(0);
-    // The window where a desktop with effects paints belongs to the server, and this one to a program that
-    // is known.
-    let version = computer.x.composite_query_version(0, 4).unwrap();
-    version.reply().unwrap();
-    let overlay = computer.x.composite_get_overlay_window(computer.root);
-    overlay.unwrap().reply().unwrap();
-    let cover = computer.notice(EVERYTHING);
-    thread::sleep(Duration::from_secs(1));
-    assert_ne!(computer.frame(0).kind, 3);
-    let (x, pid) = (&computer.x, computer.atom("_NET_WM_PID"));
-    let (class, name) = (AtomEnum::WM_CLASS, AtomEnum::WM_NAME);
-    for (property, kind, value) in [
-        (class.into(), AtomEnum::STRING, &b"i3lock\0i3lock\0"[..]),
-        (name.into(), AtomEnum::STRING, b"XSecureLock"),
-        // Higher than any that can exist: the program that opened it has finished.
-        (pid, AtomEnum::CARDINAL, &0x7FFF_FFF0u32.to_ne_bytes()),
+    let (x, root) = (&computer.x, computer.root);
+    x.composite_query_version(0, 4).unwrap().reply().unwrap();
+    // Desktops with effects paint in it. It is over all the others and in no list.
+    let overlay = x.composite_get_overlay_window(root).unwrap();
+    let overlay = overlay.reply().unwrap().overlay_win;
+    let whole = EVERYTHING;
+    let inside = |edge: u32| Rect {
+        x: edge as i32,
+        y: edge as i32,
+        width: whole.width - 2 * edge,
+        height: whole.height - 2 * edge,
+    };
+    // The second is higher than any that can exist: the program that opened it has finished.
+    let (known, gone) = (1, 0x7FFF_FFF0);
+    for (parent, place, pid, name, locks) in [
+        (root, whole, known, "", false),
+        (root, whole, known, "i3lock", true),
+        (root, whole, gone, "", true),
+        // Some leave an edge, so that desktops with effects go on painting.
+        (root, inside(2), known, "XSecureLock", true),
+        (root, inside(2), gone, "", false),
+        (root, inside(60), known, "i3lock", false),
+        (overlay, whole, known, "", false),
+        (overlay, whole, known, "xsecurelock", true),
+        (overlay, inside(2), known, "xsecurelock", true),
+        (overlay, whole, gone, "", true),
     ] {
-        let (format, length) = if property == pid {
-            (32, 1)
-        } else {
-            (8, value.len())
-        };
-        x.change_property(
-            PropMode::REPLACE,
-            cover,
-            property,
-            kind,
-            format,
-            length as u32,
-            value,
-        )
-        .unwrap();
-        x.sync().unwrap();
-        until("a pause", || computer.frame(0).kind == 3);
-        if property == pid {
-            computer.belongs_to_another(cover);
-        } else {
-            x.delete_property(cover, property).unwrap();
+        for property in [AtomEnum::WM_CLASS, AtomEnum::WM_NAME] {
+            let cover = computer.notice_in(parent, place, pid);
+            let kind = AtomEnum::STRING;
+            x.change_property8(PropMode::REPLACE, cover, property, kind, name.as_bytes())
+                .unwrap();
+            x.sync().unwrap();
+            if locks {
+                until(name, || computer.frame(0).kind == 3);
+            } else {
+                thread::sleep(Duration::from_millis(700));
+                assert_ne!(computer.frame(0).kind, 3, "{name} {place:?}");
+            }
+            x.destroy_window(cover).unwrap();
+            x.sync().unwrap();
+            computer.picture(0);
         }
-        x.sync().unwrap();
-        computer.picture(0);
     }
+    // The one of the desktop with effects is always there, and nobody could work if it counted.
+    let cover = computer.notice_in(overlay, whole, gone);
+    until("a pause", || computer.frame(0).kind == 3);
+    x.set_selection_owner(cover, computer.atom("_NET_WM_CM_S0"), x11rb::CURRENT_TIME)
+        .unwrap();
+    x.sync().unwrap();
+    computer.picture(0);
 }
 
 #[test]
-fn a_real_locker_is_noticed() {
-    let Some(computer) = Computer::with_two_monitors() else {
+fn real_lockers_are_noticed_and_a_compositor_is_not_one() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
         return;
     };
     computer.share_monitor("Pantalla 1");
-    computer.picture(0);
-    // Once it covers the screen it goes on in another process, and the one the server knows finishes.
-    let mut locker = Command::new("i3lock");
-    let mut locker = run(locker.process_group(0)).expect("i3lock is not installed");
-    let group = locker.id() as i32;
-    assert!(locker.wait().unwrap().success());
-    until("a pause", || computer.frame(0).kind == 3);
-    // SAFETY: only finishes what was started above.
-    unsafe { libc::kill(-group, libc::SIGKILL) };
-    computer.picture(0);
+    let mut effects = Command::new("picom");
+    effects.args(["--backend", "xrender", "--config", "/dev/null"]);
+    let effects = run(&mut effects).expect("picom is not installed");
+    computer.running.push(effects);
+    let effects = computer.atom("_NET_WM_CM_S0");
+    until("a desktop with effects", || {
+        let owner = computer.x.get_selection_owner(effects).unwrap();
+        owner.reply().unwrap().owner != 0
+    });
+    thread::sleep(Duration::from_secs(1));
+    assert_ne!(computer.frame(0).kind, 3);
+    for program in ["i3lock", "xsecurelock"] {
+        let mut locker = Command::new(program);
+        // Without the window it leaves below the desktop, only the one above.
+        locker.env("XSECURELOCK_COMPOSITE_OBSCURER", "0");
+        locker.stdout(Stdio::null()).process_group(0);
+        let mut locker = run(&mut locker).expect(program);
+        until(program, || computer.frame(0).kind == 3);
+        // i3lock is already another process. The one the server knows has finished.
+        // SAFETY: only finishes what was started above.
+        unsafe { libc::kill(-(locker.id() as i32), libc::SIGTERM) };
+        let _ = locker.wait();
+        computer.picture(0);
+    }
 }
 
 #[test]

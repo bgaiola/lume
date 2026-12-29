@@ -1,19 +1,21 @@
 //! A connection to the X server and what the rest needs to ask it.
 use crate::desktop::{Monitor, OpenWindow, Rect};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 use x11rb::{
     connection::Connection,
     errors::ReplyError,
     protocol::{
+        composite::ConnectionExt as _,
         randr::{ConnectionExt as _, Output},
         res::{ClientIdMask, ClientIdSpec, ConnectionExt as _},
-        xproto::{AtomEnum, ConnectionExt as _, GetGeometryReply, MapState, Screen, Window},
+        xproto::{Atom, AtomEnum, ConnectionExt as _, GetGeometryReply, MapState, Screen, Window},
     },
     rust_connection::RustConnection,
 };
 
 x11rb::atom_manager! {
     pub(super) Atoms: AtomsCookie {
+        CompositeClientOverlay,
         EDID,
         WM_STATE,
         _GTK_FRAME_EXTENTS,
@@ -38,9 +40,15 @@ pub(super) struct Link {
     pub x: RustConnection,
     pub screen: Screen,
     pub atoms: Atoms,
+    /// The selection that belongs to whoever paints the effects of the desktop.
+    effects: Atom,
+    /// It is always the same one while the server lives.
+    overlay: OnceLock<Window>,
     owner: u32,
 }
 
+/// What a locker may leave free around it, so that desktops with effects go on painting.
+const EDGE: i32 = 8;
 const LOCKERS: [&str; 7] = [
     "i3lock",
     "slock",
@@ -80,10 +88,19 @@ impl Link {
             .map_err(|_| GONE)?
             .reply()
             .map_err(|_| GONE)?;
+        let effects = format!("_NET_WM_CM_S{number}");
+        let effects = x
+            .intern_atom(false, effects.as_bytes())
+            .map_err(|_| GONE)?
+            .reply()
+            .map_err(|_| GONE)?
+            .atom;
         Ok(Self {
             x,
             screen,
             atoms,
+            effects,
+            overlay: OnceLock::new(),
             owner,
         })
     }
@@ -304,20 +321,23 @@ impl Link {
 
     /// Whether one of the programs that lock the session on their own, and tell nobody, covers a screen.
     pub fn has_locker(&self) -> Result<bool, String> {
-        let tree = self.x.query_tree(self.root()).map_err(|_| GONE)?;
-        let windows = tree.reply().map_err(|_| GONE)?.children;
-        // The one where desktops with effects paint is of the server itself.
-        let of_programs = !self.x.setup().resource_id_mask;
+        let own = self.children(self.root())?.into_iter();
+        let mut windows: Vec<_> = own.map(|window| (window, true)).collect();
+        if let Some(overlay) = self.overlay()? {
+            let inside = self.children(overlay)?.into_iter();
+            windows.extend(inside.map(|window| (window, false)));
+        }
         let mut asked = Vec::with_capacity(windows.len());
-        for window in windows.into_iter().filter(|id| id & of_programs != 0) {
+        for (window, managed) in windows {
             let attributes = self.x.get_window_attributes(window).map_err(|_| GONE)?;
             let place = self.x.get_geometry(window).map_err(|_| GONE)?;
-            asked.push((window, attributes, place));
+            asked.push((window, managed, attributes, place));
         }
         let screens = self.screens()?;
-        let covers_a_screen = |place: &GetGeometryReply| {
-            let (x, y) = (i32::from(place.x), i32::from(place.y));
-            let (right, bottom) = (x + i32::from(place.width), y + i32::from(place.height));
+        let covers_a_screen = |place: &GetGeometryReply, edge: i32| {
+            let (x, y) = (i32::from(place.x) - edge, i32::from(place.y) - edge);
+            let right = x + i32::from(place.width) + 2 * edge;
+            let bottom = y + i32::from(place.height) + 2 * edge;
             screens.iter().any(|(Monitor { bounds, .. }, _)| {
                 x <= bounds.x
                     && y <= bounds.y
@@ -325,29 +345,83 @@ impl Link {
                     && bottom >= bounds.y + bounds.height as i32
             })
         };
-        for (window, attributes, place) in asked {
+        for (window, managed, attributes, place) in asked {
             let attributes = unless_closed(attributes.reply())?;
             let place = unless_closed(place.reply())?;
-            let on_its_own = attributes
-                .is_some_and(|a| a.override_redirect && a.map_state == MapState::VIEWABLE);
-            if on_its_own && place.as_ref().is_some_and(covers_a_screen) && self.may_lock(window) {
+            let (Some(attributes), Some(place)) = (attributes, place) else {
+                continue;
+            };
+            // Lockers do not let the window manager look after them.
+            let on_its_own = attributes.override_redirect || !managed;
+            if attributes.map_state == MapState::VIEWABLE
+                && on_its_own
+                && covers_a_screen(&place, EDGE)
+                && (self.is_called_like_a_locker(window)
+                    || (covers_a_screen(&place, 0) && self.is_of_nobody(window)?))
+            {
                 return Ok(true);
             }
         }
         Ok(false)
     }
-    /// Whether a window that covers a screen calls itself like one of those programs, or nobody knows
-    /// whose it is. Being wrong only makes a pause.
-    fn may_lock(&self, window: Window) -> bool {
+    /// The window of the server where desktops with effects paint, over all the others. Some lockers open
+    /// theirs inside. It is in no list of windows, and asking for it covers the screen with it, so first
+    /// it has to be known that somebody uses it.
+    fn overlay(&self) -> Result<Option<Window>, String> {
+        if let Some(known) = self.overlay.get() {
+            return Ok(Some(*known));
+        }
+        let Some(programs) = quiet(self.x.res_query_clients()).map(|ask| ask.reply()) else {
+            return Err(GONE.into());
+        };
+        let programs = unless_closed(programs)?.map(|reply| reply.clients);
+        let mut asked = Vec::new();
+        for program in programs.unwrap_or_default() {
+            let ask = self.x.res_query_client_resources(program.resource_base);
+            asked.push(ask.map_err(|_| GONE)?);
+        }
+        let mut used = false;
+        for ask in asked {
+            let has = unless_closed(ask.reply())?.map(|reply| reply.types);
+            let mut has = has.into_iter().flatten();
+            used |= has.any(|kind| kind.resource_type == self.atoms.CompositeClientOverlay);
+        }
+        if !used {
+            return Ok(None);
+        }
+        let root = self.root();
+        let _ = self.x.composite_query_version(0, 4);
+        let ask = self.x.composite_get_overlay_window(root);
+        let found = unless_closed(ask.map_err(|_| GONE)?.reply())?.map(|reply| reply.overlay_win);
+        let _ = self.x.composite_release_overlay_window(root);
+        Ok(found.map(|window| *self.overlay.get_or_init(|| window)))
+    }
+    fn children(&self, window: Window) -> Result<Vec<Window>, String> {
+        let tree = self.x.query_tree(window).map_err(|_| GONE)?;
+        let tree = unless_closed(tree.reply())?;
+        Ok(tree.map(|tree| tree.children).unwrap_or_default())
+    }
+    fn is_called_like_a_locker(&self, window: Window) -> bool {
         let program = program(self.pid(window));
         let says = [AtomEnum::WM_CLASS, AtomEnum::WM_NAME].map(|property| {
             let text = self.text(window, property).unwrap_or_default();
             text.to_lowercase()
         });
         let mut names = says.iter().flat_map(|text| text.split('\0'));
-        program.is_empty()
-            || LOCKERS.iter().any(|locker| program.starts_with(locker))
+        LOCKERS.iter().any(|locker| program.starts_with(locker))
             || names.any(|name| LOCKERS.iter().any(|locker| name.starts_with(locker)))
+    }
+    /// Whether the program that opened it cannot be known. It is taken for a locker, since being wrong
+    /// only makes a pause, unless it is the one that paints the effects of the desktop: that one is always
+    /// there, and says who it is by owning a selection.
+    fn is_of_nobody(&self, window: Window) -> Result<bool, String> {
+        if !program(self.pid(window)).is_empty() {
+            return Ok(false);
+        }
+        let effects = self.x.get_selection_owner(self.effects).map_err(|_| GONE)?;
+        let effects = unless_closed(effects.reply())?.map_or(x11rb::NONE, |reply| reply.owner);
+        let of_programs = !self.x.setup().resource_id_mask;
+        Ok(effects == x11rb::NONE || effects & of_programs != window & of_programs)
     }
 
     pub fn monitors(&self) -> Result<Vec<Monitor>, String> {

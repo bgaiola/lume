@@ -17,8 +17,8 @@ impl Platform {
     };
 
     /// Whether the system would answer. `key` is what was asked for, and `stroke` the key of this keyboard
-    /// that writes it: systems look at which one it is, not at the sign that comes out. Without them, it
-    /// is about the modifiers alone.
+    /// that writes it: Windows and macOS look at which one it is, not at the sign that comes out. Without
+    /// them, it is about the modifiers alone.
     fn answers(self, key: Option<Key>, stroke: Option<Stroke>, modifiers: &[Modifier]) -> bool {
         let key = key.map(Key::unshifted);
         let is = |name: &str| matches!(key, Some(Key::Named(known)) if known == name);
@@ -39,7 +39,12 @@ impl Platform {
             Self::Linux => {
                 const ABOVE_TAB: u16 = 49;
                 const SPACE: u16 = 65;
-                let switches = is("Tab") || is("Escape") || function(1, 12);
+                // Some desktops look for the key that writes one of these, wherever it is.
+                let sign = matches!(
+                    key,
+                    Some(Key::Character('`' | '~' | 'º' | 'ª' | ' ' | '\u{A0}'))
+                );
+                let switches = is("Tab") || is("Escape") || function(1, 12) || sign;
                 meta || is("Meta")
                     || is("PrintScreen")
                     || (control && alt)
@@ -210,8 +215,14 @@ mod tests {
         let key = "Meta+`=50 Meta+~=50s Meta+<=50 Meta+>=50s Meta+º=10 Meta+ª=10s Meta+\\=10g \
             Meta+#=20s Meta+·=20s Meta+$=21s Meta+%=23s Meta+&=22s Meta+^=22s Meta+\u{A0}=49g";
         check(MacOs, key, true);
-        // The same signs, on another key.
-        check(Linux, "Alt+`=34g Alt+\\=51", false);
+        // The same signs, on another key. Some desktops of Linux ask for the key that writes them, wherever
+        // it is.
+        check(
+            Linux,
+            "Alt+`=34g Alt+~=11g Alt+º=49 Alt+ª=11 Alt+\u{A0}=66",
+            true,
+        );
+        check(Linux, "Alt+\\=51 Control+`=16g", false);
         check(Windows, "Alt+`=26 Alt+\\=43", false);
         check(MacOs, "Meta+<=43s Meta+`=33 Meta+$=30", false);
     }
