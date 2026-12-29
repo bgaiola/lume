@@ -48,8 +48,8 @@ jobs:
           dbus-daemon i3lock openbox picom x11-xkb-utils xclip xsecurelock xterm xvfb
       - run: cargo fmt --check ${{ matrix.packages }}
       - run: cargo clippy --locked --all-targets ${{ matrix.packages }} -- -D warnings
-      # Without a screen the tests would skip themselves.
-      - run: cargo test --locked ${{ matrix.packages }}
+      # Without a screen the tests would skip themselves. What is skipped for another reason says so at the end.
+      - run: cargo test --locked ${{ matrix.packages }} -- --show-output
         env:
           LUME_REQUIRE_DISPLAY: 1
       # In the log: pictures a second, processor and size.

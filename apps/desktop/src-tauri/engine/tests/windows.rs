@@ -30,8 +30,8 @@ use windows::{
         System::{
             LibraryLoader::{GetModuleHandleW, GetProcAddress},
             StationsAndDesktops::{
-                CloseDesktop, CreateDesktopW, OpenDesktopW, SwitchDesktop, DESKTOP_CONTROL_FLAGS,
-                DESKTOP_SWITCHDESKTOP, HDESK,
+                CloseDesktop, CreateDesktopExW, OpenDesktopW, SwitchDesktop, DESKTOP_CONTROL_FLAGS,
+                DESKTOP_CREATEWINDOW, DESKTOP_SWITCHDESKTOP, HDESK,
             },
             SystemServices::SE_GROUP_INTEGRITY,
             Threading::{
@@ -43,7 +43,8 @@ use windows::{
         UI::{
             HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
             Input::KeyboardAndMouse::{
-                GetAsyncKeyState, ReleaseCapture, SetCapture, SetFocus, SwapMouseButton,
+                GetAsyncKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, SwapMouseButton,
+                INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
                 VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU, VK_SHIFT,
             },
             WindowsAndMessaging::*,
@@ -280,6 +281,29 @@ fn screen() -> Rect {
     }
 }
 
+/// Windows only lets the program of the last click bring a window to the front.
+fn bring(window: HWND) {
+    // SAFETY: only moves windows of this program.
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE;
+        let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(window, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        let front = GetForegroundWindow();
+        let other = GetWindowThreadProcessId(front, None);
+        let own = GetCurrentThreadId();
+        let together = AttachThreadInput(own, other, true);
+        let _ = BringWindowToTop(window);
+        let _ = SetForegroundWindow(window);
+        if together.as_bool() {
+            let _ = AttachThreadInput(own, other, false);
+        }
+    }
+    until("a window in front", || {
+        // SAFETY: only a question.
+        unsafe { GetForegroundWindow() == window }
+    });
+}
+
 struct Computer {
     viewer: Viewer,
     board: Board,
@@ -310,31 +334,9 @@ impl Computer {
             screen,
             _alone: alone,
         };
-        computer.bring(computer.board.window());
+        bring(computer.board.window());
         computer.board.received();
         computer
-    }
-    /// Windows only lets the program of the last click bring a window to the front.
-    fn bring(&self, window: HWND) {
-        // SAFETY: only moves windows of this program.
-        unsafe {
-            let flags = SWP_NOMOVE | SWP_NOSIZE;
-            let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
-            let _ = SetWindowPos(window, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
-            let front = GetForegroundWindow();
-            let other = GetWindowThreadProcessId(front, None);
-            let own = GetCurrentThreadId();
-            let together = AttachThreadInput(own, other, true);
-            let _ = BringWindowToTop(window);
-            let _ = SetForegroundWindow(window);
-            if together.as_bool() {
-                let _ = AttachThreadInput(own, other, false);
-            }
-        }
-        until("a window in front", || {
-            // SAFETY: only a question.
-            unsafe { GetForegroundWindow() == window }
-        });
     }
     fn click(&self, x: i32, y: i32) -> ManualInput {
         click(self.screen, self.board.place(x, y))
@@ -520,7 +522,7 @@ fn dialogs_and_menus_answer_too() {
     technician.does(click(computer.screen, place));
     assert_eq!(asked.join().unwrap(), IDNO);
 
-    computer.bring(board.window());
+    bring(board.window());
     // SAFETY: to a window of this program.
     unsafe { PostMessageW(Some(board.window()), OPEN_MENU, WPARAM(0), LPARAM(0)) }.unwrap();
     // The second of two.
@@ -628,8 +630,8 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
     let mut changes = 0;
     for _ in 0..10 {
         // The last two that were used, which is what Alt and Tab go through.
-        computer.bring(board.window());
-        computer.bring(other.window());
+        bring(board.window());
+        bring(other.window());
         board.received();
         technician.presses("Tab", &[Modifier::Alt]);
         technician.presses("Enter", &[]);
@@ -689,13 +691,13 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
             height: 300,
         },
     );
-    computer.bring(other.window());
+    bring(other.window());
     until("a pause", || computer.frame(0).kind == 0);
     board.received();
     technician.does(click(area, place));
     technician.presses("s", &[Modifier::Control]);
     assert_eq!(board.received(), [""; 0]);
-    computer.bring(board.window());
+    bring(board.window());
     assert!(computer.picture(0).has(inside, RED));
     drop(other);
 
@@ -712,18 +714,22 @@ struct OtherDesktop {
     other: HDESK,
 }
 impl OtherDesktop {
-    /// What the question of an administrator does, with a desktop where there is nothing.
-    fn show() -> Self {
-        let access = DESKTOP_SWITCHDESKTOP;
+    /// Another desktop where there is nothing. Not every computer has room for one.
+    fn prepare() -> windows::core::Result<Self> {
+        let access = DESKTOP_SWITCHDESKTOP.0 | DESKTOP_CREATEWINDOW.0;
         let nothing = DESKTOP_CONTROL_FLAGS(0);
-        // SAFETY: `drop` goes back and closes both.
+        let (name, size) = (w!("LumeSecure"), 512);
+        // SAFETY: `drop` closes both.
         unsafe {
-            let own = OpenDesktopW(w!("Default"), nothing, false, access.0).unwrap();
-            let name = w!("LumeSecure");
-            let other = CreateDesktopW(name, None, None, nothing, access.0, None).unwrap();
-            SwitchDesktop(other).unwrap();
-            Self { own, other }
+            let other = CreateDesktopExW(name, None, None, nothing, access, None, size, None)?;
+            let own = OpenDesktopW(w!("Default"), nothing, false, access)?;
+            Ok(Self { own, other })
         }
+    }
+    /// What the question of an administrator does.
+    fn show(&self) {
+        // SAFETY: `drop` goes back.
+        unsafe { SwitchDesktop(self.other) }.unwrap();
     }
 }
 impl Drop for OtherDesktop {
@@ -743,12 +749,19 @@ fn the_secure_screen_only_makes_a_pause() {
         eprintln!("SKIPPED: Wine only pretends to change to another desktop");
         return;
     }
+    let other = match OtherDesktop::prepare() {
+        Ok(other) => other,
+        Err(why) => {
+            println!("SKIPPED: this computer has no room for another desktop. {why}");
+            return;
+        }
+    };
     let computer = Computer::start(NOBODY);
     computer.share_monitor("Pantalla 1");
     let technician = computer.control();
     technician.does(computer.down(40, 40, &[]));
     computer.board.received();
-    let other = OtherDesktop::show();
+    other.show();
     until("the secure screen", || computer.frame(0).kind == 3);
     technician.does(computer.click(80, 80));
     technician.does(computer.wheel(0, 1, &[]));
@@ -872,14 +885,49 @@ fn from_an_ordinary_program() {
     technician.does(go(screen, inside));
     assert_eq!(pointer(), inside);
 
-    // What was pressed somewhere else does not stay down because it was let go of there.
-    let free = (screen.width as i32 - 200, screen.height as i32 - 200);
-    if technician.act(&down(screen, free, &[])).is_ok() && is_down(VK_LBUTTON) {
-        technician.does(go(screen, inside));
-        let _ = technician.act(&up(screen, inside));
-        technician.does(go(screen, free));
-        until("the button up", || !is_down(VK_LBUTTON));
-    }
+    let beside = Rect {
+        x: 680,
+        y: 40,
+        width: 320,
+        height: 400,
+    };
+    let own = Board::open("Otra", beside);
+    bring(own.window());
+    let technician = viewer.technician();
+    let free = own.place(100, 100);
+    own.received();
+    technician.does(click(screen, free));
+    assert_eq!(own.received(), ["down", "up"]);
+    technician.does(go(screen, inside));
+    assert_eq!(pointer(), inside);
+    assert_eq!(technician.act(&click(screen, inside)), refused);
+
+    // The button stays down for everybody, because the system drops that too while the other is in front.
+    technician.does(down(screen, free, &[]));
+    bring(board);
+    assert_eq!(technician.act(&up(screen, free)), refused);
+    assert_eq!(technician.act(&click(screen, free)), refused);
+    own.received();
+    send_click();
+    assert_eq!(own.received(), [""; 0]);
+    bring(own.window());
+    until("the button up", || own.received().contains(&"up".into()));
+    assert!(!is_down(VK_LBUTTON));
+}
+/// Without asking whether it would arrive.
+fn send_click() {
+    let press = |what| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: what,
+                ..Default::default()
+            },
+        },
+    };
+    let click = [press(MOUSEEVENTF_LEFTDOWN), press(MOUSEEVENTF_LEFTUP)];
+    // SAFETY: the size is the one of each element.
+    unsafe { SendInput(&click, size_of::<INPUT>() as i32) };
 }
 
 /// Seconds of processor this program has used.
