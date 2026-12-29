@@ -1,0 +1,153 @@
+[
+  {
+    "command": "device_info",
+    "shell": true
+  },
+  {
+    "command": "share_windows"
+  },
+  {
+    "command": "share_displays"
+  },
+  {
+    "command": "begin_display_share",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "displayId": 7
+    }
+  },
+  {
+    "command": "share_frame",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "after": 0
+    }
+  },
+  {
+    "command": "grant_control",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "id": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "command": "manual_input",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "id": "22222222-2222-4222-8222-222222222222",
+      "generation": 1,
+      "event": {
+        "kind": "move",
+        "x": 0.5,
+        "y": 0.25
+      }
+    }
+  },
+  {
+    "command": "revoke_control",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111"
+    }
+  },
+  {
+    "command": "grant_clipboard",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "id": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "command": "clipboard_read",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "id": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "command": "clipboard_write",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "id": "22222222-2222-4222-8222-222222222222",
+      "text": "hola"
+    }
+  },
+  {
+    "command": "revoke_clipboard",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111"
+    }
+  },
+  {
+    "command": "switch_display",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "displayId": 8
+    }
+  },
+  {
+    "command": "end_share",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111"
+    }
+  },
+  {
+    "command": "begin_share",
+    "args": {
+      "session": "11111111-1111-4111-8111-111111111111",
+      "windowId": 7
+    }
+  },
+  {
+    "command": "sharing_window",
+    "args": {
+      "compact": true
+    },
+    "shell": true
+  },
+  {
+    "command": "restart_elevated",
+    "args": {
+      "code": "K7M2P"
+    },
+    "shell": true
+  },
+  {
+    "command": "open_external",
+    "args": {
+      "url": "https://lumeapp.es/ayuda"
+    },
+    "shell": true
+  },
+  {
+    "command": "file_begin",
+    "args": {
+      "name": "informe.pdf",
+      "size": 3
+    }
+  },
+  {
+    "command": "file_write",
+    "args": {
+      "token": 1
+    }
+  },
+  {
+    "command": "file_finish",
+    "args": {
+      "token": 1
+    }
+  },
+  {
+    "command": "file_cancel",
+    "args": {
+      "token": 1
+    }
+  },
+  {
+    "command": "file_reveal",
+    "args": {
+      "token": 1
+    },
+    "shell": true
+  }
+]

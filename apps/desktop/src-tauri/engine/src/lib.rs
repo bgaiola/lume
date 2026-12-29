@@ -10,6 +10,7 @@ mod desktop;
 mod downloads;
 mod links;
 mod picture;
+mod request;
 mod share;
 mod shortcuts;
 
@@ -26,6 +27,7 @@ mod tests;
 pub use action::{Button, ManualInput, Modifier};
 pub use desktop::Rect;
 pub use links::{code_in_arguments, code_in_link, may_open, session_code};
+pub use request::{Answer, Request};
 
 use clipboard::Clipboard;
 use desktop::{Desktop, Source};

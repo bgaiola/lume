@@ -1,6 +1,7 @@
 import { manualInput, namedKeys, safeFileName, type ManualInput } from '@lume/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import commands from '../../../desktop/src-tauri/engine/tests/commands.json';
 import names from '../../../desktop/src-tauri/engine/tests/file-names.json';
 import samples from '../../../desktop/src-tauri/engine/tests/manual-input.json';
 
@@ -594,6 +595,49 @@ describe('what the desktop engine understands', () => {
         }
       }
     }
+  });
+
+  it('includes each command the interface sends, with its arguments', async () => {
+    const session = '11111111-1111-4111-8111-111111111111';
+    const id = '22222222-2222-4222-8222-222222222222';
+    vi.stubGlobal('crypto', { randomUUID: () => session });
+    native.held.add('file_begin');
+    const lume = await load('electron');
+    await lume.deviceInfo();
+    await lume.shareWindows();
+    await lume.shareDisplays();
+    const share = await lume.openNativeShare({ kind: 'display', id: 7 });
+    await settle();
+    await answer(frame(PICTURE, 1, { jpeg: 'desk' }));
+    await share.allowControl(id);
+    await share.input(id, { kind: 'move', x: 0.5, y: 0.25 });
+    await share.revokeControl();
+    await share.allowClipboard(id);
+    await share.readClipboard(id);
+    await share.writeClipboard(id, 'hola');
+    await share.revokeClipboard();
+    await share.switchDisplay(8);
+    share.stop();
+    (await lume.openNativeShare({ kind: 'window', id: 7 })).stop();
+    await lume.setCompactWindow(true);
+    await lume.restartElevated('K7M2P');
+    await lume.openExternal('https://lumeapp.es/ayuda');
+    const opening = lume.openNativeFile('informe.pdf', 3);
+    native.last('file_begin').resolve(1);
+    const file = await opening;
+    await file.write(new Uint8Array(3));
+    await file.finish();
+    await file.cancel();
+    await file.reveal();
+
+    const sent = new Map<string, unknown>();
+    for (const { command, args } of native.calls) {
+      // The content of a file goes apart.
+      const { bytes: _, ...rest } = args;
+      sent.set(command, sent.get(command) ?? rest);
+    }
+    const known = commands.map(({ command, args }) => [command, args ?? {}]);
+    expect([...sent]).toEqual(known);
   });
 
   it('includes every key with a name', () => {

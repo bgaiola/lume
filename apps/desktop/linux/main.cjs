@@ -1,151 +1,216 @@
-const { app, BrowserWindow, ipcMain, net, protocol, session } = require('electron');
-const { spawn } = require('node:child_process');
-const { createInterface } = require('node:readline');
-const { resolve, sep, join } = require('node:path');
+// The customer application for Linux. The page is local and complete, so nothing that arrives from the
+// network can bring code. Everything that touches the computer is in the helper.
+const { app, BrowserWindow, ipcMain, net, protocol, screen, session, shell } = require('electron');
+const { join, resolve, sep } = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { Helper } = require('./helper.cjs');
+const connections = require('./origins.json');
 
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: 'lume',
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      stream: true,
-      corsEnabled: true,
-    },
-  },
-]);
 const start = 'lume://app/support/index.html';
-const actions = new Set([
-  'begin_share',
-  'end_share',
-  'share_frame',
+const web = join(__dirname, 'web');
+const policy = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "media-src 'self' blob:",
+  `connect-src 'self' ${connections.join(' ')}`,
+  "worker-src 'none'",
+  "object-src 'none'",
+  "frame-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ');
+
+const size = { width: 900, height: 720 };
+const smallest = { width: 480, height: 440 };
+/** While sharing: small, always visible and in a corner. */
+const compact = { width: 380, height: 560, margin: 16 };
+
+const helper = new Helper(join(process.resourcesPath, 'lume-window-helper'));
+/** What the page asks the helper. The rest of its commands are answered here. */
+const native = new Set([
   'share_windows',
+  'share_displays',
+  'begin_share',
+  'begin_display_share',
+  'share_frame',
+  'switch_display',
+  'end_share',
   'grant_control',
   'revoke_control',
   'manual_input',
+  'grant_clipboard',
+  'revoke_clipboard',
+  'clipboard_read',
+  'clipboard_write',
+  'file_begin',
+  'file_write',
+  'file_finish',
+  'file_cancel',
 ]);
 
-function windowBridge(win) {
-  let child;
-  const queue = [];
-  function close() {
-    child?.kill();
-    child = undefined;
-    queue.splice(0).forEach((job) => job.reject(new Error('Session ended')));
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'lume', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+
+async function serve({ method, url }) {
+  const { hostname, pathname } = new URL(url);
+  const path = resolve(web, `.${decodeURIComponent(pathname)}`);
+  if (method !== 'GET' || hostname !== 'app' || !path.startsWith(web + sep)) {
+    return new Response(null, { status: 404 });
   }
-  win.on('closed', close);
-  win.webContents.on('render-process-gone', close);
-  win.webContents.on('did-start-navigation', (_e, _url, sameDocument, mainFrame) => {
-    if (mainFrame && !sameDocument) close();
-  });
-  ipcMain.handle('lume:assistance', async (e, command, args) => {
-    const page = e.senderFrame;
-    if (
-      !page ||
-      page !== win.webContents.mainFrame ||
-      !actions.has(command) ||
-      page.url.split('?')[0] !== start ||
-      !args ||
-      typeof args !== 'object'
-    )
-      throw new Error('Local session required');
-    if (!child) {
-      const processChild = spawn(join(__dirname, 'lume-window-helper'), [String(process.pid)], {
-        stdio: ['pipe', 'pipe', 'ignore'],
-      });
-      child = processChild;
-      const lines = createInterface({ input: processChild.stdout });
-      processChild.on('exit', () => {
-        if (child === processChild) close();
-      });
-      processChild.on('error', () => {
-        if (child === processChild) close();
-      });
-      processChild.stdin.on('error', () => {
-        if (child === processChild) close();
-      });
-      lines.on('line', (line) => {
-        if (child !== processChild) return;
-        const next = queue.shift();
-        if (!next) return;
-        try {
-          const response = JSON.parse(line);
-          if ('Err' in response) throw new Error(response.Err);
-          next.resolve(
-            next.frame ? Uint8Array.from(Buffer.from(response.Ok, 'base64')).buffer : response.Ok,
-          );
-        } catch (error) {
-          next.reject(error);
-        }
-      });
-    }
-    if (queue.length > 20) throw new Error('Window busy');
-    const message = { ...args, command };
-    if (['begin_share', 'grant_control', 'manual_input'].includes(command))
-      message.focused = win.isFocused();
-    const line = JSON.stringify(message);
-    if (line.length > 1024) throw new Error('Invalid action');
-    return new Promise((resolve, reject) => {
-      queue.push({ resolve, reject, frame: command === 'share_frame' });
-      child.stdin.write(line + '\n');
-    });
+  const file = await net.fetch(pathToFileURL(path).href);
+  const type = file.headers.get('content-type') ?? 'application/octet-stream';
+  return new Response(file.body, {
+    headers: { 'Content-Type': type, 'Content-Security-Policy': policy },
   });
 }
 
-app.whenReady().then(() => {
-  const root = join(__dirname, 'web');
-  protocol.handle('lume', (request) => {
-    const u = new URL(request.url);
-    if (u.hostname !== 'app' || request.method !== 'GET')
-      return new Response(null, { status: 403 });
-    let path = resolve(root, '.' + decodeURIComponent(u.pathname));
-    if (path !== root && !path.startsWith(root + sep)) return new Response(null, { status: 403 });
-    if (u.pathname === '/' || !u.pathname.split('/').pop().includes('.'))
-      path = join(root, 'index.html');
-    return net.fetch(pathToFileURL(path).href);
-  });
+const isStart = (url) => url.split(/[?#]/)[0] === start;
+
+/** In the pixels of the screen, like the helper. */
+function area({ nativeOrigin, bounds, scaleFactor }) {
+  const { x, y } = nativeOrigin ?? bounds;
+  return [x, y, bounds.width * scaleFactor, bounds.height * scaleFactor];
+}
+const touches = ([ax, ay, aw, ah], [bx, by, bw, bh]) =>
+  ax < bx + bw - 1 && bx < ax + aw - 1 && ay < by + bh - 1 && by < ay + ah - 1;
+
+function openWindow(code) {
   const win = new BrowserWindow({
-    width: 900,
-    height: 720,
-    minWidth: 480,
+    ...size,
+    minWidth: smallest.width,
+    minHeight: smallest.height,
     title: 'Lume',
+    icon: join(process.resourcesPath, '..', 'icon.png'),
+    backgroundColor: '#f6f5f3',
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
       webSecurity: true,
+      // It keeps showing the screen while the person works in another window.
+      backgroundThrottling: false,
+      spellcheck: false,
     },
   });
+  const page = win.webContents;
   win.removeMenu();
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e, url) => {
-    if (new URL(url).origin !== new URL(start).origin || !url.startsWith('lume://app/'))
-      e.preventDefault();
+  page.setWindowOpenHandler(() => ({ action: 'deny' }));
+  page.on('will-navigate', (event) => {
+    if (!isStart(event.url)) event.preventDefault();
   });
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
-    callback(false),
-  );
-  // Local files supply the complete UI. Remote responses cannot introduce scripts.
-  session.defaultSession.webRequest.onHeadersReceived(
-    { urls: ['lume://app/*'] },
-    (details, callback) => {
-      const connections = require('./origins.json');
-      callback({
-        responseHeaders: {
-          ...details.responseHeaders,
-          'Content-Security-Policy': [
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' " +
-              connections.join(' ') +
-              "; object-src 'none'; frame-src 'none'; base-uri 'self'",
-          ],
-        },
-      });
+
+  // Whatever was shared belonged to the page that is leaving.
+  const stop = () => void helper.own({ command: 'stop' }).catch(() => undefined);
+  page.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) stop();
+  });
+  page.on('render-process-gone', (_event, { reason }) => {
+    stop();
+    if (reason !== 'clean-exit') setTimeout(() => win.isDestroyed() || open(), 1_000);
+  });
+
+  let before;
+  async function shrink() {
+    const shared = await helper.own({ command: 'shared_area' });
+    const here = screen.getDisplayMatching(win.getBounds());
+    const hidden = [here, ...screen.getAllDisplays()].find(
+      (display) => !shared || !touches(area(display), shared),
+    );
+    const { x, y, width, height } = (hidden ?? here).workArea;
+    before ??= { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
+    win.unmaximize();
+    win.setMinimumSize(compact.width - 40, compact.height - 100);
+    win.setAlwaysOnTop(true);
+    win.setBounds({
+      x: x + width - compact.width - compact.margin,
+      y: y + height - compact.height - compact.margin,
+      width: compact.width,
+      height: compact.height,
+    });
+  }
+  function restore() {
+    if (!before) return;
+    win.setAlwaysOnTop(false);
+    win.setMinimumSize(smallest.width, smallest.height);
+    win.setBounds(before.bounds);
+    if (before.maximized) win.maximize();
+    before = undefined;
+  }
+
+  const own = {
+    device_info: () => ({ platform: 'linux', version: app.getVersion(), elevated: false }),
+    sharing_window: (args) => (args.compact === true ? shrink() : restore()),
+    restart_elevated: () => Promise.reject(new Error('Not available on this system')),
+    open_external: async ({ url }) => {
+      await helper.own({ command: 'may_open', url });
+      await shell.openExternal(url);
     },
+    file_reveal: async ({ token }) => {
+      shell.showItemInFolder(await helper.own({ command: 'file_path', token }));
+    },
+  };
+  ipcMain.handle('lume:assistance', (event, command, given) => {
+    const frame = event.senderFrame;
+    if (!frame || frame !== page.mainFrame || !isStart(frame.url)) {
+      throw new Error('Open the customer application');
+    }
+    const { bytes, ...args } = Object(given);
+    if (Object.hasOwn(own, command)) return own[command](args);
+    if (!native.has(command)) throw new Error('Unknown action');
+    return helper.page({ ...args, command }, win.isFocused(), bytes);
+  });
+
+  function open(code) {
+    void win.loadURL(code ? `${start}?code=${code}` : start);
+  }
+  open(code);
+  return {
+    show(code) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      if (!code) return;
+      if (isStart(page.getURL()) && !page.isLoading()) page.send('lume:open-code', code);
+      else open(code);
+    },
+  };
+}
+
+/** The microphone, for the voice call, and nothing else. */
+function limitPermissions({ defaultSession }) {
+  const local = (address) => address.startsWith('lume://app/');
+  defaultSession.setPermissionRequestHandler((_page, permission, answer, details) => {
+    const only = details.mediaTypes?.every((type) => type === 'audio') ?? false;
+    const ours = details.isMainFrame && local(details.requestingUrl);
+    answer(permission === 'media' && only && ours);
+  });
+  defaultSession.setPermissionCheckHandler(
+    (_page, permission, origin, details) =>
+      permission === 'media' && details.mediaType === 'audio' && local(`${origin}/`),
   );
-  windowBridge(win);
-  void win.loadURL(start);
-});
+}
+
+async function run() {
+  protocol.handle('lume', serve);
+  limitPermissions(session);
+  // Chromium would download a dictionary, although no page uses it.
+  session.defaultSession.setSpellCheckerLanguages([]);
+  session.defaultSession.setSpellCheckerEnabled(false);
+  const code = (argv) => helper.own({ command: 'code_in', arguments: argv.slice(1) });
+  const window = openWindow(await code(process.argv).catch(() => undefined));
+  app.on('second-instance', async (_event, argv) => {
+    window.show(await code(argv).catch(() => undefined));
+  });
+}
+
 app.on('window-all-closed', () => app.quit());
+if (app.requestSingleInstanceLock()) {
+  void app.whenReady().then(run);
+} else {
+  app.quit();
+}

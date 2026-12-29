@@ -13,6 +13,7 @@ dirs = "6"
 fast_image_resize = "6.2"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
@@ -21,4 +22,3 @@ x11rb = { version = "0.13", features = ["composite", "damage", "randr", "res", "
 
 [dev-dependencies]
 jpeg-decoder = { version = "0.3", default-features = false }
-serde_json = "1"
