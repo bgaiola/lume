@@ -1,9 +1,8 @@
-import { emailSchema, type RequestMagicLinkRequest, type SignInResponse } from '@lume/protocol';
+import { emailSchema, type RequestMagicLinkRequest, type SignInResponse, z } from '@lume/protocol';
 import { language, LanguageChoice, rich, t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
 import { createRoute, redirect, useRouterState, useSearch } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
-import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
 

@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 import {
   cuidSchema,
   emailSchema,
@@ -9,6 +7,7 @@ import {
   planSchema,
   slugSchema,
 } from './common';
+import { z } from './zod';
 
 export const organizationSchema = z.object({
   id: cuidSchema,

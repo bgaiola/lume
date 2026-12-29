@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 import {
   cuidSchema,
   emailSchema,
@@ -7,6 +5,7 @@ import {
   languageSchema,
   organizationRoleSchema,
 } from './common';
+import { z } from './zod';
 
 /* -------------------------------------------------------------------------- */
 /*  Magic link                                                                 */

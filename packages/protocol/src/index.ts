@@ -7,3 +7,4 @@ export * from './signaling';
 export * from './assistance';
 export * from './files';
 export * from './connect';
+export * from './zod';

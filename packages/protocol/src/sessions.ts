@@ -1,6 +1,5 @@
-import { z } from 'zod';
-
 import { cuidSchema, emailSchema, isoDateStringSchema, sessionCodeSchema } from './common';
+import { z } from './zod';
 
 /* -------------------------------------------------------------------------- */
 /*  Enums                                                                      */

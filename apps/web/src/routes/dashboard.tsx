@@ -3,6 +3,7 @@ import {
   type ListSessionsResponse,
   type Session,
   type SessionStatsResponse,
+  z,
 } from '@lume/protocol';
 import { formatDate, t } from '@lume/ui';
 import {
@@ -14,7 +15,6 @@ import {
 import { createRoute, Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ArrowRight } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
 

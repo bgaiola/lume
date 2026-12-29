@@ -1,8 +1,7 @@
-import { type SignInResponse } from '@lume/protocol';
+import { type SignInResponse, z } from '@lume/protocol';
 import { t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
 import { createRoute, Link, useRouter, useSearch } from '@tanstack/react-router';
-import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
 

@@ -1,6 +1,5 @@
-import { z } from 'zod';
-
 import { cuidSchema, sessionCodeSchema } from './common';
+import { z } from './zod';
 
 /**
  * Wire-level contracts for the Socket.io signaling service.

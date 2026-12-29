@@ -1,7 +1,6 @@
-import { z } from 'zod';
-
 import { cuidSchema, emailSchema, isoDateStringSchema, sessionCodeSchema } from './common';
 import { sessionOutcomeSchema, sessionStatusSchema } from './sessions';
+import { z } from './zod';
 
 /**
  * Opening Lume from another program.

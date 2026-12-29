@@ -1,5 +1,6 @@
 import { SESSION_CODE_LENGTH, SESSION_CODE_REGEX } from '@lume/shared';
-import { z } from 'zod';
+
+import { z } from './zod';
 
 /** A Prisma cuid string. Length is 25 in practice, but Prisma reserves 30. */
 export const cuidSchema = z
