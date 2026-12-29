@@ -50,7 +50,9 @@ jobs:
       - &install
         run: pnpm install --frozen-lockfile && pnpm --filter @lume/api exec prisma generate
       - run: pnpm format:check
-      - run: pnpm exec turbo run build typecheck lint test
+      # The application is built, and its engine tried, in a workflow of their own.
+      - run: pnpm exec turbo run build --filter='!@lume/desktop'
+      - run: pnpm exec turbo run typecheck lint test
       - run: node --test scripts/ci/*.test.mjs infrastructure/docker/*.test.mjs
 
   browser:
