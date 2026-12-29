@@ -1,5 +1,6 @@
-# Tries the desktop application on the systems it is for. The tests share the screen of the machine, take
-# its mouse and its keyboard, and read back what arrived.
+# Tries the desktop application on the systems it is for: first what shares the screen of the machine and takes
+# its mouse and its keyboard, reading back what arrived, and then the whole application, installed as anybody
+# would do it.
 name: desktop-check
 
 on:
@@ -7,6 +8,9 @@ on:
     branches: [main, 'feat/**']
     paths: &paths
       - 'apps/desktop/**'
+      - 'apps/client-web/src/lib/desktop-share.ts'
+      - 'scripts/desktop*'
+      - 'scripts/desktop/**'
       - '.github/workflows/desktop-check.yml'
   pull_request:
     paths: *paths
@@ -28,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: linux, runner: ubuntu-24.04, packages: -p lume-engine -p lume-window-helper }
+          - { system: linux, runner: ubuntu-24.04, packages: --workspace }
           - { system: windows, runner: windows-latest, packages: -p lume-engine }
           - { system: macos 15, runner: macos-15, packages: -p lume-engine }
           - { system: macos 26, runner: macos-26, packages: -p lume-engine }
@@ -38,10 +42,14 @@ jobs:
         shell: bash
         working-directory: apps/desktop/src-tauri
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The version that rust-toolchain.toml says.
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - &rust
+        run: rustup toolchain install
+        working-directory: apps/desktop/src-tauri
+      - &cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop/src-tauri
       - name: A screen, and programs to look at and to control
@@ -49,21 +57,124 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install --yes --no-install-recommends
           dbus-daemon i3lock openbox picom x11-xkb-utils xclip xsecurelock xterm xvfb
-      - run: cargo fmt --check ${{ matrix.packages }}
+      - run: cargo fmt --check --all
       - run: cargo clippy --locked --all-targets ${{ matrix.packages }} -- -D warnings
       # Without a screen the tests would skip themselves. What is skipped for another reason says so at the end.
       - run: cargo test --locked ${{ matrix.packages }} -- --show-output
         env:
           LUME_REQUIRE_DISPLAY: 1
           LUME_TEST_PICTURES: ${{ runner.temp }}/pictures
-      - name: What the screen showed when something failed
+      - name: The pipe between the window and its helper, with the real one
+        if: matrix.system == 'linux'
+        run: LUME_HELPER="$PWD/target/debug/lume-window-helper" xvfb-run --auto-servernum node --test '../linux/*.test.cjs'
+      - &pictures
+        name: What the screen showed when something failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pictures (${{ matrix.system }})
+          name: pictures (${{ github.job }}, ${{ matrix.system }})
           path: ${{ runner.temp }}/pictures
           retention-days: 3
           if-no-files-found: ignore
       # In the log: pictures a second, processor and size.
       - if: github.event_name == 'workflow_dispatch'
         run: cargo test --locked --release -p lume-engine -- --ignored --exact --nocapture measure
+
+  # Installed with a page inside that tries the window it is in. See apps/desktop/test.
+  application:
+    name: application (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runner: ubuntu-24.04 }
+          - { system: windows, runner: windows-latest }
+          - { system: macos 15, runner: macos-15 }
+          - { system: macos 26, runner: macos-26 }
+          - { system: macos 27, runner: xcode-27 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      LUME_TEST_PICTURES: ${{ github.workspace }}/pictures
+    steps:
+      - *checkout
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - *rust
+      - *cache
+      - run: pnpm install --frozen-lockfile
+      - run: node --test 'scripts/desktop/*.test.mjs' 'apps/desktop/linux/*.test.cjs'
+
+      - name: Build it
+        if: runner.os != 'Linux'
+        run: pnpm --filter @lume/desktop bundle --config test/tauri.conf.json
+      - name: Build it
+        if: runner.os == 'Linux'
+        run: |
+          pnpm --filter @lume/client-web exec vite build --config ../desktop/test/page/vite.config.mjs
+          bash apps/desktop/linux/package.sh
+      - if: runner.os != 'Linux'
+        run: cargo clippy --locked --all-targets -p lume-desktop -- -D warnings && cargo test --locked -p lume-desktop
+        working-directory: apps/desktop/src-tauri
+
+      - name: Install it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $package = Get-Item apps/desktop/src-tauri/target/release/bundle/msi/Lume_*_x64_es-ES.msi
+          $log = "$env:RUNNER_TEMP\install.log"
+          $done = Start-Process msiexec -Wait -PassThru -ArgumentList '/i', $package.FullName, '/qn', '/l*v', $log
+          if ($done.ExitCode) { Get-Content $log -Tail 60; exit $done.ExitCode }
+          Get-ChildItem "$env:ProgramFiles\Lume"
+          Get-ItemProperty HKLM:\Software\Classes\lume\shell\open\command
+          "LUME_APPLICATION=$env:ProgramFiles\Lume\lume-desktop.exe" >> $env:GITHUB_ENV
+      - name: Install it
+        if: runner.os == 'macOS'
+        run: |
+          mkdir image
+          hdiutil attach -nobrowse -readonly -mountpoint image apps/desktop/src-tauri/target/release/bundle/dmg/Lume_*_aarch64.dmg
+          ls -la image image/Lume.app/Contents/*
+          ditto image/Lume.app /Applications/Lume.app
+          hdiutil detach image
+          codesign --verify --deep --strict --verbose=2 /Applications/Lume.app
+          codesign --display --verbose=2 --entitlements - /Applications/Lume.app
+          plutil -p /Applications/Lume.app/Contents/Info.plist
+          # From now on the links are for it. Otherwise it would be when the system gets round to it.
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Lume.app
+          echo 'LUME_APPLICATION=/Applications/Lume.app/Contents/MacOS/lume-desktop' >> "$GITHUB_ENV"
+      - name: Install it
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes imagemagick openbox wmctrl xterm xvfb \
+            ./apps/desktop/src-tauri/target/release/bundle/deb/Lume_*_amd64.deb
+          echo 'LUME_APPLICATION=/opt/lume/lume' >> "$GITHUB_ENV"
+
+      - name: Try it
+        if: runner.os != 'Linux'
+        run: node --test --test-reporter=spec apps/desktop/test/window.test.mjs
+      - name: Try it
+        if: runner.os == 'Linux'
+        run: >-
+          xvfb-run --auto-servernum --server-args='-screen 0 1600x900x24' dbus-run-session --
+          bash -c 'openbox & xterm & sleep 2; node --test --test-reporter=spec apps/desktop/test/window.test.mjs'
+        env:
+          LANG: es_ES.UTF-8
+      - *pictures
+
+      - name: What needs a computer without Lume, and leaves it as it was
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Windows does not bring this library, and the installer does not either.
+          if (Select-String -Quiet -Encoding ascii vcruntime140 "$env:ProgramFiles\Lume\lume-desktop.exe") { exit 1 }
+          $package = Get-Item apps/desktop/src-tauri/target/release/bundle/msi/Lume_*_x64_es-ES.msi
+          $done = Start-Process msiexec -Wait -PassThru -ArgumentList '/x', $package.FullName, '/qn'
+          if ($done.ExitCode) { exit $done.ExitCode }
+          if ((Test-Path "$env:ProgramFiles\Lume") -or (Test-Path HKLM:\Software\Classes\lume)) { exit 1 }
