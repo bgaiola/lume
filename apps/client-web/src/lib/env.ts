@@ -10,11 +10,13 @@ function readVar(key: string, fallback: string): string {
 }
 
 export const env: AppEnv = {
-  apiUrl: readVar('VITE_CLIENT_API_URL', 'http://localhost:3000'),
+  apiUrl: readVar(
+    'VITE_CLIENT_API_URL',
+    import.meta.env.PROD ? 'https://api.lumeapp.es' : 'http://localhost:3000',
+  ),
 };
 
 /** Where a code is written. */
 export const homePath = isDesktop ? window.location.pathname : '/';
 /** Where a session is opened. */
-export const sessionPath = (code: string): string =>
-  isDesktop ? `?code=${code}` : `/${code}`;
+export const sessionPath = (code: string): string => (isDesktop ? `?code=${code}` : `/${code}`);

@@ -1,0 +1,92 @@
+# How Lume works
+
+## The parts
+
+```
+  technician                                                      customer
+  apps/web  <================ WebRTC, encrypted ================>  apps/client-web
+      |        picture, voice, permissions, chat, files                |     \
+      |                                                                |      engine (in the application)
+      |  HTTPS                                                  HTTPS  |
+      +---------------------> apps/api <-------------------------------+
+      |                          |  ^                                  |
+      |  WebSocket               v  | who came, who left   WebSocket   |
+      +----------------> services/signaling <--------------------------+
+```
+
+The API decides who may enter and keeps the history. Signaling introduces the two sides, remembers their seats and tells each one whether the other is there. After that they talk directly. When two networks do not let them, a relay (Cloudflare TURN, or coturn at home) carries what it cannot read.
+
+## A session
+
+1. The technician asks the API for a session. It answers with a code, a link and a `session-host` token. The code can be used for 15 minutes.
+2. The customer opens the link and sees who is going to help them. When they accept, the API gives them a `session-join` token. The first customer keeps the seat: their browser stores a secret, and nobody else can use the code while the session lasts.
+3. Both go to signaling with their token. The customer always makes the WebRTC offer.
+4. The first time both are in, signaling tells the API and the session becomes active. It lasts at most four hours.
+5. If somebody disappears, their seat waits for 90 seconds as "away" and the session goes on without them. A session with nobody in it closes after 10 minutes.
+6. Either the technician ends it, or both leave, or the time runs out. The API writes the end once, tells signaling, and signaling closes both sides.
+
+The room remembers what happened (`EventJournal` in the technician's browser, sent to `POST /v1/sessions/:key/events`) and the API adds what it knows. An event is never changed: a trigger in the database refuses it.
+
+### Tokens
+
+| Token                                                               | Who                                                   | For                                                       |
+| ------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------- |
+| access (8 h) and a cookie to renew it (30 days unused, 180 at most) | whoever signed in                                     | the panel. Each sign-in can be closed from another device |
+| `session-host`                                                      | the technician                                        | the room of one session                                   |
+| `session-technician`                                                | a technician who came with a link from other software | that session and nothing else                             |
+| `session-join`                                                      | the customer                                          | their seat                                                |
+| `session-feedback`                                                  | the customer                                          | the rating, also after the end                            |
+| `lume_...` key                                                      | another program                                       | `/v1/connect`, for one company                            |
+
+## The connection
+
+`packages/webrtc` has no screens. `LumeHost` is the technician, `LumeClient` the customer. Both rest on `SignalingLink`, which looks after the socket, and `PeerSession`, which looks after one `RTCPeerConnection`.
+
+- A cut is never the end. The link comes back by itself, checks that the server still knows it, and the customer makes a new offer. Each connection carries a `visit`, so a late message from the previous one is ignored.
+- Only an explicit reason ends a session: `user`, `ended`, `expired`, `host-left`, `replaced`, `busy`, `refused`.
+- Two data channels: `lume.assistance.v1` for permissions, chat and actions, `lume.files.v1` for files, so a large file does not delay a click.
+- The picture adapts its bitrate to the losses and the delay that the other side reports.
+
+## Permissions
+
+`CustomerDesk` is the one that counts. `TechnicianDesk` only asks.
+
+- Each permission has its own question and its own name (`id`). An answer is for that one, and is used once.
+- Control, capture, recording, clipboard and another monitor are separate.
+- All of them end when the customer withdraws them, stops showing, shows something else or loses the connection. After a cut they are asked for again.
+- While a question waits, the technician's actions go nowhere. Only the customer can answer.
+- A question cannot be answered in its first instant, so nobody says yes to something that has just appeared under their finger.
+- Actions that arrive late are dropped, except letting go of a button.
+- The engine checks the permission again on the customer's computer, and never acts on Lume's own windows.
+
+## Files
+
+`FileExchange` on both sides. Nothing is written until the other person accepts. In the browser, pieces go to disk as they arrive where the browser allows it. In the application, the engine writes them to the downloads folder under a safe name, marked as coming from the internet. Up to 1 GiB each. An unfinished file is deleted.
+
+## Recording and captures
+
+They are made in the technician's browser and stay on their computer. The recording is written to disk as it is made, so closing the window loses nothing. MP4 does not admit a change of size, so when the monitor changes it goes on in a second file.
+
+## The application
+
+The same customer pages, inside a window that can do more. `apps/client-web/src/lib/desktop-share.ts` is the only bridge: it lists monitors and windows, takes their pictures, delivers actions, files and clipboard. On the other side, `apps/desktop/src-tauri/engine` is one Rust library with three systems behind the same `Desktop` trait. Tauri carries it in Windows and macOS. Linux uses Electron, because the system browser there has no WebRTC, with the engine as a process of its own. Details in [its own page](../apps/desktop/README.md).
+
+## Versions that meet
+
+The panel is always today's. The application may be from last year. So:
+
+- Unknown messages and fields are ignored on both sides.
+- Each side says what it understands (`features` in `ready` and `hello`). Whatever is new is only sent to somebody who announced it.
+- An application from before (0.3) announces nothing: it gets the first kinds of action, no chat and no files, and the room says so.
+- `packages/webrtc/test/desks.test.ts` and `apps/api/test/compatibility.test.cjs` speak like an old version.
+- The addresses of `/v1/downloads/desktop/:platform`, `lumeapp.es/<code>` and `app.lumeapp.es/session/new` are used by other software and do not change.
+
+## Companies
+
+A person belongs to one company at most, as owner, administrator or support. Support sees the sessions of the company and its own; the other two also look after people and keys. Every query on sessions goes through `visibleTo(user)`. Entering a company takes an invitation accepted by hand. Leaving, or being removed, closes every sign-in.
+
+What is kept and for how long is in the privacy page (`apps/client-web/src/legal/privacidad.ts`), and tests compare that text with the retention job and with the backup.
+
+## Languages
+
+Spanish is the source and the key: `t('Escribe a {peer}', { peer })`. `src/texts/pt.json` and `en.json` have the rest. `scripts/ci/texts.test.mjs` reads the code and fails if a sentence has no translation, if a gap is missing or if one is no longer used. The public page is in Spanish unless its address says `?lang=pt` or `?lang=en`. A session opens in the language of the browser. The legal texts are only in Spanish.

@@ -7,7 +7,6 @@
 
 interface AppEnv {
   apiUrl: string;
-  signalingUrl: string;
   clientPublicUrl: string;
 }
 
@@ -16,11 +15,12 @@ function readVar(key: string, fallback: string): string {
   return value && value.length > 0 ? value : fallback;
 }
 
+const live = import.meta.env.PROD;
+
 export const env: AppEnv = {
-  apiUrl: readVar('VITE_API_URL', 'http://localhost:3000'),
-  signalingUrl: readVar('VITE_SIGNALING_URL', 'ws://localhost:3001'),
+  apiUrl: readVar('VITE_API_URL', live ? 'https://api.lumeapp.es' : 'http://localhost:3000'),
   clientPublicUrl: readVar(
     'VITE_CLIENT_PUBLIC_URL',
-    import.meta.env.PROD ? 'https://lumeapp.es' : 'http://localhost:5174',
+    live ? 'https://lumeapp.es' : 'http://localhost:5174',
   ),
 };

@@ -47,10 +47,8 @@ export async function buildApps() {
     RENDER: 'true',
     RENDER_GIT_COMMIT: 'e2e',
     VITE_API_URL: placeholder.api,
-    VITE_SIGNALING_URL: placeholder.signaling,
     VITE_CLIENT_PUBLIC_URL: placeholder.client,
     VITE_CLIENT_API_URL: placeholder.api,
-    VITE_CLIENT_SIGNALING_URL: placeholder.signaling,
   };
   const services = ['@lume/signaling...', '@lume/webrtc...'];
   if (!process.env.LUME_E2E_API_DIR) services.push('@lume/api...');

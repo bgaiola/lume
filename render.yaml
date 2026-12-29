@@ -22,9 +22,7 @@ services:
       - key: NODE_VERSION
         value: '22'
       - key: VITE_API_URL
-        sync: false
-      - key: VITE_SIGNALING_URL
-        sync: false
+        value: https://api.lumeapp.es
     routes:
       # Single-page app: every unknown path is handled by the router.
       - type: rewrite
@@ -70,9 +68,7 @@ services:
       - key: NODE_VERSION
         value: '22'
       - key: VITE_CLIENT_API_URL
-        sync: false
-      - key: VITE_CLIENT_SIGNALING_URL
-        sync: false
+        value: https://api.lumeapp.es
     routes:
       # `/<code>` and the legal pages are client-side routes, so everything
       # that is not a real file has to reach index.html.
