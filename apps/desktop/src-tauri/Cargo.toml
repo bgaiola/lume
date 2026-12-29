@@ -3,55 +3,50 @@
 version = "0.4.0"
 authors = ["Ardis Software, S.L."]
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.92"
 
 [workspace]
 members = ["engine", "linux-helper"]
-default-members = ["."]
 resolver = "2"
 
 [package]
 name = "lume-desktop"
-default-run = "lume-desktop"
-description = "Lume attended remote support for Windows and macOS"
+description = "The window of Lume for Windows and macOS. The one for Linux is in apps/desktop/linux."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 
-[lib]
-name = "lume_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
-
 [build-dependencies]
-cc = "1"
-tauri-build = { version = "2", features = [] }
+tauri-build = "2.8"
 
 [dependencies]
-tauri = { version = "2", features = [] }
-serde = { version = "1", features = ["derive"] }
-thiserror = "2"
-# Cross-platform screen capture. xcap selects ScreenCaptureKit (macOS),
-# Direct3D 11 / DXGI (Windows) and X11/PipeWire (Linux) under one API.
-xcap = "0.6"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-# Cross-platform input simulation. enigo wraps CGEvent (macOS), SendInput
-# (Windows), and X11 / Wayland (Linux). Phase 2 Block 3 adds the input
-# Tauri commands; the actual wiring of WebRTC -> input events ships in
-# a later integration block.
-enigo = "0.5"
+lume-engine = { path = "engine" }
+serde_json = "1"
 
-# macOS-specific deps for the Accessibility permission probe live
-# alongside the AXIsProcessTrustedWithOptions FFI call we make directly
-# in src/input/platform.rs (Block 3). No safe-binding crate is needed:
-# we link the symbol from the system framework via cargo:rustc-link-lib.
-
-[target.'cfg(target_os = "macos")'.dependencies]
-# (intentionally empty for now)
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# Without `dynamic-acl`: the permissions of the page are the ones it was built with.
+tauri = { version = "2.13", default-features = false, features = ["common-controls-v6", "compression", "wry"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_StationsAndDesktops", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSLocale", "NSString"] }
 
 # A failure in one thread must not take down the program with a button of the customer's mouse pressed, so
 # nothing here sets `panic = "abort"`.

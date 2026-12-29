@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the installer for Windows says besides its own texts. -->
+<WixLocalization Culture="es-es" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="LaunchApp">Abrir Lume</String>
+  <String Id="DowngradeErrorMessage">Ya tienes una versión más nueva de Lume. No hace falta instalar esta.</String>
+  <String Id="PathEnvVarFeature">Permite abrir Lume desde la línea de comandos.</String>
+  <String Id="InstallAppFeature">Instala Lume.</String>
+</WixLocalization>
