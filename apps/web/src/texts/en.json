@@ -413,5 +413,6 @@
   "Abriendo la sesión…": "Opening the session…",
   "Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.": "You will get a short code for your customer. They type it at lumeapp.es, or join with your link.",
   "Salir de tu cuenta": "Sign out of your account",
-  "Herramientas y paneles": "Tools and panels"
+  "Herramientas y paneles": "Tools and panels",
+  "El control espera a que {peer} responda.": "Control waits for {peer} to answer."
 }

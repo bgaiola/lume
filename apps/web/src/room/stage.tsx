@@ -39,6 +39,8 @@ interface StageProps {
   stale: boolean;
   /** Null while the technician may only look. */
   control: StageControl | null;
+  /** The customer is being asked something. Until they answer, only they use their computer. */
+  asking: boolean;
   view: PictureSize;
   onViewChange: (view: PictureSize) => void;
   /** Shows the customer where to look. Null when it would not be seen. */
@@ -52,7 +54,19 @@ interface StageProps {
 
 /** The customer's screen, and everything that can be done on it with hands. */
 export const Stage = forwardRef<StageHandle, StageProps>(function Stage(
-  { stream, visible, stale, control, view: wanted, onViewChange, onPoint, onPicture, peer, children },
+  {
+    stream,
+    visible,
+    stale,
+    control,
+    asking,
+    view: wanted,
+    onViewChange,
+    onPoint,
+    onPicture,
+    peer,
+    children,
+  },
   handle,
 ) {
   const surface = useRef<HTMLDivElement>(null);
@@ -262,12 +276,14 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(
         />
       </div>
       {active && (
-        <p className="stage-keyboard-note" data-on={keyboardThere || undefined}>
-          {keyboardThere
-            ? t('El teclado escribe en el equipo de {peer}. Ctrl + Alt + Mayús para soltarlo.', {
-                peer,
-              })
-            : t('Haz clic en la imagen para escribir en el equipo de {peer}.', { peer })}
+        <p className="stage-keyboard-note" data-on={(keyboardThere && !asking) || undefined}>
+          {asking
+            ? t('El control espera a que {peer} responda.', { peer })
+            : keyboardThere
+              ? t('El teclado escribe en el equipo de {peer}. Ctrl + Alt + Mayús para soltarlo.', {
+                  peer,
+                })
+              : t('Haz clic en la imagen para escribir en el equipo de {peer}.', { peer })}
         </p>
       )}
       {blocked && !drawn && stream && (

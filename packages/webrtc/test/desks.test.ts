@@ -6,7 +6,15 @@ import { TechnicianDesk } from '../src/technician-desk';
 
 import { channelPair, settle, type FakeChannel } from './fakes';
 
-const everything = ['input', 'displays', 'clipboard', 'files', 'reshare', 'pointer', 'voice'] as const;
+const everything = [
+  'input',
+  'displays',
+  'clipboard',
+  'files',
+  'reshare',
+  'pointer',
+  'voice',
+] as const;
 const click: ManualInput = { kind: 'click', x: 0.5, y: 0.5, button: 'left' };
 const move = (x: number): ManualInput => ({ kind: 'move', x, y: 0.5 });
 
@@ -36,7 +44,10 @@ const twoMonitors = (tools: CustomerTools): CustomerShare => ({
   ],
 });
 
-function setUp(share: CustomerShare | null, features: readonly (typeof everything)[number][] = everything) {
+function setUp(
+  share: CustomerShare | null,
+  features: readonly (typeof everything)[number][] = everything,
+) {
   const technician = new TechnicianDesk([...everything]);
   const customer = new CustomerDesk({ platform: 'windows', version: '0.4.0', features });
   const [a, b] = channelPair();
@@ -255,7 +266,10 @@ describe('what ends every permission', () => {
   }
 
   it.each([
-    ['stopping the share', (d: Awaited<ReturnType<typeof allGranted>>) => d.customer.setShare(null)],
+    [
+      'stopping the share',
+      (d: Awaited<ReturnType<typeof allGranted>>) => d.customer.setShare(null),
+    ],
     [
       'showing something else',
       (d: Awaited<ReturnType<typeof allGranted>>) =>
@@ -267,9 +281,7 @@ describe('what ends every permission', () => {
     end(desks);
     await settle();
     expect(desks.customer.getState().active).toEqual([]);
-    expect(Object.values(desks.technician.getState().permissions)).toEqual(
-      Array(5).fill('none'),
-    );
+    expect(Object.values(desks.technician.getState().permissions)).toEqual(Array(5).fill('none'));
     expect(desks.tools.revokeControl).toHaveBeenCalled();
     expect(desks.tools.revokeClipboard).toHaveBeenCalled();
   });
@@ -362,6 +374,39 @@ describe('actions', () => {
     await settle(200);
     expect(trouble).toHaveBeenCalledTimes(1);
     expect(desks.customer.getState().active).toEqual([]);
+  });
+
+  it('wait while the person is being asked something, so that nobody else can answer', async () => {
+    const { tools, done } = fakeTools();
+    const desks = setUp(twoMonitors(tools));
+    const { technician, customer } = desks;
+    await settle();
+    await grant(desks, 'control');
+    technician.act({ kind: 'down', x: 0.5, y: 0.5, button: 'left' });
+    await settle();
+
+    // One is still being carried out and there are more behind it when the question arrives.
+    let finish = (): void => undefined;
+    tools.input.mockImplementationOnce(
+      () => new Promise<undefined>((resolve) => (finish = () => resolve(undefined))),
+    );
+    technician.act(move(0.1));
+    technician.act({ kind: 'press', key: 'Tab', modifiers: ['alt'] });
+    technician.act({ kind: 'press', key: 'Enter', modifiers: [] });
+    technician.ask('record');
+    technician.act({ kind: 'press', key: 'Enter', modifiers: [] });
+    technician.act({ kind: 'up', x: 0.5, y: 0.5, button: 'left' });
+    await settle();
+    expect(customer.getState().question?.kind).toBe('record');
+    finish();
+    await settle();
+    expect(done.map(({ input }) => input.kind)).toEqual(['down', 'up']);
+
+    await deny(customer);
+    await settle();
+    technician.act(click);
+    await settle();
+    expect(done.at(-1)?.input).toEqual(click);
   });
 
   it('with somebody else’s permission are ignored', async () => {

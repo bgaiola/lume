@@ -589,6 +589,7 @@ function LiveRoom({
                 }
               : null
           }
+          asking={Object.values(permissions).includes('asked')}
           view={view}
           onViewChange={setView}
           onPoint={

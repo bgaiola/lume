@@ -300,8 +300,7 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
         break;
       case 'pointer':
         this.update({
-          pointer:
-            message.x === null || message.y === null ? null : { x: message.x, y: message.y },
+          pointer: message.x === null || message.y === null ? null : { x: message.x, y: message.y },
         });
         break;
       case 'voice':
@@ -402,7 +401,7 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   }
 
   private receiveInput({ id, input, at }: Extract<AssistanceMessage, { type: 'input' }>): void {
-    if (this.grants.get('control') !== id) {
+    if (this.grants.get('control') !== id || !this.mayAct(input)) {
       return;
     }
     if (at !== undefined) {
@@ -426,6 +425,14 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     this.enqueue({ kind: 'control', id, input });
   }
 
+  /**
+   * While the person is being asked something, only they use this computer. The
+   * answer has to be theirs. What was held down can always be let go.
+   */
+  private mayAct(input: ManualInput): boolean {
+    return this.questions.length === 0 || input.kind === 'up';
+  }
+
   private enqueue(action: Action): void {
     if (this.grants.get(action.kind) !== action.id) {
       return;
@@ -446,7 +453,8 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     this.acting = true;
     try {
       for (let next = this.actions.shift(); next; next = this.actions.shift()) {
-        if (this.grants.get(next.kind) === next.id) {
+        const allowed = next.kind === 'clipboard' || this.mayAct(next.input);
+        if (allowed && this.grants.get(next.kind) === next.id) {
           await this.carryOut(next).catch((error: unknown) => this.actionFailed(next, error));
         }
       }

@@ -157,8 +157,18 @@ test("the technician works on the customer's computer", async () => {
     (await events()).some(({ key, modifiers }) => key === 'Escape' && modifiers?.length === 2),
   );
 
-  // The clipboard asks for its own permission.
+  // The clipboard asks for its own permission. Nobody but the customer can answer: until they do,
+  // what the technician presses goes nowhere, not even with Lume in front on the other computer.
   await s.panel.getByRole('button', { name: 'Portapapeles', exact: true }).click();
+  await s.client.getByText('copie y pegue texto').waitFor();
+  await s.panel.getByText('El control espera a que Ana Prieto responda.').waitFor();
+  const done = async () => (await events()).filter(({ kind }) => kind !== 'up').length;
+  const carriedOut = await done();
+  await s.panel.locator('video').click();
+  await s.panel.keyboard.press('Alt+Tab');
+  await s.panel.keyboard.press('Enter');
+  await s.panel.waitForTimeout(400);
+  assert.equal(await done(), carriedOut);
   await allow(s.client, 'copie y pegue texto');
   await s.panel.getByRole('button', { name: 'Portapapeles compartido' }).waitFor();
   await s.panel.evaluate(() => navigator.clipboard.writeText(' (IVA aparte)'));
