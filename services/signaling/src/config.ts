@@ -26,6 +26,8 @@ const envSchema = z.object({
   SIGNALING_GRACE_SECONDS: z.coerce.number().min(0.1).max(600).default(90),
   // How long a session nobody is connected to stays open.
   SIGNALING_EMPTY_ROOM_MINUTES: z.coerce.number().min(0.01).max(120).default(10),
+  // How many connections one address may have. An office at full speed stays well below.
+  SIGNALING_CONNECTIONS_PER_ADDRESS: z.coerce.number().int().min(1).default(200),
   // What is running, for whoever checks a deployment.
   LUME_RELEASE: z.string().max(80).default('development'),
 });
@@ -39,6 +41,7 @@ export interface SignalingConfig {
   apiBaseUrl: string;
   webhookSecret: string;
   timings: PresenceTimings;
+  connectionsPerAddress: number;
   release: string;
 }
 
@@ -82,6 +85,7 @@ export function loadConfig(): SignalingConfig {
       graceMs: env.SIGNALING_GRACE_SECONDS * 1000,
       emptyRoomMs: env.SIGNALING_EMPTY_ROOM_MINUTES * 60_000,
     },
+    connectionsPerAddress: env.SIGNALING_CONNECTIONS_PER_ADDRESS,
     release: env.LUME_RELEASE,
   };
 }

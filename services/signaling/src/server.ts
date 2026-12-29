@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { type EventEmitter } from 'node:events';
 import { createServer, type IncomingMessage, type Server as HttpServer } from 'node:http';
 import { type AddressInfo } from 'node:net';
 
@@ -13,6 +14,7 @@ import { Server } from 'socket.io';
 
 import { authenticatePeer, SignalingAuthError } from './auth';
 import { type SignalingConfig } from './config';
+import { Crowd } from './crowd';
 import { SessionPresence, type SignalingIo } from './handlers';
 import { RoomRegistry } from './rooms';
 import { type SessionReporter } from './session-reporter';
@@ -66,17 +68,22 @@ export function createSignalingServer(
     answer(404);
   });
 
+  const crowd = new Crowd(config.connectionsPerAddress);
   const io: SignalingIo = new Server(http, {
     cors: { origin: config.corsOrigins, credentials: true },
     transports: ['websocket', 'polling'],
     serveClient: false,
     // Negotiation messages are a few kilobytes. Nothing larger belongs here.
-    maxHttpBufferSize: 256 * 1024,
+    maxHttpBufferSize: 100 * 1024,
+    allowRequest: (req, decide) => decide(null, crowd.hasRoomFor(req)),
     // A cable pulled out leaves no trace on the wire. These decide how soon
     // the other person is told.
     pingInterval: 10_000,
     pingTimeout: 8_000,
     connectTimeout: 10_000,
+  });
+  io.engine.on('connection', (connection: { request: IncomingMessage } & EventEmitter) => {
+    connection.once('close', crowd.enter(connection.request));
   });
   const presence = new SessionPresence(
     io,

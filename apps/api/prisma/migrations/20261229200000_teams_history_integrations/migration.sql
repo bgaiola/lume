@@ -122,6 +122,7 @@ ALTER TABLE "Session"
     ADD COLUMN "externalRef" TEXT,
     ADD COLUMN "source" "SessionSource" NOT NULL DEFAULT 'PANEL',
     ADD COLUMN "turn" INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN "endUntold" BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN "idempotencyKey" CHAR(64);
 
 ALTER TABLE "User"

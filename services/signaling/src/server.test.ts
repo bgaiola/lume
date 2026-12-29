@@ -17,12 +17,13 @@ const webhookSecret = 'webhook-secret-for-tests-only';
 const technicianId = 'cltechnician000000000001';
 const code = 'K7M2P';
 const graceMs = 250;
+const emptyRoomMs = 150;
 
 let server: SignalingServer;
 let url: string;
 let session: string;
 let count = 0;
-const reportEnded = vi.fn(async () => undefined);
+const reportEnded = vi.fn(async (_sessionId: string, _since: Date) => undefined);
 const open: Socket[] = [];
 
 beforeEach(async () => {
@@ -46,7 +47,8 @@ function make(): SignalingServer {
       jwtSecret: secret,
       apiBaseUrl: 'http://127.0.0.1:9',
       webhookSecret,
-      timings: { graceMs, emptyRoomMs: 150 },
+      timings: { graceMs, emptyRoomMs },
+      connectionsPerAddress: 12,
       release: 'test',
     },
     pino({ level: 'silent' }),
@@ -201,8 +203,111 @@ it('tells at once when somebody leaves on purpose', async () => {
   customer.socket.disconnect();
   expect(await technician.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({ reason: 'left' });
   expect(Date.now() - started).toBeLessThan(graceMs);
+});
+
+it('waits for whoever left last to come back, because reloading a page looks like leaving', async () => {
+  for (const [first, last] of [
+    ['host', 'client'],
+    ['client', 'host'],
+  ] as const) {
+    session += first;
+    const [leaves, reloads] = [join(first), join(last)];
+    await reloads.next(SIGNALING_EVENTS.peerJoined);
+    leaves.socket.disconnect();
+    await reloads.next(SIGNALING_EVENTS.peerLeft);
+    reloads.socket.disconnect();
+    await wait(emptyRoomMs / 3);
+    const again = join(last, { instance: `${last}-copy-2` });
+    await connected(again);
+    await wait(emptyRoomMs * 1.5);
+    expect(reportEnded, `${last} came back`).not.toHaveBeenCalled();
+    join(first, { instance: `${first}-copy-2` });
+    expect(await again.next(SIGNALING_EVENTS.peerJoined)).toMatchObject({ role: first });
+  }
+});
+
+it('closes a session that nobody came back to, and says since when it was empty', async () => {
+  const [technician, customer] = [join('host'), join('client')];
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  await connected(customer);
+  customer.socket.disconnect();
+  await technician.next(SIGNALING_EVENTS.peerLeft);
   technician.socket.disconnect();
-  await vi.waitFor(() => expect(reportEnded).toHaveBeenCalledWith(session));
+  const left = Date.now();
+  await vi.waitFor(() => expect(reportEnded).toHaveBeenCalledTimes(1), 2_000);
+  expect(Date.now() - left).toBeGreaterThanOrEqual(emptyRoomMs - 20);
+  const [id, since] = reportEnded.mock.calls[0]!;
+  expect(id).toBe(session);
+  expect(Math.abs(since.getTime() - left)).toBeLessThan(100);
+  expect(await join('client').next('connect_error')).toEqual({ code: 'SESSION_ENDED' });
+});
+
+it('does not carry anything larger than a negotiation needs', async () => {
+  const [technician, customer] = [join('host'), join('client')];
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  await customer.next(SIGNALING_EVENTS.peerJoined);
+  const candidate = (text: string) => ({
+    to: '',
+    from: '',
+    candidate: { candidate: text, sdpMid: '0', sdpMLineIndex: 0 },
+  });
+  const offer = (sdp: string) => ({ to: '', from: '', description: { type: 'offer', sdp } });
+  customer.socket.emit(SIGNALING_EVENTS.ice, candidate('c'.repeat(3_000)));
+  expect(await customer.next(SIGNALING_EVENTS.error)).toMatchObject({ code: 'MALFORMED' });
+  customer.socket.emit(SIGNALING_EVENTS.sdp, offer('v'.repeat(70_000)));
+  expect(await customer.next(SIGNALING_EVENTS.error)).toMatchObject({ code: 'MALFORMED' });
+  expect(technician.heard).toEqual([]);
+  // The largest one a browser writes today is a fifth of this.
+  customer.socket.emit(SIGNALING_EVENTS.sdp, offer('v'.repeat(60_000)));
+  await technician.next(SIGNALING_EVENTS.sdp);
+});
+
+it('lets go of whoever sends without end, also when they come back at once', async () => {
+  const [technician, customer] = [join('host'), join('client', { reconnection: false })];
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  await customer.next(SIGNALING_EVENTS.peerJoined);
+  const flood = () => {
+    for (let i = 0; i < 40; i++) {
+      customer.socket.emit(SIGNALING_EVENTS.sdp, {
+        to: '',
+        from: '',
+        description: { type: 'offer', sdp: 'v'.repeat(60_000) },
+      });
+    }
+  };
+  const received = () => technician.heard.filter(({ event }) => event === SIGNALING_EVENTS.sdp);
+  flood();
+  await customer.next('disconnect');
+  await wait(50);
+  const taken = received().length;
+  expect(taken).toBeGreaterThan(2);
+  expect(taken * 60_000).toBeLessThanOrEqual(256 * 1024);
+  customer.socket.connect();
+  await connected(customer);
+  flood();
+  await customer.next('disconnect');
+  await wait(50);
+  expect(received()).toHaveLength(taken);
+
+  // Nor with what nobody here listens to.
+  for (let i = 0; i < 500; i++) {
+    technician.socket.emit('nonsense', i);
+  }
+  await technician.next('disconnect');
+});
+
+it('takes so many connections from one address, and more once some are gone', async () => {
+  const sockets = Array.from({ length: 12 }, (_, i) =>
+    join('host', { as: token('host', { sessionId: `${session}n${i}` }) }),
+  );
+  await Promise.all(sockets.map(connected));
+  const late = join('client');
+  expect(await late.next('connect_error')).toEqual({});
+  await wait(200);
+  expect(late.socket.connected).toBe(false);
+  sockets[0]!.socket.disconnect();
+  // It was already trying again by itself.
+  await connected(late);
 });
 
 it('treats a dropped older application as gone, because it has given up', async () => {

@@ -17,10 +17,10 @@ export class SignalingService {
   constructor(private readonly config: ConfigService<AppConfig, true>) {}
 
   /**
-   * Cuts whoever is still in a session. It never fails: the session is over
-   * in the history already, and nobody can enter it again.
+   * Cuts whoever is still in a session, and answers whether signaling heard.
+   * It never fails: the session is over in the history already.
    */
-  end(sessionId: string, reason: SessionEndedEvent['reason']): Promise<void> {
+  end(sessionId: string, reason: SessionEndedEvent['reason']): Promise<boolean> {
     return this.tell(sessionId, 'end', { reason });
   }
 
@@ -29,11 +29,15 @@ export class SignalingService {
    * fails either: whoever attends it now enters with a later token, and that
    * says the same.
    */
-  handOver(sessionId: string, change: SessionHandedOver): Promise<void> {
-    return this.tell(sessionId, 'hand-over', change);
+  async handOver(sessionId: string, change: SessionHandedOver): Promise<void> {
+    await this.tell(sessionId, 'hand-over', change);
   }
 
-  private async tell(sessionId: string, order: 'end' | 'hand-over', body: object): Promise<void> {
+  private async tell(
+    sessionId: string,
+    order: 'end' | 'hand-over',
+    body: object,
+  ): Promise<boolean> {
     let failure: unknown;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
@@ -48,7 +52,7 @@ export class SignalingService {
         });
         await response.body?.cancel();
         if (response.ok) {
-          return;
+          return true;
         }
         failure = `answered ${response.status}`;
         if (response.status < 500) {
@@ -59,6 +63,7 @@ export class SignalingService {
       }
     }
     this.log.error({ sessionId, order, failure }, 'signaling was not told about a session');
+    return false;
   }
 
   async isUp(): Promise<boolean> {

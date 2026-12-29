@@ -1,6 +1,6 @@
 import {
   createSessionRequestSchema,
-  cuidSchema,
+  emptySessionReportSchema,
   handOverSessionRequestSchema,
   joinSessionRequestSchema,
   listSessionsQuerySchema,
@@ -212,8 +212,8 @@ export class SessionsController {
   /* ---------------------------- Internal ---------------------------------- */
 
   /**
-   * Called by the signaling service when a room empties, so the session is
-   * closed the moment the call ends rather than lingering until the sweep.
+   * Called by the signaling service when nobody has come back to a room, so
+   * the session is closed then rather than lingering until the sweep.
    *
    * Authenticated with a shared secret rather than a user token: the caller is
    * a service, not a person. Compared in constant time so the secret cannot be
@@ -224,13 +224,14 @@ export class SessionsController {
   @Throttle({ short: { ttl: 1_000, limit: 50 }, medium: { ttl: 60_000, limit: 600 } })
   async internalEnded(
     @Headers('x-lume-signaling-secret') secret: string | undefined,
-    @Body() body: { sessionId?: string } | undefined,
+    @Body() body: unknown,
   ): Promise<void> {
     const expected = this.config.get('signalingWebhookSecret', { infer: true });
     if (!secret || !timingSafeEqualString(secret, expected)) {
       throw new UnauthorizedException('Invalid signaling secret');
     }
-    await this.ending.end(cuidSchema.parse(body?.sessionId), 'empty');
+    const { sessionId, since } = emptySessionReportSchema.parse(body);
+    await this.ending.endEmpty(sessionId, since ?? new Date());
   }
 
   /* ------------------------------ Public ---------------------------------- */

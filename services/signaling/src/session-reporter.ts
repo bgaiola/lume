@@ -1,8 +1,9 @@
+import { type EmptySessionReport } from '@lume/protocol';
 import { type Logger } from 'pino';
 
 /**
- * Tells the API that a session is over, so the code stops working the moment
- * the call ends instead of lingering until the expiry sweep.
+ * Tells the API that everybody has gone from a session, so its code stops
+ * working then instead of lingering until the expiry sweep.
  *
  * Deliberately best effort: signaling must never block or crash because the
  * API is briefly unavailable. The API's own sweep is the backstop, so the
@@ -10,7 +11,8 @@ import { type Logger } from 'pino';
  * stays open forever.
  */
 export interface SessionReporter {
-  reportEnded(sessionId: string): Promise<void>;
+  /** `since` is when the last one left. */
+  reportEnded(sessionId: string, since: Date): Promise<void>;
 }
 
 export function createSessionReporter(
@@ -22,7 +24,7 @@ export function createSessionReporter(
   const endpoint = `${apiBaseUrl.replace(/\/$/, '')}/v1/sessions/internal/ended`;
 
   return {
-    async reportEnded(sessionId: string): Promise<void> {
+    async reportEnded(sessionId: string, since: Date): Promise<void> {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -32,7 +34,7 @@ export function createSessionReporter(
             'Content-Type': 'application/json',
             'x-lume-signaling-secret': secret,
           },
-          body: JSON.stringify({ sessionId }),
+          body: JSON.stringify({ sessionId, since } satisfies EmptySessionReport),
           signal: controller.signal,
         });
         if (!res.ok) {

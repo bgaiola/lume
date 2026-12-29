@@ -6,13 +6,13 @@ import { SessionEndingService } from './session-ending.service';
 const SWEEP_INTERVAL_MS = 60_000;
 
 /**
- * Closes sessions that outlived their expiry.
+ * Closes sessions that outlived their expiry, and insists on telling signaling
+ * about the ends it did not hear.
  *
- * The signaling service reports a session as ended the moment its room
- * empties, which covers the normal case. This sweep covers the rest: the API
- * restarted, the signaling service died mid-call, the report was lost, or a
- * customer left the tab open and walked away. Without it those sessions stay
- * ACTIVE forever, keeping a working join code and burning relay budget.
+ * Signaling reports a session that everybody has left, which covers the normal
+ * case. This sweep covers the rest: the API restarted, signaling died
+ * mid-call, a message was lost, or a customer left the tab open and walked
+ * away. Without it those sessions stay ACTIVE forever, with a code that works.
  */
 @Injectable()
 export class SessionSweeper implements OnModuleInit, OnModuleDestroy {
@@ -43,6 +43,7 @@ export class SessionSweeper implements OnModuleInit, OnModuleDestroy {
       if (closed > 0) {
         this.log.log({ closed }, 'closed expired sessions');
       }
+      await this.ending.insist();
       return closed;
     } catch (err) {
       // A failed sweep must never take the API down; the next tick retries.

@@ -111,6 +111,61 @@ test('signaling reports an empty room, and is not told what it already knows', a
   await roomEmptied('not an id', { status: 400 });
 });
 
+test('a session that nobody came back to ended when the last one left', async () => {
+  const host = await api.signIn();
+  const minute = 60_000;
+  const startedAt = new Date(Date.now() - 30 * minute);
+  const ended = async (since) => {
+    const { session } = await api.openSession(host);
+    await api.join(session.code);
+    await api.prisma.session.update({ where: { id: session.id }, data: { startedAt } });
+    await roomEmptied(session.id, { body: { sessionId: session.id, since } });
+    const [event] = await endings(session.id);
+    const { endedAt } = await stored(session.id);
+    assert.equal(event.at.getTime(), endedAt.getTime());
+    return endedAt.getTime();
+  };
+  const tenMinutesAgo = new Date(Date.now() - 10 * minute);
+  assert.equal(await ended(tenMinutesAgo), tenMinutesAgo.getTime());
+  // Whatever its clock says, no session ends before it starts, or later than now.
+  assert.equal(await ended(new Date(Date.now() - 60 * minute)), startedAt.getTime());
+  assert.ok((await ended(new Date(Date.now() + 60 * minute))) <= Date.now());
+});
+
+test('what signaling did not hear is told again once it is back', async () => {
+  const host = await api.signIn();
+  const [closed, late, heard] = [
+    (await api.openSession(host)).session,
+    (await api.openSession(host)).session,
+    (await api.openSession(host)).session,
+  ];
+  await end(host, heard.id);
+  await api.prisma.session.update({
+    where: { id: late.id },
+    data: { expiresAt: new Date(Date.now() - 1_000) },
+  });
+  api.signaling.mode = 'broken';
+  await end(host, closed.id);
+  await sweeper.runOnce();
+  const told = () =>
+    [closed, late, heard].map(({ id }) => api.signaling.ends(id).map(({ reason }) => reason));
+  const [technician, expired] = [
+    ['technician', 'technician'],
+    ['expired', 'expired'],
+  ];
+  assert.deepEqual(told(), [technician, expired, ['technician']]);
+  // While it is down there is no point in going through all of them.
+  await sweeper.runOnce();
+  assert.deepEqual(told(), [technician, expired, ['technician']]);
+
+  api.signaling.mode = 'up';
+  await sweeper.runOnce();
+  const once = [[...technician, 'technician'], [...expired, 'expired'], ['technician']];
+  assert.deepEqual(told(), once);
+  await sweeper.runOnce();
+  assert.deepEqual(told(), once);
+});
+
 test('the sweep ends what ran out of time, when it ran out', async () => {
   const host = await api.signIn();
   const [waiting, live, fine] = [

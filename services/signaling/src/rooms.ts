@@ -19,6 +19,13 @@ export interface Seat {
   timer: NodeJS.Timeout | null;
 }
 
+/** What one end has sent lately. It outlives their connection, so coming back does not reset it. */
+export interface Spending {
+  since: number;
+  messages: number;
+  bytes: number;
+}
+
 export interface Room {
   readonly sessionId: string;
   host: Seat | null;
@@ -27,6 +34,7 @@ export interface Room {
   used: boolean;
   /** Who left while this role was not there to hear it. */
   readonly unheard: Partial<Record<SignalingRole, Farewell>>;
+  readonly spending: Record<SignalingRole, Spending>;
   timer: NodeJS.Timeout | null;
 }
 
@@ -67,7 +75,15 @@ export class RoomRegistry {
       return { ok: false };
     }
     if (!room) {
-      room = { sessionId, host: null, client: null, used: false, unheard: {}, timer: null };
+      room = {
+        sessionId,
+        host: null,
+        client: null,
+        used: false,
+        unheard: {},
+        spending: { host: nothingYet(), client: nothingYet() },
+        timer: null,
+      };
       this.rooms.set(sessionId, room);
     }
     cancel(room);
@@ -116,6 +132,8 @@ export class RoomRegistry {
     return this.rooms.size;
   }
 }
+
+const nothingYet = (): Spending => ({ since: 0, messages: 0, bytes: 0 });
 
 export const opposite = (role: SignalingRole): SignalingRole =>
   role === 'host' ? 'client' : 'host';

@@ -80,6 +80,14 @@ export const sessionEndedEventSchema = z.object({
 });
 export type SessionEndedEvent = z.infer<typeof sessionEndedEventSchema>;
 
+/** What the service tells the API about a session nobody came back to. */
+export const emptySessionReportSchema = z.object({
+  sessionId: cuidSchema,
+  /** When the last one left. */
+  since: z.coerce.date().optional(),
+});
+export type EmptySessionReport = z.infer<typeof emptySessionReportSchema>;
+
 /**
  * What the API tells the service when somebody else attends a session. `turn`
  * is how many times it has changed hands. The tokens to enter carry theirs.
@@ -110,15 +118,21 @@ export type SignalingErrorEvent = z.infer<typeof signalingErrorEventSchema>;
 /*  WebRTC negotiation messages                                                */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Everything here has a limit, because the service holds it until the other
+ * end takes it. A browser writes some ten kilobytes in the largest one.
+ */
+const socketId = z.string().max(64);
+
 export const sdpDescriptionSchema = z.object({
   type: z.enum(['offer', 'answer', 'pranswer', 'rollback']),
-  sdp: z.string(),
+  sdp: z.string().max(64 * 1024),
 });
 export type SdpDescription = z.infer<typeof sdpDescriptionSchema>;
 
 export const sdpMessageSchema = z.object({
-  to: z.string(),
-  from: z.string(),
+  to: socketId,
+  from: socketId,
   description: sdpDescriptionSchema,
   /** Pairs an answer with its offer, so a late answer to a dropped offer is ignored. */
   negotiation: z.string().max(64).optional(),
@@ -126,16 +140,16 @@ export const sdpMessageSchema = z.object({
 export type SdpMessage = z.infer<typeof sdpMessageSchema>;
 
 export const iceCandidateSchema = z.object({
-  candidate: z.string(),
-  sdpMid: z.string().nullable(),
+  candidate: z.string().max(2_048),
+  sdpMid: z.string().max(64).nullable(),
   sdpMLineIndex: z.number().int().nullable(),
-  usernameFragment: z.string().nullable().optional(),
+  usernameFragment: z.string().max(256).nullable().optional(),
 });
 export type IceCandidate = z.infer<typeof iceCandidateSchema>;
 
 export const iceCandidateMessageSchema = z.object({
-  to: z.string(),
-  from: z.string(),
+  to: socketId,
+  from: socketId,
   candidate: iceCandidateSchema.nullable(),
 });
 export type IceCandidateMessage = z.infer<typeof iceCandidateMessageSchema>;

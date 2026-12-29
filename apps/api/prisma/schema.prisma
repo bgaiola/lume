@@ -155,6 +155,8 @@ model Session {
   // How many times it has passed to somebody else. The tokens to enter carry
   // it, so signaling can tell those from before the last time.
   turn           Int             @default(0)
+  // It is over, and signaling has not heard yet. Somebody may still be in it.
+  endUntold      Boolean         @default(false)
   // Digest of the caller plus the key it sent, so a repeated request finds the
   // session it already opened and two callers never share one.
   idempotencyKey String?         @unique @db.Char(64)

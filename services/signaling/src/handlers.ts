@@ -4,9 +4,11 @@ import {
   iceCandidateMessageSchema,
   sdpMessageSchema,
   SIGNALING_EVENTS,
+  type IceCandidateMessage,
   type PeerAwayEvent,
   type PeerJoinedEvent,
   type PeerLeftEvent,
+  type SdpMessage,
   type SessionEndedEvent,
   type SignalingErrorEvent,
 } from '@lume/protocol';
@@ -36,8 +38,12 @@ export interface PresenceTimings {
   emptyRoomMs: number;
 }
 
-/** A tampered client could otherwise use the relay as a megaphone. */
-const messagesPerWindow = 400;
+/**
+ * What one end may send in ten seconds. A whole negotiation takes some twenty
+ * kilobytes. Without a limit, a tampered application would fill the memory
+ * with what the other end, also theirs, never takes.
+ */
+const allowance = { messages: 400, bytes: 256 * 1024 };
 const windowMs = 10_000;
 
 /**
@@ -168,67 +174,55 @@ export class SessionPresence {
   }
 
   private relay(socket: SignalingSocket, room: Room, seat: Seat): void {
-    let count = 0;
-    let windowStart = Date.now();
-    const withinBudget = (): boolean => {
+    const spending = room.spending[seat.role];
+    const affords = (cost: { messages?: number; bytes?: number }): boolean => {
       const now = Date.now();
-      if (now - windowStart > windowMs) {
-        windowStart = now;
-        count = 0;
+      if (now - spending.since > windowMs) {
+        Object.assign(spending, { since: now, messages: 0, bytes: 0 });
       }
-      count += 1;
-      if (count === messagesPerWindow + 1) {
-        this.log.warn({ sessionId: room.sessionId, role: seat.role }, 'too many messages');
+      spending.messages += cost.messages ?? 0;
+      spending.bytes += cost.bytes ?? 0;
+      const fits = spending.messages <= allowance.messages && spending.bytes <= allowance.bytes;
+      if (!fits && socket.connected) {
+        this.log.warn({ sessionId: room.sessionId, role: seat.role }, 'sends too much');
         socket.disconnect(true);
       }
-      return count <= messagesPerWindow;
-    };
-    const target = (): Seat | null => {
-      const other = across(room, seat.role);
-      if (!other || other.away) {
-        this.error(socket.id, 'PEER_NOT_FOUND', 'the other participant is not connected');
-        return null;
-      }
-      return other;
+      return fits;
     };
 
+    // All of them count, also the ones that nobody here listens to.
+    socket.use((_event, next) => {
+      if (affords({ messages: 1 })) {
+        next();
+      }
+    });
+
     socket.on(SIGNALING_EVENTS.check, (answer: unknown) => {
-      if (withinBudget() && typeof answer === 'function') {
+      if (typeof answer === 'function') {
         (answer as () => void)();
       }
     });
 
-    socket.on(SIGNALING_EVENTS.sdp, (raw: unknown) => {
-      if (!withinBudget()) {
-        return;
-      }
-      const parsed = sdpMessageSchema.safeParse(raw);
-      if (!parsed.success) {
-        this.error(socket.id, 'MALFORMED', 'malformed SDP message');
-        return;
-      }
-      const other = target();
-      if (other) {
-        const message = { ...parsed.data, to: other.socketId, from: socket.id };
-        this.io.to(other.socketId).emit(SIGNALING_EVENTS.sdp, message);
-      }
-    });
-
-    socket.on(SIGNALING_EVENTS.ice, (raw: unknown) => {
-      if (!withinBudget()) {
-        return;
-      }
-      const parsed = iceCandidateMessageSchema.safeParse(raw);
-      if (!parsed.success) {
-        this.error(socket.id, 'MALFORMED', 'malformed ICE message');
-        return;
-      }
-      const other = target();
-      if (other) {
-        const message = { ...parsed.data, to: other.socketId, from: socket.id };
-        this.io.to(other.socketId).emit(SIGNALING_EVENTS.ice, message);
-      }
-    });
+    const pass = (event: string, read: (raw: unknown) => SdpMessage | IceCandidateMessage | null) =>
+      socket.on(event, (raw: unknown) => {
+        const message = read(raw);
+        if (!message) {
+          this.error(socket.id, 'MALFORMED', `malformed ${event} message`);
+          return;
+        }
+        const other = across(room, seat.role);
+        if (!other || other.away) {
+          this.error(socket.id, 'PEER_NOT_FOUND', 'the other participant is not connected');
+          return;
+        }
+        if (affords({ bytes: JSON.stringify(message).length })) {
+          this.io
+            .to(other.socketId)
+            .emit(event, { ...message, to: other.socketId, from: socket.id });
+        }
+      });
+    pass(SIGNALING_EVENTS.sdp, (raw) => sdpMessageSchema.safeParse(raw).data ?? null);
+    pass(SIGNALING_EVENTS.ice, (raw) => iceCandidateMessageSchema.safeParse(raw).data ?? null);
   }
 
   private dropped(room: Room, seat: Seat, socketId: string, reason: string): void {
@@ -271,19 +265,15 @@ export class SessionPresence {
       this.rooms.remove(room);
       return;
     }
-    const close = () => {
+    // Whoever reloads the page says goodbye like whoever closes it, and when
+    // the network fails on this side both vanish with their call still
+    // running. So it waits for them, whatever the reason.
+    const since = new Date();
+    room.timer = setTimeout(() => {
       this.rooms.remove(room);
       this.ended.keep(room.sessionId, true);
-      void this.reporter.reportEnded(room.sessionId);
-    };
-    if (reason === 'left') {
-      close();
-    } else {
-      // Both vanished without saying goodbye, which is what a network failure
-      // on this side looks like. Their call may still be running directly. Or
-      // somebody else is on their way to attend whoever comes back.
-      room.timer = setTimeout(close, this.timings.emptyRoomMs);
-    }
+      void this.reporter.reportEnded(room.sessionId, since);
+    }, this.timings.emptyRoomMs);
   }
 
   private introduce(room: Room, who: Seat, to: Seat): void {

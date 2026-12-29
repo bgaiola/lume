@@ -9,8 +9,8 @@ import { SignalingService } from '../../common/signaling/signaling.service';
 
 interface Cause {
   actor: SessionActor;
-  /** What signaling is told, or null when it is the one who said it. */
-  tell: SessionEndedEvent['reason'] | null;
+  /** What signaling is told. */
+  tell: SessionEndedEvent['reason'];
 }
 const causes = {
   /** The technician, or whoever runs the company, pressed the button. */
@@ -19,12 +19,19 @@ const causes = {
   integration: { actor: 'SYSTEM', tell: 'technician' },
   /** Its technician has nothing to do in the company any more. */
   departure: { actor: 'SYSTEM', tell: 'technician' },
-  /** Everybody had gone. */
-  empty: { actor: 'SYSTEM', tell: null },
 } as const satisfies Record<string, Cause>;
 export type EndCause = keyof typeof causes;
 
+interface Ending {
+  actor: SessionActor;
+  reason: EndCause | 'empty';
+  at: Date;
+  /** Whether signaling has to be told, because it is not the one who said it. */
+  endUntold: boolean;
+}
+
 const sweepSize = 200;
+const dayMs = 24 * 60 * 60_000;
 
 export const stillOpen = {
   status: { in: ['PENDING', 'ACTIVE'] },
@@ -46,38 +53,51 @@ export class SessionEndingService {
 
   async end(sessionId: string, cause: EndCause): Promise<void> {
     const { actor, tell } = causes[cause];
-    const at = new Date();
-    const ended = await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.session.updateMany({
-        where: { id: sessionId, ...stillOpen },
-        data: { status: 'ENDED', endedAt: at },
-      });
-      if (count) {
-        await tx.sessionEvent.create({
-          data: {
-            sessionId,
-            id: randomUUID(),
-            at,
-            actor,
-            kind: 'SESSION_ENDED',
-            detail: { reason: cause },
-          },
-        });
-      }
-      return count > 0;
-    });
+    const ended = await this.prisma.$transaction((tx) =>
+      this.close(tx, sessionId, { actor, reason: cause, at: new Date(), endUntold: true }),
+    );
     if (ended) {
       this.log.log({ sessionId, cause }, 'session ended');
     }
-    if (tell) {
-      // Also when it was over already: whoever insists may be seeing it still open.
-      await this.signaling.end(sessionId, tell);
-    }
+    // Also when it was over already: whoever insists may be seeing it still open.
+    await this.tell(sessionId, tell);
+  }
+
+  /** Everybody had gone from it by then, and nobody came back. */
+  async endEmpty(sessionId: string, since: Date): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const session = await tx.session.findUnique({
+        where: { id: sessionId },
+        select: { startedAt: true },
+      });
+      const start = session?.startedAt?.getTime() ?? 0;
+      const at = new Date(Math.min(Math.max(since.getTime(), start), Date.now()));
+      await this.close(tx, sessionId, { actor: 'SYSTEM', reason: 'empty', at, endUntold: false });
+    });
   }
 
   /** Cuts whoever is still in sessions that are over in the history, or no longer in it. */
   cut(sessions: { id: string }[], reason: SessionEndedEvent['reason']): Promise<void> {
-    return someAtATime(sessions, ({ id }) => this.signaling.end(id, reason));
+    return someAtATime(sessions, ({ id }) => this.tell(id, reason));
+  }
+
+  /**
+   * Tells signaling again about the ends it did not hear of. After a day
+   * nobody has a token that opens them.
+   */
+  async insist(): Promise<void> {
+    const untold = await this.prisma.session.findMany({
+      where: { status: 'ENDED', endUntold: true, createdAt: { gt: new Date(Date.now() - dayMs) } },
+      orderBy: { createdAt: 'desc' },
+      take: sweepSize,
+      select: { id: true, endedAt: true, expiresAt: true },
+    });
+    if (!untold.length || !(await this.signaling.isUp())) {
+      return;
+    }
+    await someAtATime(untold, ({ id, endedAt, expiresAt }) =>
+      this.tell(id, endedAt && endedAt < expiresAt ? 'technician' : 'expired'),
+    );
   }
 
   /** Ends what somebody had open in a company they are leaving, or in all of them. */
@@ -113,7 +133,8 @@ export class SessionEndingService {
           LIMIT ${sweepSize} FOR UPDATE SKIP LOCKED
         ), ended AS (
           UPDATE "Session" AS s
-          SET "status" = 'ENDED', "endedAt" = s."expiresAt", "updatedAt" = now() AT TIME ZONE 'UTC'
+          SET "status" = 'ENDED', "endedAt" = s."expiresAt", "endUntold" = true,
+              "updatedAt" = now() AT TIME ZONE 'UTC'
           FROM expired WHERE s."id" = expired."id"
           RETURNING s."id", s."endedAt"
         )
@@ -125,6 +146,33 @@ export class SessionEndingService {
       await this.cut(ended, 'expired');
     } while (ended.length === sweepSize);
     return total;
+  }
+
+  /** Answers whether it was still open. */
+  private async close(
+    tx: Prisma.TransactionClient,
+    sessionId: string,
+    { actor, reason, at, endUntold }: Ending,
+  ): Promise<boolean> {
+    const { count } = await tx.session.updateMany({
+      where: { id: sessionId, ...stillOpen },
+      data: { status: 'ENDED', endedAt: at, endUntold },
+    });
+    if (count) {
+      await tx.sessionEvent.create({
+        data: { sessionId, id: randomUUID(), at, actor, kind: 'SESSION_ENDED', detail: { reason } },
+      });
+    }
+    return count > 0;
+  }
+
+  private async tell(sessionId: string, reason: SessionEndedEvent['reason']): Promise<void> {
+    if (await this.signaling.end(sessionId, reason)) {
+      await this.prisma.session.updateMany({
+        where: { id: sessionId, endUntold: true },
+        data: { endUntold: false },
+      });
+    }
   }
 }
 
