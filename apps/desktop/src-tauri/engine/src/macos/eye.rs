@@ -38,7 +38,7 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// How long whoever wants the first picture waits for it each time, and when it is not going to come.
 const FIRST: Duration = Duration::from_millis(300);
 const NEVER: Duration = Duration::from_secs(4);
-/// A pause can be over in an instant. After this, nothing is captured until it ends.
+/// A pause can be over in an instant. After this, nobody looks at what is captured until it ends.
 const LINGER: Duration = Duration::from_secs(2);
 /// Pictures the system can have ready. One of them is always the last one.
 const QUEUE: isize = 5;
@@ -68,21 +68,37 @@ impl Eye {
     fn pause(&mut self, why: Sight) -> Result<Sight, Lost> {
         let since = *self.paused.get_or_insert_with(Instant::now);
         if since.elapsed() > LINGER {
-            self.stream = None;
+            match (self.source, &mut self.stream) {
+                // It is how it is known that the window has been closed.
+                (Source::Window { .. }, Some(stream)) => stream.doze(),
+                _ => self.stream = None,
+            }
         }
         Ok(why)
     }
 
+    /// What it means that the system has stopped capturing.
+    fn stopped(&self, why: isize) -> Lost {
+        // With the button that it shows meanwhile.
+        if why == SCStreamErrorCode::UserStopped.0 {
+            return Lost::Ended("Stopped".into());
+        }
+        // A program can keep the windows that it closes, and in every list they are like the minimised
+        // ones. Only the capture tells them apart.
+        let is_out_of_sight = match self.source {
+            Source::Window { id, .. } => screen::window(id).is_none_or(|window| !window.shown),
+            Source::Display { .. } => false,
+        };
+        if why == SCStreamErrorCode::NoCaptureSource.0 && is_out_of_sight && !screen::is_secure() {
+            return Lost::Ended("Window closed".into());
+        }
+        FAILED.into()
+    }
+
     fn see(&mut self) -> Result<Sight, Lost> {
-        let stopped = self.stream.as_ref().and_then(Stream::stopped);
-        if let Some(why) = stopped {
+        if let Some(why) = self.stream.as_ref().and_then(Stream::stopped) {
             self.stream = None;
-            // With the button the system shows while something is being captured.
-            return Err(if why == SCStreamErrorCode::UserStopped.0 {
-                Lost::Ended("Stopped".into())
-            } else {
-                FAILED.into()
-            });
+            return Err(self.stopped(why));
         }
         if screen::is_secure() {
             return self.pause(Sight::Secure);
@@ -108,7 +124,7 @@ impl Eye {
             && !self
                 .stream
                 .as_ref()
-                .is_some_and(|s| s.size == bounds.size())
+                .is_some_and(|s| s.size == bounds.size() && !s.dozes)
         {
             self.stream = None;
             self.stream = Some(Stream::begin(self.source, &bounds, self.owner)?);
@@ -216,10 +232,13 @@ define_class!(
 
 struct Stream {
     stream: Retained<SCStream>,
+    how: Retained<SCStreamConfiguration>,
     receiver: Retained<Receiver>,
     inbox: Arc<Inbox>,
     size: (u32, u32),
     began: Instant,
+    /// Nobody looks at it any more.
+    dozes: bool,
 }
 
 /// What travels between the threads of the system and the one that captures.
@@ -278,16 +297,34 @@ impl Stream {
             stream.startCaptureWithCompletionHandler(Some(&started));
             Ok(Self {
                 stream,
+                how,
                 receiver,
                 inbox,
                 size: bounds.size(),
                 began: Instant::now(),
+                dozes: false,
             })
         }
     }
 
     fn stopped(&self) -> Option<isize> {
         self.inbox.lock().stopped
+    }
+
+    /// From now on it only has to be there: a tiny picture now and then, so as not to spend.
+    fn doze(&mut self) {
+        if std::mem::replace(&mut self.dozes, true) {
+            return;
+        }
+        // SAFETY: these values are among the ones it admits.
+        unsafe {
+            self.how.setWidth(16);
+            self.how.setHeight(16);
+            self.how.setMinimumFrameInterval(CMTime::new(5, 1));
+            self.stream
+                .updateConfiguration_completionHandler(&self.how, None);
+        }
+        self.inbox.lock().picture = None;
     }
 
     fn last(&self, receive: &mut dyn FnMut(Pixels)) -> Result<(), Lost> {
