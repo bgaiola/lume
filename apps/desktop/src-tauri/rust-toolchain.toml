@@ -1,0 +1,5 @@
+# The same compiler, and the same lints, on every computer that builds Lume.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
