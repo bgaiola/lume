@@ -69,12 +69,12 @@ export class SessionsService {
   ) {}
 
   /** Somebody opens a session from the panel. */
-  openBy(
+  async openBy(
     { id, organizationId }: AuthenticatedUser,
     clientName: string | undefined,
     key: string | undefined,
   ): Promise<SessionRow> {
-    return this.create(
+    const session = await this.create(
       {
         organizationId,
         source: 'PANEL',
@@ -86,6 +86,12 @@ export class SessionsService {
         return { hostUserId: id, hostName: null };
       },
     );
+    // A repeated request finds it as it is now: maybe over, or with somebody else.
+    if (session.hostUserId !== id) {
+      throw new ConflictException('Esta sesión la sigue otra persona de la empresa, desde Lume.');
+    }
+    this.assertOpen(session);
+    return session;
   }
 
   /**

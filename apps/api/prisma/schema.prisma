@@ -152,6 +152,9 @@ model Session {
   // Reference in the program that opened the session, such as a ticket number.
   externalRef    String?
   source         SessionSource   @default(PANEL)
+  // How many times it has passed to somebody else. The tokens to enter carry
+  // it, so signaling can tell those from before the last time.
+  turn           Int             @default(0)
   // Digest of the caller plus the key it sent, so a repeated request finds the
   // session it already opened and two callers never share one.
   idempotencyKey String?         @unique @db.Char(64)

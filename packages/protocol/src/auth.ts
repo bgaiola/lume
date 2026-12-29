@@ -138,6 +138,8 @@ export const sessionHostTokenPayloadSchema = z.object({
   sessionCode: z.string(),
   sessionId: cuidSchema,
   organizationId: cuidSchema.nullable(),
+  /** How many times the session had changed hands when this was given. */
+  turn: z.number().int().nonnegative().default(0),
 });
 export type SessionHostTokenPayload = z.infer<typeof sessionHostTokenPayloadSchema>;
 

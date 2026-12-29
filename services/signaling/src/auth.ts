@@ -20,8 +20,8 @@ export interface AuthenticatedPeer {
   owner: string;
   /** This running copy of the app, or null when it is an older version. */
   instance: string | null;
-  /** When the API gave them this token, in seconds of its own clock. */
-  issuedAt: number;
+  /** For the technician, how many times the session had changed hands when they got the token. */
+  turn: number;
 }
 
 export class SignalingAuthError extends Error {
@@ -70,8 +70,6 @@ export function authenticatePeer(rawAuth: unknown, jwtSecret: string): Authentic
     );
   }
 
-  const issuedAt = (typeof raw === 'object' && raw.iat) || 0;
-
   if (auth.role === 'host') {
     const parsed = sessionHostTokenPayloadSchema.safeParse(raw);
     if (!parsed.success || parsed.data.type !== 'session-host') {
@@ -90,7 +88,7 @@ export function authenticatePeer(rawAuth: unknown, jwtSecret: string): Authentic
       sessionCode: payload.sessionCode,
       owner: payload.sub,
       instance: auth.instance ?? null,
-      issuedAt,
+      turn: payload.turn,
     };
   }
 
@@ -112,6 +110,6 @@ export function authenticatePeer(rawAuth: unknown, jwtSecret: string): Authentic
     // Without a participant in the token, each token is a visit of its own.
     owner: payload.participant ?? createHash('sha256').update(auth.token).digest('hex'),
     instance: auth.instance ?? null,
-    issuedAt,
+    turn: 0,
   };
 }

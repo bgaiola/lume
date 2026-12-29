@@ -13,8 +13,6 @@ export interface Seat {
   readonly owner: string;
   /** This running copy of the app. Older versions do not name themselves. */
   readonly instance: string | null;
-  /** When the API gave them their token, in seconds. */
-  readonly issuedAt: number;
   socketId: string;
   /** Set while the connection is down and the seat is being kept. */
   away: boolean;
@@ -37,7 +35,7 @@ export interface Farewell {
   readonly reason: NonNullable<PeerLeftEvent['reason']>;
 }
 
-export type Arrival = Pick<Seat, 'role' | 'owner' | 'instance' | 'issuedAt' | 'socketId'> & {
+export type Arrival = Pick<Seat, 'role' | 'owner' | 'instance' | 'socketId'> & {
   sessionId: string;
 };
 

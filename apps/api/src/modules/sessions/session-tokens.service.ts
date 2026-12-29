@@ -44,6 +44,7 @@ export class SessionTokensService {
       sessionCode: session.code,
       sessionId: session.id,
       organizationId: session.organizationId,
+      turn: session.turn,
     };
     return this.tokens.sign(payload, this.latestEndOf(session));
   }

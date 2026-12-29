@@ -111,11 +111,7 @@ export class ConnectService {
 
   private async withTechnicianLink(session: SessionRow): Promise<ConnectCreateSessionResponse> {
     // The program would give it to whoever it named, and somebody else attends it now.
-    if (
-      await this.prisma.sessionEvent.count({
-        where: { sessionId: session.id, kind: 'HANDED_OVER' },
-      })
-    ) {
+    if (session.turn > 0) {
       throw new ConflictException('Esta sesión la sigue otra persona de la empresa, desde Lume.');
     }
     const { token } = await this.tokens.forTechnician(session);

@@ -49,8 +49,8 @@ const windowMs = 10_000;
  */
 export class SessionPresence {
   private readonly ended = new Memory<true>();
-  /** Who attends the sessions that have changed hands, and since when. */
-  private readonly attending = new Memory<{ owner: string; since: number }>();
+  /** Who attends the sessions that have changed hands, and how many times they had by then. */
+  private readonly attending = new Memory<{ owner: string; turn: number }>();
   private closing = false;
 
   constructor(
@@ -67,21 +67,19 @@ export class SessionPresence {
       return 'SESSION_ENDED';
     }
     const attends = this.attending.of(peer.sessionId);
-    const former = attends && attends.owner !== peer.owner && peer.issuedAt <= attends.since;
+    const former = attends && attends.owner !== peer.owner && peer.turn < attends.turn;
     return peer.role === 'host' && former ? 'HANDED_OVER' : null;
   }
 
   /** Seat a socket whose token has been verified, and relay for it. */
   welcome(socket: SignalingSocket): void {
-    const { role, sessionId, owner, instance, issuedAt } = socket.data.peer;
-    const seated = role === 'host' && this.rooms.get(sessionId)?.host;
-    if (seated && seated.owner !== owner && seated.issuedAt < issuedAt) {
-      // The API only gives this token to whoever attends. It is later than the
-      // one of whoever is sitting here, so word of the handover got lost.
-      this.handOver(sessionId, owner, issuedAt);
+    const { role, sessionId, owner, instance, turn } = socket.data.peer;
+    if (turn > (this.attending.of(sessionId)?.turn ?? 0)) {
+      // The API only gives a token to whoever attends. This one is from after
+      // the last handover known here, so word of another got lost.
+      this.handOver(sessionId, owner, turn);
     }
-    const arrival = { role, sessionId, owner, instance, issuedAt, socketId: socket.id };
-    const taken = this.rooms.take(arrival);
+    const taken = this.rooms.take({ role, sessionId, owner, instance, socketId: socket.id });
     if (!taken.ok) {
       this.log.warn({ sessionId, role }, 'seat taken by somebody else');
       this.refuse(socket.id, 'SESSION_FULL', 'this session is already open somewhere else');
@@ -118,11 +116,15 @@ export class SessionPresence {
   }
 
   /**
-   * Somebody else attends this session since that second. The seat is theirs at
-   * once, and the former technician does not get it back with an old token.
+   * Somebody else attends this session now. The seat is theirs at once, and the
+   * former technician does not get it back with a token from before.
    */
-  handOver(sessionId: string, to: string, since: number): void {
-    this.attending.keep(sessionId, { owner: to, since });
+  handOver(sessionId: string, to: string, turn: number): void {
+    if (turn < (this.attending.of(sessionId)?.turn ?? 0)) {
+      // Two handovers in a row, and word of the first arrived last.
+      return;
+    }
+    this.attending.keep(sessionId, { owner: to, turn });
     const room = this.rooms.get(sessionId);
     const seat = room?.host;
     if (!room || !seat || seat.owner === to) {

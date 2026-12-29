@@ -129,7 +129,7 @@ const tell = (id: string, what: string, body: unknown, key = webhookSecret) =>
   });
 const end = (id: string, body: unknown, key?: string) => tell(id, 'end', body, key);
 const handOver = (id: string, body: object, key?: string) =>
-  tell(id, 'hand-over', { at: new Date().toISOString(), ...body }, key);
+  tell(id, 'hand-over', { turn: 1, ...body }, key);
 
 it('introduces the two people to each other and to nobody else', async () => {
   const technician = join('host');
@@ -394,33 +394,47 @@ it('hands over a session whose technician or customer is away, or that nobody ha
   expect(reportEnded).not.toHaveBeenCalled();
 });
 
-it('seats whoever has the latest token, also when word of the handover did not arrive', async () => {
-  const second = (seconds: number) => Math.floor(Date.now() / 1000) + seconds;
-  const of = (who: string, seconds: number) => token('host', { sub: who, iat: second(seconds) });
+it('seats whoever has the token of the latest turn, also when word of it did not arrive', async () => {
+  const later = Math.floor(Date.now() / 1000) + 60;
+  const of = (who: string, turn: number) =>
+    // However late somebody asks for a token, it is from the turn they had.
+    token('host', { sub: who, turn, ...(who === marta ? { iat: later } : {}) });
   const [marta, pedro, nuria] = [
     technicianId,
     'clpedro00000000000000001',
     'clnuria00000000000000001',
   ];
+  const kept = async (who: string, turn: number, instance: string) =>
+    expect(await join('host', { as: of(who, turn), instance }).next('connect_error')).toEqual({
+      code: 'HANDED_OVER',
+    });
 
-  const technician = join('host', { as: of(marta, -300) });
+  const technician = join('host', { as: of(marta, 0) });
   const customer = join('client');
   await technician.next(SIGNALING_EVENTS.peerJoined);
   const first = await customer.next(SIGNALING_EVENTS.peerJoined);
-  // The API only gives a token to whoever attends, so a later one says who that is.
-  join('host', { as: of(pedro, -200), instance: 'host-copy-2' });
+  // The API only gives a token to whoever attends, so a later turn says who that is.
+  const second = join('host', { as: of(pedro, 1), instance: 'host-copy-2' });
   expect(await technician.next(SIGNALING_EVENTS.error)).toMatchObject({ code: 'HANDED_OVER' });
   expect(await customer.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({ reason: 'handed-over' });
   expect((await customer.next(SIGNALING_EVENTS.peerJoined)).visit).not.toBe(first.visit);
-  const late = join('host', { as: of(marta, -300), instance: 'host-copy-3' });
-  expect(await late.next('connect_error')).toEqual({ code: 'HANDED_OVER' });
+  await kept(marta, 0, 'host-copy-3');
+  // Not even with the seat free.
+  await connected(second);
+  second.socket.disconnect();
+  expect(await customer.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({ reason: 'left' });
+  await kept(marta, 0, 'host-copy-4');
 
-  // The same after one that did arrive: what the API said then does not keep out a later token.
-  await handOver(session, { to: marta, at: new Date(second(-100) * 1000).toISOString() });
-  await connected(join('host', { as: of(marta, -300), instance: 'host-copy-4' }));
-  await connected(join('host', { as: of(nuria, -50), instance: 'host-copy-5' }));
-  const former = join('host', { as: of(pedro, -200), instance: 'host-copy-6' });
-  expect(await former.next('connect_error')).toEqual({ code: 'HANDED_OVER' });
+  // Back to the first one, who still has their token, and on to a third.
+  await handOver(session, { to: marta, turn: 2 });
+  await connected(join('host', { as: of(marta, 0), instance: 'host-copy-5' }));
+  await kept(pedro, 1, 'host-copy-6');
+  await connected(join('host', { as: of(nuria, 3), instance: 'host-copy-7' }));
+  await kept(marta, 2, 'host-copy-8');
+  // Word of an earlier handover that took its time changes nothing.
+  expect((await handOver(session, { to: pedro, turn: 1 })).status).toBe(200);
+  await kept(pedro, 1, 'host-copy-9');
+  await connected(join('host', { as: of(nuria, 3), instance: 'host-copy-7' }));
 });
 
 it('changes nothing when a session is handed over to whoever has it', async () => {

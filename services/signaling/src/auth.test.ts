@@ -46,9 +46,8 @@ function accessToken(): string {
 
 describe('authenticatePeer, host role', () => {
   it('accepts a session-host token whose code matches the handshake', () => {
-    const issuedAt = Math.floor(Date.now() / 1000) - 60;
     const peer = authenticatePeer(
-      { role: 'host', token: hostToken({ iat: issuedAt }), sessionCode: CODE },
+      { role: 'host', token: hostToken({ turn: 3 }), sessionCode: CODE },
       SECRET,
     );
     expect(peer).toEqual({
@@ -57,8 +56,13 @@ describe('authenticatePeer, host role', () => {
       sessionId: SESSION_ID,
       owner: USER_ID,
       instance: null,
-      issuedAt,
+      turn: 3,
     });
+  });
+
+  it('reads a token from before sessions could change hands as one of the first turn', () => {
+    const auth = { role: 'host', token: hostToken(), sessionCode: CODE };
+    expect(authenticatePeer(auth, SECRET).turn).toBe(0);
   });
 
   // The session hijack: signup is open, so anyone can hold a valid access
@@ -138,7 +142,7 @@ describe('authenticatePeer, client role', () => {
       sessionCode: CODE,
       owner: 'visit-one',
       instance: 'running-copy-1',
-      issuedAt: expect.any(Number) as number,
+      turn: 0,
     });
   });
 

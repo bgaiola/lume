@@ -82,8 +82,9 @@ test('a colleague goes on, and whoever handed it over cannot get back in', async
     [actor, kind, detail],
     ['TECHNICIAN', 'HANDED_OVER', { from: 'Marta Ruiz', to: 'Pedro Gil' }],
   );
-  const [{ to, at: told, secret }] = api.signaling.handovers(session.id);
-  assert.deepEqual(sessionHandedOverSchema.parse({ to, at: told }), { to: pedro.user.id, at });
+  assert.ok(Math.abs(Date.now() - Date.parse(at)) < minute);
+  const [{ to, turn, secret }] = api.signaling.handovers(session.id);
+  assert.deepEqual(sessionHandedOverSchema.parse({ to, turn }), { to: pedro.user.id, turn: 1 });
   assert.equal(secret, api.settings.SIGNALING_WEBHOOK_SECRET);
 
   await enter(marta.token, session.code, { status: 403 });
@@ -103,6 +104,54 @@ test('a colleague goes on, and whoever handed it over cannot get back in', async
   const again = await handOver(marta, session.code, pedro);
   assert.deepEqual(again.body, body);
   assert.equal(api.signaling.handovers(session.id).length, 1);
+});
+
+test('repeating the request that opened it does not give the seat of whoever goes on with it', async () => {
+  const { marta, pedro } = await team();
+  const again = { headers: { 'idempotency-key': randomUUID() } };
+  const { session } = await api.openSession(marta, {}, again);
+  assert.equal((await api.openSession(marta, {}, again)).session.id, session.id);
+  await handOver(marta, session.id, pedro);
+  await api.openSession(marta, {}, { ...again, status: 409 });
+
+  // It came back, and then it was over.
+  await handOver(pedro, session.id, marta);
+  assert.equal((await api.openSession(marta, {}, again)).session.id, session.id);
+  await api.post(`/sessions/${session.id}/end`, { token: marta.token, schema: z.any() });
+  await api.openSession(marta, {}, { ...again, status: 409 });
+});
+
+test('whatever they ask for while it changes hands, their token is from before', async () => {
+  const { owner, marta, pedro } = await team();
+  const seat = (token) => {
+    const { sub, turn } = contents(token);
+    return { sub, turn };
+  };
+  const { session, hostToken } = await api.openSession(marta);
+  assert.deepEqual(seat(hostToken), { sub: marta.user.id, turn: 0 });
+  // Whoever hands it over waits for the company, and the technician does not.
+  let release;
+  const held = api.prisma.$transaction(
+    (tx) =>
+      new Promise((done, failed) => {
+        tx.$queryRaw`SELECT 1 FROM "Organization" WHERE "id" = ${session.organizationId} FOR UPDATE`.catch(
+          failed,
+        );
+        release = done;
+      }),
+    { timeout: 10_000 },
+  );
+  const handing = handOver(owner, session.id, pedro);
+  await api.held();
+  const late = await enter(marta.token, session.id);
+  release();
+  await Promise.all([held, handing]);
+
+  const [told] = api.signaling.handovers(session.id);
+  assert.deepEqual([told.to, told.turn], [pedro.user.id, 1]);
+  assert.deepEqual(seat(late.hostToken), { sub: marta.user.id, turn: 0 });
+  const { hostToken: theirs } = await enter(pedro.token, session.id);
+  assert.deepEqual(seat(theirs), { sub: pedro.user.id, turn: 1 });
 });
 
 test('whoever runs the company can pass it on, or go on with it themselves', async () => {

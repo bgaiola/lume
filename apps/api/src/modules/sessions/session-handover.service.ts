@@ -59,7 +59,7 @@ export class SessionHandoverService {
         'Esta sesión la abrió otro programa para alguien que no es de la empresa, y solo puede seguirla esa persona.',
       );
     }
-    const from = session.hostUserId;
+    const { hostUserId: from, turn } = session;
     const at = new Date();
     const detail: Handover = { from, to, ...(user.id === from ? {} : { by: user.id }) };
     await this.prisma.$transaction(async (tx) => {
@@ -74,8 +74,8 @@ export class SessionHandoverService {
         throw new NotFoundException('Member not found');
       }
       const { count } = await tx.session.updateMany({
-        where: { id: session.id, hostUserId: from, ...stillOpen, expiresAt: { gt: at } },
-        data: { hostUserId: to },
+        where: { id: session.id, turn, ...stillOpen, expiresAt: { gt: at } },
+        data: { hostUserId: to, turn: turn + 1 },
       });
       if (!count) {
         throw new ConflictException('Esta sesión acaba de cambiar. Mira quién la atiende ahora.');
@@ -91,7 +91,7 @@ export class SessionHandoverService {
         },
       });
     });
-    await this.signaling.handOver(session.id, { to, at: at.toISOString() });
+    await this.signaling.handOver(session.id, { to, turn: turn + 1 });
   }
 }
 
