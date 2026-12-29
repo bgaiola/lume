@@ -9,7 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Says in its title what is written in it, and how long the password is.
+/// Says in its title what is written in it, and how long the password is. A browser ignores what it
+/// receives before it has painted, so until then it says nothing.
 const PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <title>Escrito</title>
@@ -25,7 +26,7 @@ const PAGE: &str = r#"<!doctype html>
   oninput = () => {
     document.title = `Escrito [${text.value.replaceAll('\n', '/')}] ${secret.value.length}`;
   };
-  oninput();
+  requestAnimationFrame(() => setTimeout(oninput, 500));
 </script>
 "#;
 const FIREFOX: &str = r#"
@@ -56,10 +57,10 @@ fn installed() -> Vec<PathBuf> {
 }
 
 pub struct Browser {
-    pub child: Child,
+    child: Child,
     folder: PathBuf,
     /// The number of its window.
-    pub window: u32,
+    window: u32,
 }
 impl Browser {
     /// With nothing of the person who uses this computer.
@@ -119,7 +120,10 @@ impl Browser {
             if title.starts_with(expected) {
                 return;
             }
-            assert!(Instant::now() < limit, "{title:?} and not {expected:?}");
+            if Instant::now() > limit {
+                viewer.photograph("browser");
+                panic!("{title:?} and not {expected:?}");
+            }
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -133,8 +137,8 @@ impl Drop for Browser {
 }
 
 /// Writes in each browser, first with its window shared and then with the whole monitor. `then`: what
-/// this system does apart, with the place of the password.
-pub fn try_all(viewer: &Viewer, then: impl Fn(&Browser, &Technician, Rect, (i32, i32))) {
+/// this system does apart, with the places of the text and of the password.
+pub fn try_all(viewer: &Viewer, then: impl Fn(&Browser, &Technician, Rect, [(i32, i32); 2])) {
     let installed = installed();
     if installed.is_empty() {
         println!("SKIPPED: there is no browser to try");
@@ -156,7 +160,7 @@ pub fn try_all(viewer: &Viewer, then: impl Fn(&Browser, &Technician, Rect, (i32,
         technician.does(click(area, down(40)));
         technician.types("Hola, ñandú\n¿Qué tal?");
         browser.has(viewer, "Escrito [Hola, ñandú/¿Qué tal?] 0");
-        then(&browser, &technician, area, down(80));
+        then(&browser, &technician, area, [down(40), down(80)]);
 
         viewer.share_monitor("Pantalla 1");
         let technician = viewer.control();

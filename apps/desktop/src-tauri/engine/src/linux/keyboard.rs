@@ -12,8 +12,9 @@ use x11rb::{
 };
 use xkeysym::Keysym;
 
-/// Programs read the new keys when they get to that message, and there is no way to know when.
-const LEARN: Duration = Duration::from_millis(20);
+/// Programs read the new keys when they get to that message, and there is no way to know when. A browser
+/// that is busy takes longer than it seems, and until then it drops what it does not know.
+const LEARN: Duration = Duration::from_millis(100);
 const FORGET: Duration = Duration::from_millis(80);
 const THIRD_LEVEL: u32 = 0xFE03;
 

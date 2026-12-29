@@ -3,6 +3,8 @@ pub mod browser;
 
 use lume_engine::{Button, Engine, ManualInput, Modifier, Rect};
 use std::{
+    env, fs,
+    path::PathBuf,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -85,6 +87,14 @@ impl Viewer {
             }
             after = frame.version;
             assert!(Instant::now() < limit, "It never stops moving");
+        }
+    }
+    /// Leaves a picture of the monitor for whoever reads the results of these tests.
+    pub fn photograph(&self, name: &str) {
+        if let Some(folder) = env::var_os("LUME_TEST_PICTURES").map(PathBuf::from) {
+            self.share_monitor("Pantalla 1");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(format!("{name}.jpg")), self.picture(0).jpeg).unwrap();
         }
     }
 }

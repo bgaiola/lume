@@ -1,12 +1,7 @@
 //! What the tests ask this Mac, apart from the engine.
 use dispatch2::DispatchQueue;
 use lume_engine::Rect;
-use objc2::{
-    class, msg_send,
-    rc::Retained,
-    runtime::{NSObject, NSObjectProtocol},
-    sel, MainThreadMarker,
-};
+use objc2::MainThreadMarker;
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{
@@ -14,7 +9,7 @@ use objc2_core_foundation::{
     CGSize,
 };
 use objc2_core_graphics::{
-    CGEvent, CGEventSource, CGEventSourceStateID, CGMouseButton,
+    CGEvent, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType, CGMouseButton,
     CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 use std::{
@@ -44,6 +39,14 @@ pub fn front() -> i32 {
 pub fn pointer() -> (i32, i32) {
     let place = CGEvent::location(CGEvent::new(None).as_deref());
     (place.x as i32, place.y as i32)
+}
+/// A click of the person.
+pub fn click((x, y): (i32, i32)) {
+    let place = CGPoint::new(x.into(), y.into());
+    for what in [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp] {
+        let event = CGEvent::new_mouse_event(None, what, place, CGMouseButton::Left);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, event.as_deref());
+    }
 }
 pub fn button_is_down() -> bool {
     let everywhere = CGEventSourceStateID::CombinedSessionState;
@@ -191,16 +194,6 @@ pub fn is_private() -> bool {
     // SAFETY: that is how the system declares it.
     unsafe { IsSecureEventInputEnabled() != 0 }
 }
-/// Which window of a program has the keyboard, and where it is.
-pub fn keyboard_of(program: i32) -> String {
-    let window = ask(&application(program), "AXFocusedWindow");
-    let window = window
-        .as_ref()
-        .and_then(|window| window.downcast_ref::<AXUIElement>());
-    window.map_or("none".into(), |window| {
-        format!("{:?} at {:?}", text(window, "AXTitle"), place(window))
-    })
-}
 /// Asks the system to put a program in front, as a click in the Dock would.
 pub fn bring(program: i32) {
     // SAFETY: the attribute takes a boolean.
@@ -223,17 +216,6 @@ pub fn copy(text: &str) {
     drop(into);
     assert!(copy.wait().unwrap().success());
 }
-/// Whether the person has to say something when a program reads what was copied, in the systems that
-/// have a rule for that. 0 is the rule of the system, 1 that they are asked, and 2 that they are not.
-pub fn rule_of_the_clipboard() -> Option<isize> {
-    // SAFETY: only questions to objects of the system, when they know them.
-    unsafe {
-        let clipboard: Retained<NSObject> = msg_send![class!(NSPasteboard), generalPasteboard];
-        let known = clipboard.respondsToSelector(sel!(accessBehavior));
-        known.then(|| msg_send![&clipboard, accessBehavior])
-    }
-}
-
 pub fn program_called(name: &str) -> Option<i32> {
     let found = Command::new("/usr/bin/pgrep")
         .args(["-x", name])

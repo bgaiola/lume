@@ -17,15 +17,21 @@ use objc2_core_graphics::{
 use std::{
     ffi::c_void,
     ptr::NonNull,
+    sync::{Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
 
 /// How long a program can take to say who has the keyboard, or what is under the pointer, with all its
-/// answers together. A key that is held down takes longer to begin repeating.
-const PATIENCE: Duration = Duration::from_millis(300);
+/// answers together. Some need more than a second the first time. The technician goes on sending
+/// meanwhile, and what waits its turn has a limit too.
+const PATIENCE: Duration = Duration::from_millis(1_500);
 /// Before asking it again.
 const PAUSE: Duration = Duration::from_millis(15);
+/// One that has said nothing is left alone for a moment, and then it has to answer soon. Otherwise what is
+/// done in it would hold up everything else.
+const TRUCE: Duration = Duration::from_millis(300);
+const DISTRUST: Duration = Duration::from_millis(100);
 
 pub(super) fn may_show(ask: bool) -> Result<(), String> {
     if CGPreflightScreenCaptureAccess() || (ask && CGRequestScreenCaptureAccess()) {
@@ -55,7 +61,7 @@ pub(super) fn may_act(ask: bool) -> Result<(), String> {
 /// Whether the programs answer to Lume. Being in the list is not enough: the permission can be for some
 /// of them, or have ended.
 fn answers() -> bool {
-    match part(&everything(), "AXFocusedApplication", Limit::new()) {
+    match part(&everything(), "AXFocusedApplication", Limit::new(PATIENCE)) {
         Ok(Some(_)) => true,
         Err(Silence::Forbidden) => false,
         // There may be nothing in front, or something that takes long.
@@ -74,41 +80,87 @@ fn is_trusted_after_asking() -> bool {
     }
 }
 
-/// Whether the keys can go to the program in front. The keyboard can belong to a panel that is above it,
-/// of another program or of the same one, and what is written in the box of a password belongs to the
-/// person.
-pub(super) fn may_type(
-    front: &Front,
-    source: Source,
-    screens: &[(u32, Rect)],
-) -> Result<(), Refusal> {
-    let (everything, program) = (everything(), application(front.pid));
-    insist(|limit| {
-        let first = part(&everything, "AXFocusedApplication", limit)?;
-        if first.is_some_and(|first| process_of(&first).is_some_and(|pid| pid != front.pid)) {
-            return Ok(false);
-        }
-        if let Some(window) = part(&program, "AXFocusedWindow", limit)? {
-            let place = place_of(&window, limit)?;
-            if place.is_some_and(|place| !front.is_seen_at(&place, source, screens)) {
+/// Asks the programs, and remembers which one did not answer, and when.
+#[derive(Default)]
+pub(super) struct Questions {
+    silent: Mutex<Option<(i32, Instant)>>,
+}
+impl Questions {
+    fn silent(&self) -> MutexGuard<'_, Option<(i32, Instant)>> {
+        self.silent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the keys can go to the program in front. The keyboard can belong to a panel that is above
+    /// it, of another program or of the same one, and what is written in the box of a password belongs to
+    /// the person.
+    pub fn may_type(
+        &self,
+        front: &Front,
+        source: Source,
+        screens: &[(u32, Rect)],
+    ) -> Result<(), Refusal> {
+        let (everything, program) = (everything(), application(front.pid));
+        self.insist(front.pid, |limit| {
+            let first = part(&everything, "AXFocusedApplication", limit)?;
+            if first.is_some_and(|first| process_of(&first).is_some_and(|pid| pid != front.pid)) {
                 return Ok(false);
             }
-        }
-        let focused = part(&program, "AXFocusedUIElement", limit)?;
-        Ok(!is_password(focused, limit)?)
-    })
-}
+            if let Some(window) = part(&program, "AXFocusedWindow", limit)? {
+                let place = place_of(&window, limit)?;
+                if place.is_some_and(|place| !front.is_seen_at(&place, source, screens)) {
+                    return Ok(false);
+                }
+            }
+            let focused = part(&program, "AXFocusedUIElement", limit)?;
+            Ok(!is_password(focused, limit)?)
+        })
+    }
 
-/// Whether a program can be touched at a point.
-pub(super) fn may_press(program: i32, (x, y): (i32, i32)) -> Result<(), Refusal> {
-    let program = application(program);
-    insist(|limit| {
-        // SAFETY: the place where the answer is left is valid.
-        let found = receive(&program, limit, |place| unsafe {
-            program.copy_element_at_position(x as f32, y as f32, place)
-        })?;
-        Ok(!is_password(found, limit)?)
-    })
+    /// Whether a program can be touched at a point.
+    pub fn may_press(&self, pid: i32, (x, y): (i32, i32)) -> Result<(), Refusal> {
+        let program = application(pid);
+        self.insist(pid, |limit| {
+            // SAFETY: the place where the answer is left is valid.
+            let found = receive(&program, limit, |place| unsafe {
+                program.copy_element_at_position(x as f32, y as f32, place)
+            })?;
+            Ok(!is_password(found, limit)?)
+        })
+    }
+
+    /// Asks until the program has answered everything. Its silence is never a yes: while it lasts, nobody
+    /// knows what the person has in front.
+    fn insist(
+        &self,
+        pid: i32,
+        allows: impl Fn(Limit) -> Result<bool, Silence>,
+    ) -> Result<(), Refusal> {
+        let silent = self.silent().filter(|(silent, _)| *silent == pid);
+        let limit = Limit::new(match silent {
+            Some((_, since)) if since.elapsed() < TRUCE => return Err(Refusal::Ignored),
+            Some(_) => DISTRUST,
+            None => PATIENCE,
+        });
+        loop {
+            let outcome = match allows(limit) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(Refusal::Ignored),
+                Err(Silence::Forbidden) => Err("Application not allowed".into()),
+                Err(Silence::Busy) if limit.left() > PAUSE => {
+                    thread::sleep(PAUSE);
+                    continue;
+                }
+                Err(Silence::Busy) => {
+                    *self.silent() = Some((pid, Instant::now()));
+                    return Err(Refusal::Ignored);
+                }
+            };
+            if silent.is_some() {
+                *self.silent() = None;
+            }
+            return outcome;
+        }
+    }
 }
 
 /// Why there is no answer.
@@ -128,27 +180,12 @@ fn without(why: AXError) -> Result<(), Silence> {
         _ => Err(Silence::Busy),
     }
 }
-/// Asks until the program has answered everything. Its silence is never a yes: while it lasts, nobody
-/// knows what the person has in front.
-fn insist(allows: impl Fn(Limit) -> Result<bool, Silence>) -> Result<(), Refusal> {
-    let limit = Limit::new();
-    loop {
-        match allows(limit) {
-            Ok(true) => return Ok(()),
-            Ok(false) => return Err(Refusal::Ignored),
-            Err(Silence::Forbidden) => return Err("Application not allowed".into()),
-            Err(Silence::Busy) if limit.left() > PAUSE => thread::sleep(PAUSE),
-            Err(Silence::Busy) => return Err(Refusal::Ignored),
-        }
-    }
-}
-
 /// Until when a program can answer.
 #[derive(Clone, Copy)]
 struct Limit(Instant);
 impl Limit {
-    fn new() -> Self {
-        Self(Instant::now() + PATIENCE)
+    fn new(patience: Duration) -> Self {
+        Self(Instant::now() + patience)
     }
     fn left(self) -> Duration {
         self.0.saturating_duration_since(Instant::now())
@@ -277,10 +314,11 @@ mod tests {
         assert_eq!(without(AXError::APIDisabled), Err(Silence::Forbidden));
     }
 
+    const PROGRAM: i32 = 40;
     /// What comes out when a program answers this, the last one for ever, and how many times it is asked.
     fn after(answers: &[Result<bool, Silence>]) -> (Result<(), Refusal>, usize) {
         let asked = Cell::new(0);
-        let outcome = insist(|_| {
+        let outcome = Questions::default().insist(PROGRAM, |_| {
             let answer = answers[asked.get().min(answers.len() - 1)];
             asked.set(asked.get() + 1);
             answer
@@ -301,11 +339,27 @@ mod tests {
 
     #[test]
     fn and_its_silence_is_not_a_yes() {
-        let began = Instant::now();
-        let (outcome, asked) = after(&[Err(Silence::Busy)]);
-        assert_eq!(outcome, Err(Refusal::Ignored));
-        assert!(asked > 1);
+        let questions = Questions::default();
+        let ask = |pid, answer| {
+            let began = Instant::now();
+            let outcome = questions.insist(pid, |_| answer);
+            (outcome, began.elapsed())
+        };
+        let (busy, ignored) = (Err(Silence::Busy), Err(Refusal::Ignored));
+        let (outcome, took) = ask(PROGRAM, busy);
+        assert_eq!(outcome, ignored);
         // Each pause can last longer than what was asked for.
-        assert!(began.elapsed() < PATIENCE * 2);
+        assert!((PATIENCE - PAUSE..PATIENCE * 2).contains(&took), "{took:?}");
+        // The rest of what is done in it goes quickly, and the other programs do not notice.
+        assert_eq!(ask(PROGRAM, Ok(true)).0, ignored);
+        assert_eq!(ask(PROGRAM + 1, Ok(true)).0, Ok(()));
+        thread::sleep(TRUCE);
+        let (outcome, took) = ask(PROGRAM, busy);
+        assert_eq!(outcome, ignored);
+        assert!(took < PATIENCE / 2, "{took:?}");
+        // Until it answers again.
+        thread::sleep(TRUCE);
+        assert_eq!(ask(PROGRAM, Ok(true)).0, Ok(()));
+        assert!(ask(PROGRAM, busy).1 >= PATIENCE - PAUSE);
     }
 }

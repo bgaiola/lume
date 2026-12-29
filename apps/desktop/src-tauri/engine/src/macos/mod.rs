@@ -59,6 +59,10 @@ impl Desktop for System {
         Ok(Box::new(eye::Eye::open(source, self.owner)))
     }
     fn target(&self, point: Option<(i32, i32)>) -> Option<Target> {
+        // The person may have gone to a password while a program was answering.
+        if keyboard::is_private() {
+            return None;
+        }
         autoreleasepool(|_| match point {
             Some(point) => screen::window_at(point).map(|window| Target(window.into())),
             None => screen::in_front(&screen::screens()).map(|front| front.target()),

@@ -5,7 +5,7 @@
 //! front meanwhile never receives them. Only what belongs to the system, like Command and Tab, goes
 //! through the session too.
 use super::{
-    access,
+    access::Questions,
     keyboard::{self, Keyboard},
     screen::{self, Front},
 };
@@ -45,6 +45,7 @@ type Event = CFRetained<CGEvent>;
 
 pub(super) struct Hands {
     owner: i32,
+    questions: Questions,
     keyboard: Mutex<Keyboard>,
     /// Apart from the keyboard, so letting go never waits for something being written.
     mouse: Mutex<Mouse>,
@@ -73,6 +74,7 @@ impl Hands {
     pub fn new(owner: i32) -> Self {
         Self {
             owner,
+            questions: Questions::default(),
             keyboard: Mutex::default(),
             mouse: Mutex::default(),
         }
@@ -147,7 +149,7 @@ impl Hands {
             return Ok(None);
         };
         if presses {
-            access::may_press(program, place)?;
+            self.questions.may_press(program, place)?;
         }
         Ok(Some(Target(window.number.into())))
     }
@@ -166,7 +168,7 @@ impl Hands {
         if !screen::may_be_used(front.pid, self.owner) {
             return Err(Refusal::Ignored);
         }
-        access::may_type(&front, source, &screens)?;
+        self.questions.may_type(&front, source, &screens)?;
         Ok(front)
     }
 

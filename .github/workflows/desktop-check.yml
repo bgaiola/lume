@@ -57,7 +57,7 @@ jobs:
           LUME_REQUIRE_DISPLAY: 1
           LUME_TEST_PICTURES: ${{ runner.temp }}/pictures
       - name: What the screen showed when something failed
-        if: failure() && startsWith(matrix.system, 'macos')
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pictures (${{ matrix.system }})

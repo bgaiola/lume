@@ -10,8 +10,6 @@ mod cases;
 #[path = "../common/mod.rs"]
 mod common;
 #[cfg(target_os = "macos")]
-mod probe;
-#[cfg(target_os = "macos")]
 mod system;
 
 fn main() {

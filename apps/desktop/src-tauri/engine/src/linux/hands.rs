@@ -193,6 +193,9 @@ impl Hands {
     }
 
     fn write(&self, aim: Aim, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {
+        // The letters that need a key of their own have it from the beginning. Programs learn them better
+        // while the first ones arrive.
+        open(&self.keyboard).strokes(&self.link, keys)?;
         let mut rest = keys;
         while !rest.is_empty() {
             let group = together(rest, GROUP);

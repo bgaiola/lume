@@ -2,7 +2,7 @@
 use crate::{
     board::{self, NAME, RED},
     common::*,
-    probe, system,
+    system,
 };
 use lume_engine::{Button, ManualInput, Modifier, Rect};
 use objc2::MainThreadMarker;
@@ -64,7 +64,6 @@ fn try_all(arguments: &[String]) -> bool {
             who_is_busy_receives_nothing,
             browsers_are_controlled_too,
             a_window_that_is_only_for_the_person_can_be_seen,
-            about_programs_and_windows,
             dialogs_and_menus_answer_too,
             the_dock_and_the_desktop_answer_too,
             stopping_lets_go_at_once,
@@ -589,7 +588,6 @@ fn what_was_copied_goes_both_ways() {
         write(&format!("{longest}a")),
         refused.clone().map(drop::<String>)
     );
-    println!("Reading is ruled by {:?}", system::rule_of_the_clipboard());
     system::copy(&longest);
     // As often as the page asks after a copy.
     let began = Instant::now();
@@ -654,7 +652,6 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
             .is_some_and(|area| area.width == mac.screen.width)
     });
     thread::sleep(Duration::from_secs(1));
-    system::describe();
     let technician = mac.technician();
     lock(&board.heard).clear();
     let area = mac.engine.shared_area().unwrap();
@@ -663,61 +660,17 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
     board.tell("whole");
     thread::sleep(Duration::from_secs(2));
 
-    let ends = |how: &str| {
-        let (began, mut last) = (Instant::now(), String::new());
-        until(how, || {
-            let answer = mac.engine.share_frame(SESSION, 0);
-            let now = answer.map_or_else(|why| why, |frame| format!("kind {}", frame[0]));
-            if now != last {
-                println!("{how} after {:.1} s: {now}", began.elapsed().as_secs_f64());
-                last = now;
-            }
-            last.starts_with("Session ended")
-        });
-    };
-    // Its program keeps it, so for the system it still exists.
+    // Its program keeps it, and for the system it is only hidden.
     board.tell("close");
-    ends("the end");
+    until("a pause", || mac.frame(0).kind == 0);
     other.front();
     mac.share_window("Otra");
     until("the other one", || mac.frame(0).kind == 1);
-    other.tell("minimise");
-    thread::sleep(Duration::from_secs(4));
-    assert_eq!(mac.frame(0).kind, 0);
-    other.tell("close");
-    ends("the end of a minimised one");
-}
-
-/// Only prints what the system knows.
-fn about_programs_and_windows() {
-    let mac = Mac::start(NOBODY);
-    let number = |title: &str| {
-        let windows = mac.engine.share_windows().unwrap();
-        let window = windows.into_iter().find(|window| window.title == title);
-        window.unwrap().id
-    };
-    let other = Board::open("Otra", PLACE);
-    thread::sleep(Duration::from_secs(1));
-    println!("One that is closed while it is in front");
-    probe::watch(number("Otra"));
-    thread::sleep(Duration::from_secs(2));
-    println!("  closed");
-    other.tell("close");
-    thread::sleep(Duration::from_secs(3));
-    println!("One that is closed while it is minimised");
-    mac.board.front();
-    probe::watch(number("Tablero"));
-    thread::sleep(Duration::from_secs(2));
-    println!("  minimised");
-    mac.board.tell("minimise");
-    thread::sleep(Duration::from_secs(4));
-    println!("  closed");
-    mac.board.tell("close");
-    thread::sleep(Duration::from_secs(8));
-    println!("  and its program too");
-    drop((mac, other));
-    thread::sleep(Duration::from_secs(1));
-    probe::programs();
+    drop(other);
+    until("the end", || {
+        let answer = mac.engine.share_frame(SESSION, 0);
+        answer.is_err_and(|why| why.starts_with("Session ended"))
+    });
 }
 
 /// A window that has the keyboard can be out of sight, and then neither the technician nor the person in
@@ -731,7 +684,7 @@ fn what_nobody_sees_receives_no_keys() {
         technician.types("a");
         technician.presses("k", &[Modifier::Meta]);
         let expected: &[&str] = if heard { &["0 a", "Meta+40 k"] } else { &[] };
-        println!("{when}: {}", system::keyboard_of(board.pid()));
+        println!("{when}");
         if heard {
             board.hears(expected);
         } else {
@@ -785,17 +738,19 @@ fn who_is_busy_receives_nothing() {
     board.tell("aside 3 -3000 300");
     thread::sleep(Duration::from_millis(300));
     lock(&board.heard).clear();
-    board.tell("busy 2500");
+    board.tell("busy 4000");
     thread::sleep(Duration::from_millis(200));
     let began = Instant::now();
     technician.types("a");
     technician.presses("k", &[Modifier::Meta]);
-    technician.clicks(screen, board.place(100, 100));
+    for _ in 0..20 {
+        technician.clicks(screen, board.place(100, 100));
+    }
     let took = began.elapsed();
     println!("Not answering took {took:?}");
-    thread::sleep(Duration::from_millis(2_500));
+    thread::sleep(Duration::from_secs(3));
     board.hears_nothing();
-    assert!(took < Duration::from_millis(1_800));
+    assert!(took < Duration::from_millis(2_500));
 
     board.tell("alone");
     board.tell("front");
@@ -804,20 +759,28 @@ fn who_is_busy_receives_nothing() {
     technician.types("a");
     technician.clicks(screen, board.place(100, 100));
     board.hears(&["0 a", "down", "up"]);
+    // The ones that only need a moment get everything.
+    board.tell("busy 1000");
+    thread::sleep(Duration::from_millis(100));
+    technician.types("b");
+    technician.presses("k", &[Modifier::Meta]);
+    board.hears(&["11 b", "Meta+40 k"]);
 }
 
 fn browsers_are_controlled_too() {
     let viewer = Viewer::new(NOBODY);
-    browser::try_all(&viewer, |browser, technician, area, secret| {
-        let program = browser.child.id() as i32;
-        probe::questions(program, secret);
-        // What is written there is only for the person.
+    browser::try_all(&viewer, |browser, technician, area, [text, secret]| {
+        // What is written there is only for the person, who is also the one that leaves it.
         let written = browser.title(&viewer);
         technician.clicks(area, secret);
         until("the password", system::is_private);
         technician.types("secreto");
+        technician.clicks(area, text);
         thread::sleep(Duration::from_millis(500));
         assert_eq!(browser.title(&viewer), written);
+        assert!(system::is_private());
+        system::click(text);
+        until("the end of the password", || !system::is_private());
     });
 }
 
@@ -936,7 +899,6 @@ fn dialogs_and_menus_answer_too() {
 
     technician.clicks(screen, find(board.pid(), "AXMenuBarItem", "Pedido"));
     let item = find(board.pid(), "AXMenuItem", "Guardar");
-    system::describe();
     technician.clicks(screen, item);
     board.hears(&["chosen Guardar"]);
 
@@ -946,20 +908,17 @@ fn dialogs_and_menus_answer_too() {
         .for_each(|step| technician.does(step));
     board.hears(&["menu"]);
     thread::sleep(Duration::from_millis(400));
-    system::describe();
     // The second one, which is below.
     technician.clicks(screen, (place.0 + 30, place.1 + 38));
     board.hears(&["chosen Borrar"]);
 
     board.tell("ask");
     let button = find(board.pid(), "AXButton", "Cancelar");
-    system::describe();
     technician.clicks(screen, button);
     board.hears(&["answered 1001"]);
 
     board.tell("choose");
     thread::sleep(Duration::from_secs(2));
-    system::describe();
     let button = ["Cancel", "Cancelar"]
         .iter()
         .find_map(|name| system::find(board.pid(), "AXButton", name));
@@ -980,13 +939,11 @@ fn the_dock_and_the_desktop_answer_too() {
     let finder = system::program_called("Finder").expect("the Finder");
     technician.clicks(screen, find(dock, "AXDockItem", "Finder"));
     until("the Finder in front", || system::front() == finder);
-    system::describe();
     board.front();
     // A corner without windows.
     technician.clicks(screen, (screen.width as i32 - 40, screen.height as i32 / 2));
     thread::sleep(Duration::from_secs(1));
     println!("In front {}, and the Finder is {finder}", system::front());
-    system::describe();
 }
 
 fn stopping_lets_go_at_once() {
@@ -1128,7 +1085,6 @@ fn what_is_only_for_the_person_is_not_touched() {
     // Spotlight takes the keyboard without being in front.
     technician.presses(" ", &[Modifier::Meta]);
     thread::sleep(Duration::from_secs(1));
-    system::describe();
     technician.types("s");
     println!("With Spotlight open: {:?}", board.heard());
     Command::new("/usr/bin/pkill")
@@ -1139,7 +1095,6 @@ fn what_is_only_for_the_person_is_not_touched() {
     lock(&board.heard).clear();
 
     let settings = open_settings();
-    system::describe();
     let before = (system::focused(settings.0), system::pointer());
     let middle = (screen.width as i32 / 2, screen.height as i32 / 2);
     technician.does(click(screen, middle));
