@@ -280,13 +280,21 @@ export class CustomerSession extends Observable<CustomerState, CustomerHappening
 
   private listen(): void {
     const { client, desk, chat, files, journal, microphone } = this;
+    // Another technician may come, and nobody should be heard without knowing it.
+    const hushWhenAlone = () => {
+      if (client.alone && microphone.open) {
+        microphone.hush();
+      }
+    };
     client.on('stateChange', ({ state }) => {
       this.met ||= state === 'connected';
       this.update({ link: state });
+      hushWhenAlone();
     });
     let attending: string | null = null;
     client.on('presence', ({ presence, visit }) => {
       this.update({ presence });
+      hushWhenAlone();
       if (presence === 'here') {
         if (attending && visit !== attending) {
           this.emit('relieved', undefined);

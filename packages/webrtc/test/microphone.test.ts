@@ -37,11 +37,14 @@ it('says it is on from the moment it listens, even if the connection takes its t
   );
   void microphone.talk();
   expect(status()).toBe('asking');
+  expect(microphone.open).toBe(true);
   answer().allow();
   await tick();
   expect(status()).toBe('on');
+  expect(microphone.open).toBe(true);
   microphone.hush();
   expect(status()).toBe('off');
+  expect(microphone.open).toBe(false);
   expect(track.readyState).toBe('ended');
   expect(told).toEqual(['started', 'stopped']);
 });
@@ -81,6 +84,7 @@ it('can be tried again after a refusal, and notices when it is unplugged', async
   answer().deny();
   await tick();
   expect(status()).toBe('blocked');
+  expect(microphone.open).toBe(false);
   void microphone.talk();
   answer().allow();
   await tick();

@@ -62,12 +62,20 @@ export function fakeScreen() {
 
 /**
  * The native side of the application, imitated: two monitors, one window and a
- * text field that shows what is typed from afar. `testCalls` keeps everything
- * it was told, and `testRefuse` makes it answer the way each system can.
+ * text field that shows what is typed from afar. What is `selected` there can
+ * be copied. `testCalls` keeps everything it was told, and `testRefuse` makes
+ * it answer the way each system can.
  */
 export function fakeDesktop() {
   const calls = (window.testCalls = []);
-  const machine = (window.testMachine = { text: '', clipboard: '', clicks: 0, pointer: [-1, -1] });
+  const machine = (window.testMachine = {
+    text: '',
+    selected: '',
+    clipboard: '',
+    clicks: 0,
+    pointer: [-1, -1],
+    windows: [{ id: 11, title: 'Presupuesto cocina', app: 'Hoja de cálculo' }],
+  });
   const displays = [
     { id: 1, title: 'Monitor 1', width: 1920, height: 1080, primary: true },
     { id: 2, title: 'Monitor 2', width: 1280, height: 1024, primary: false },
@@ -103,7 +111,7 @@ export function fakeDesktop() {
       elevated: false,
     }),
     share_displays: () => displays,
-    share_windows: () => [{ id: 11, title: 'Presupuesto cocina', app: 'Hoja de cálculo' }],
+    share_windows: () => machine.windows,
     begin_display_share: ({ displayId }) => {
       display = displays.find(({ id }) => id === displayId);
     },
@@ -133,11 +141,19 @@ export function fakeDesktop() {
       if (event.kind === 'text') machine.text += event.text;
       if (event.kind === 'press' && event.key === 'Backspace')
         machine.text = machine.text.slice(0, -1);
-      if (event.kind === 'press' && event.key === 'v' && event.modifiers.length > 0) {
-        machine.text += machine.clipboard;
+      if (event.kind === 'press' && event.modifiers.length > 0) {
+        if (event.key === 'v') machine.text += machine.clipboard;
+        // Programs take their time to copy.
+        if (event.key === 'c' && machine.selected) {
+          setTimeout(() => (machine.clipboard = machine.selected), 150);
+        }
       }
     },
-    clipboard_read: () => machine.clipboard,
+    clipboard_read: () => {
+      if (!machine.clipboard) throw new Error('No text in clipboard');
+      if (machine.clipboard.length > 64_000) throw new Error('Text too long');
+      return machine.clipboard;
+    },
     clipboard_write: ({ text }) => {
       machine.clipboard = text;
     },

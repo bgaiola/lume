@@ -5,10 +5,15 @@ import {
   type SessionStatsResponse,
 } from '@lume/protocol';
 import { formatDate, t } from '@lume/ui';
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { createRoute, Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ArrowRight } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
@@ -54,6 +59,17 @@ function OpenSessions(): JSX.Element | null {
     refetchOnWindowFocus: true,
     staleTime: 0,
   });
+  const cache = useQueryClient();
+  const open = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const ids = data?.sessions.map((session) => session.id) ?? [];
+    if (data && open.current.some((before) => !ids.includes(before))) {
+      // One of them has just ended: from now on it is in the history.
+      void cache.invalidateQueries({ queryKey: ['sessions', 'list', 'past'] });
+      void cache.invalidateQueries({ queryKey: ['sessions', 'stats'] });
+    }
+    open.current = ids;
+  }, [data, cache]);
   if (!data?.sessions.length) {
     return null;
   }
@@ -213,14 +229,24 @@ function Filters({ search }: { search: Search }): JSX.Element {
   const change = (changes: Partial<Search>) =>
     void navigate({ search: (now) => ({ ...now, ...changes }), replace: true });
 
-  // Searches when they stop writing. A link to the whole list empties it.
-  useEffect(() => setText(search.q ?? ''), [search.q]);
+  // Searches when they stop writing. What is in the box is theirs, unless what
+  // is being looked for changes from outside, such as a link to the whole list.
+  const asked = useRef(search.q);
+  useEffect(() => {
+    if (search.q !== asked.current) {
+      asked.current = search.q;
+      setText(search.q ?? '');
+    }
+  }, [search.q]);
   useEffect(() => {
     const q = text.trim() || undefined;
-    if (q === search.q) {
+    if (q === asked.current) {
       return;
     }
-    const timer = setTimeout(() => change({ q }), 300);
+    const timer = setTimeout(() => {
+      asked.current = q;
+      change({ q });
+    }, 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);

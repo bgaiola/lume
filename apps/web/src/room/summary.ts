@@ -48,6 +48,20 @@ export async function summaryWriter(): Promise<SummaryWriter> {
   }
 }
 
+/**
+ * Where a draft goes: under what somebody has written, or in the place of an
+ * earlier draft that is still as it was.
+ */
+export function placeDraft(
+  summary: string,
+  { before, draft, limit }: { before: string; draft: string; limit: number },
+): { summary: string; placed: string } {
+  const written = before && summary.endsWith(before) ? summary.slice(0, -before.length) : summary;
+  const above = written.trim() ? `${written.trimEnd()}\n\n` : '';
+  const placed = draft.slice(0, Math.max(0, limit - above.length)).trimEnd();
+  return { summary: placed ? above + placed : summary, placed: placed || before };
+}
+
 export async function draftSummary(
   notes: string,
   writer: SummaryWriter,

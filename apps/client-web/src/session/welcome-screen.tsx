@@ -172,7 +172,7 @@ export function WelcomeScreen({
 
         <p className="mt-6 text-sm text-ink-secondary">
           {t(
-            'Para usar tu ratón y tu teclado, guardar imágenes o grabar tendrán que pedirte permiso cada vez. Puedes salir cuando quieras.',
+            'Para usar tu ratón y tu teclado, guardar imágenes o grabar tendrán que pedirte permiso. Puedes retirarlo, o salir, cuando quieras.',
           )}{' '}
           <OutsideLink to="/privacidad#s2">{t('Qué se guarda de la sesión')}</OutsideLink>
         </p>

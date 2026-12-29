@@ -1,6 +1,10 @@
-import { type AssistanceKind } from '@lume/protocol';
+import { type AssistanceKind, type ClipboardFailure } from '@lume/protocol';
 import { t } from '@lume/ui';
 import { type LumeDisconnectReason } from '@lume/webrtc';
+
+import { type RoomAccess } from './access';
+
+import { ApiClientError } from '@/lib/api';
 
 /** What is told to the technician about each permission. `{peer}` starts the sentence. */
 export const permissionWords: Record<
@@ -28,6 +32,30 @@ export const permissionWords: Record<
     withdrawn: (peer) => t('{peer} ha dejado de compartir el portapapeles.', { peer }),
   },
 };
+
+/** Why the text did not get from one computer to the other. */
+export const clipboardWords: Record<ClipboardFailure, (peer: string) => string> = {
+  unchanged: (peer) => t('No se ha copiado texto nuevo en el equipo de {peer}.', { peer }),
+  empty: (peer) => t('No hay texto en el portapapeles de {peer}.', { peer }),
+  long: (peer) =>
+    t('Lo copiado es demasiado largo para traerlo. Pídele a {peer} que te lo envíe como archivo.', {
+      peer,
+    }),
+  unavailable: (peer) => t('No se ha podido leer el portapapeles de {peer}.', { peer }),
+  unpasted: (peer) => t('No se ha pegado: el portapapeles de {peer} no responde.', { peer }),
+};
+
+/** Why the session could not be ended, and what to do. */
+export function endProblem(error: unknown, { scope }: RoomAccess): string {
+  if (!(error instanceof ApiClientError) || error.statusCode !== 401) {
+    return t('No se ha podido finalizar. Comprueba tu conexión y vuelve a intentarlo.');
+  }
+  return scope === 'account'
+    ? t(
+        'Has salido de tu cuenta en este navegador. Entra de nuevo desde otra pestaña y vuelve a intentarlo aquí.',
+      )
+    : t('El acceso a esta sesión ha caducado.');
+}
 
 /** Why the session is over, for the technician. */
 export const endings: Record<LumeDisconnectReason, () => string> = {

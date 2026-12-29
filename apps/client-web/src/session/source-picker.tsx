@@ -1,6 +1,6 @@
 import { t } from '@lume/ui';
 import { AppWindow, Monitor, RotateCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { shareDisplays, shareWindows, type NativeSource } from '@/lib/desktop-share';
 
@@ -25,6 +25,11 @@ export function SourcePicker({
 }): JSX.Element {
   const [options, setOptions] = useState<readonly Option[]>([]);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  /** The title of what they had chosen, when it is not there any more. */
+  const [gone, setGone] = useState<string | null>(null);
+  const chosen = useRef(value);
+  chosen.current = value;
+  const offered = useRef(false);
 
   const load = useCallback(async () => {
     setState('loading');
@@ -47,8 +52,19 @@ export function SourcePicker({
     ];
     setOptions(found);
     setState(screens.status === 'rejected' && programs.status === 'rejected' ? 'failed' : 'ready');
-    const main = displays.find(({ primary }) => primary) ?? displays[0];
-    onChange(found.find(({ source }) => source.id === main?.id) ?? null);
+    const { current: before } = chosen;
+    const same = before && found.find((option) => keyOf(option) === keyOf(before));
+    setGone(before && !same ? before.title : null);
+    if (before) {
+      // A window may have been closed. Nothing else is ever shown in its place.
+      onChange(same ?? null);
+    } else if (!offered.current) {
+      const main = displays.find(({ primary }) => primary) ?? displays[0];
+      onChange(
+        found.find(({ source }) => source.kind === 'display' && source.id === main?.id) ?? null,
+      );
+    }
+    offered.current ||= found.length > 0;
   }, [onChange]);
   useEffect(() => void load(), [load]);
 
@@ -62,7 +78,10 @@ export function SourcePicker({
               type="radio"
               name="share-source"
               checked={value !== null && keyOf(value) === keyOf(option)}
-              onChange={() => onChange(option)}
+              onChange={() => {
+                setGone(null);
+                onChange(option);
+              }}
             />
             {option.source.kind === 'display' ? (
               <Monitor size={18} aria-hidden />
@@ -77,6 +96,11 @@ export function SourcePicker({
         ))}
         {state === 'loading' && <p role="status">{t('Buscando monitores y ventanas…')}</p>}
       </div>
+      {gone && (
+        <p role="alert" className="text-danger">
+          {t('{what} ya no está. Elige otra cosa.', { what: gone })}
+        </p>
+      )}
       {state === 'failed' && (
         <p role="alert" className="text-danger">
           {t(

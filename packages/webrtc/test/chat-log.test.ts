@@ -191,3 +191,30 @@ it('refuses empty and endless messages', () => {
   expect(log.send('x'.repeat(1001))).toBe(false);
   expect(log.getState().entries).toEqual([]);
 });
+
+it('takes only so much from somebody who writes without end', async () => {
+  const customer = new ChatLog();
+  const [x, y] = channelPair();
+  customer.attach({ channel: y, visit: 'tech' });
+  await settle();
+  const changes = vi.fn();
+  customer.subscribe(changes);
+  const write = async (times: number) => {
+    for (let i = 0; i < times; i++) {
+      const message = { type: 'chat-message', id: crypto.randomUUID(), text: `ruido ${i}` };
+      x.send(JSON.stringify(message));
+      x.send(JSON.stringify({ type: 'chat-typing' }));
+      if (i % 50 === 0) {
+        await settle();
+      }
+    }
+    await settle();
+  };
+  await write(2_000);
+  expect(changes.mock.calls.length).toBeLessThan(500);
+  // Nothing was lost in silence: whoever wrote them sees which ones have arrived.
+  expect(y.ofType('chat-received')).toHaveLength(customer.getState().entries.length);
+  vi.advanceTimersByTime(60_000);
+  await write(1);
+  expect(texts(customer).at(-1)).toBe('ruido 0');
+});

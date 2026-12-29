@@ -34,8 +34,8 @@ import { Recording } from './recording';
 const quietBytes = 100 * 1024 * 1024;
 const quietFiles = 20;
 const statsEveryMs = 2_000;
-/** Time the other computer needs to put what was copied on its clipboard. */
-const copyMs = 300;
+/** What was saved while leaving may still be on its way to the downloads. */
+const savingMs = 2 * 60_000;
 
 /** A capture or a recording made in this session. */
 export interface Take {
@@ -60,8 +60,8 @@ export interface RoomState {
 }
 
 type RoomHappenings = {
-  /** Text copied on the other computer, for this one's clipboard. */
-  copied: { text: string };
+  /** Their microphone was closed for them, because there is nobody to hear it. */
+  hushed: undefined;
 };
 
 /** One visit of the technician to a session: everything alive while the page is open. */
@@ -76,7 +76,6 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
   private readonly journal: EventJournal;
   private readonly statsReader = new StatsReader();
   private statsTimer: ReturnType<typeof setInterval> | undefined;
-  private copyTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     { session, hostToken, iceServers, signalingUrl }: HostTokenResponse,
@@ -125,35 +124,39 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     this.host.disconnect('user');
   }
 
+  /** The service has ended the session. There is no need to wait for the news. */
+  over(): void {
+    this.host.disconnect('ended');
+  }
+
+  /** Nobody can reach any more what this visit kept in the browser. */
+  discard(): void {
+    setTimeout(() => {
+      this.received.discard();
+      this.recording.discard();
+    }, savingMs);
+  }
+
   /** What the customer sees and hears stops, and so does everything allowed. */
   private close(): void {
     clearInterval(this.statsTimer);
-    clearTimeout(this.copyTimer);
     this.microphone.hush();
     this.desk.detach();
     this.chat.detach();
     this.files.detach();
   }
 
-  readonly act = (input: ManualInput): void => {
-    this.desk.act(input);
-  };
+  /** Answers whether it left. */
+  readonly act = (input: ManualInput): boolean => this.desk.act(input);
 
-  /** Copies there, and brings what was copied once it is on the clipboard. */
-  copy(cut: boolean): void {
-    this.act({ kind: 'press', key: cut ? 'x' : 'c', modifiers: [this.mainKey] });
-    if (this.desk.getState().permissions.clipboard === 'granted') {
-      clearTimeout(this.copyTimer);
-      this.copyTimer = setTimeout(() => this.desk.readClipboard(), copyMs);
-    }
+  /** Copies there, and brings what was copied when the clipboard is shared. */
+  copy(cut: boolean): boolean {
+    return this.desk.act({ kind: 'press', key: cut ? 'x' : 'c', modifiers: [this.mainKey] }, null);
   }
 
-  /** With text, it is put on the customer's clipboard first. */
-  paste(text: string | null): void {
-    if (text) {
-      this.desk.sendClipboard(text);
-    }
-    this.act({ kind: 'press', key: 'v', modifiers: [this.mainKey] });
+  /** A text is put on the customer's clipboard first. */
+  paste(text: string | null): boolean {
+    return this.desk.act({ kind: 'press', key: 'v', modifiers: [this.mainKey] }, text ?? undefined);
   }
 
   /** The key for shortcuts on the customer's computer. */
@@ -179,7 +182,7 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     const received = this.files.getState().transfers.filter(({ direction }) => direction === 'in');
     const kept = received.filter(({ state }) => state === 'done' || state === 'moving');
     const bytes = kept.reduce((total, transfer) => total + transfer.size, size);
-    return !risky && bytes <= quietBytes && received.length <= quietFiles;
+    return !risky && bytes <= quietBytes && received.length < quietFiles;
   }
 
   private listen(sessionCode: string): void {
@@ -194,8 +197,12 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
         lostAt: state === 'reconnecting' ? (lostAt ?? Date.now()) : null,
         ...(working ? {} : { stats: emptyStats }),
       });
+      this.hushWhenAlone();
     });
-    host.on('presence', ({ presence }) => this.update({ presence }));
+    host.on('presence', ({ presence }) => {
+      this.update({ presence });
+      this.hushWhenAlone();
+    });
     host.on('assistance', (peer) => {
       desk.attach(peer);
       chat.attach(peer);
@@ -216,12 +223,13 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     recording.on('saved', ({ file, extension, part }) =>
       this.keep(file, takeName(sessionCode, extension, new Date(), part)),
     );
-    // A permission to record that is over ends the recording, whoever ended it.
+    // The permission to record and the recording end together, whichever is first.
     desk.on('ended', ({ kind }) => {
       if (kind === 'record') {
         recording.stop();
       }
     });
+    recording.on('over', () => desk.stop('record'));
     microphone.on('started', () => {
       desk.setTalking(true);
       journal.record('VOICE_STARTED');
@@ -230,7 +238,6 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
       desk.setTalking(false);
       journal.record('VOICE_ENDED');
     });
-    desk.on('clipboard', ({ text }) => this.emit('copied', { text }));
     let greeted = false;
     desk.subscribe(() => {
       const present = desk.getState().customer !== null;
@@ -245,6 +252,14 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
         journal.record('FILE_TO_TECHNICIAN', { fileName: name.slice(0, 200), fileSize: size });
       }
     });
+  }
+
+  /** Somebody may come later, and nobody should be heard without knowing it. */
+  private hushWhenAlone(): void {
+    if (this.host.alone && this.microphone.open) {
+      this.microphone.hush();
+      this.emit('hushed', undefined);
+    }
   }
 
   private async readStats(): Promise<void> {

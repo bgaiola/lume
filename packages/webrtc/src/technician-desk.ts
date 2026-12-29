@@ -1,16 +1,20 @@
 import {
   assistanceKind,
+  clipboardTextLimit,
   needsInputFeature,
   readAssistance,
   type AssistanceFeature,
   type AssistanceKind,
   type AssistanceMessage,
   type CaptureFrameState,
+  type ClipboardFailure,
   type ManualInput,
 } from '@lume/protocol';
 
+import { follow, pack } from './channel';
 import { Observable } from './observable';
 import { type PeerChannel } from './peer-session';
+import { Quota } from './quota';
 
 type Ready = Extract<AssistanceMessage, { type: 'ready' }>;
 type Share = Extract<AssistanceMessage, { type: 'share' }>;
@@ -39,6 +43,7 @@ type TechnicianHappenings = {
   /** A permission that was in use is over. */
   ended: { kind: AssistanceKind; by: 'customer' | 'technician' | 'cut' };
   clipboard: { text: string };
+  clipboardFailed: { reason: ClipboardFailure };
   /** The customer's computer did not accept an action. Control goes on. */
   refused: { reason: 'elevated' | 'application' };
 };
@@ -59,6 +64,8 @@ const nothing: TechnicianDeskState = {
 /** Beyond these, messages are piling up and the technician is not seeing the result. */
 const motionLimitBytes = 8 * 1024;
 const actionLimitBytes = 64 * 1024;
+/** In ten seconds. The customer's side has little to say. */
+const messageLimit = 300;
 
 /**
  * The technician's side of the permissions.
@@ -72,6 +79,8 @@ export class TechnicianDesk extends Observable<TechnicianDeskState, TechnicianHa
   private unlisten = (): void => undefined;
   private readonly ids = new Map<AssistanceKind, string>();
   private connected = false;
+  /** A long text on its way. It is not a reason to refuse what comes after it. */
+  private textBytes = 0;
 
   constructor(private readonly features: readonly AssistanceFeature[]) {
     super(nothing);
@@ -80,22 +89,19 @@ export class TechnicianDesk extends Observable<TechnicianDeskState, TechnicianHa
   attach({ channel }: PeerChannel): void {
     this.detach();
     this.channel = channel;
+    this.textBytes = 0;
+    const lately = new Quota(messageLimit);
     const greet = () => this.send({ type: 'hello', features: [...this.features] });
-    const receive = ({ data }: MessageEvent) => {
-      const message = readAssistance(data);
-      if (message) {
-        this.receive(message);
-      }
-    };
-    const close = () => this.detach();
-    channel.addEventListener('open', greet);
-    channel.addEventListener('message', receive);
-    channel.addEventListener('close', close);
-    this.unlisten = () => {
-      channel.removeEventListener('open', greet);
-      channel.removeEventListener('message', receive);
-      channel.removeEventListener('close', close);
-    };
+    this.unlisten = follow(channel, {
+      open: greet,
+      message: (data) => {
+        const message = readAssistance(data);
+        if (message && lately.take()) {
+          this.receive(message);
+        }
+      },
+      close: () => this.detach(),
+    });
     if (channel.readyState === 'open') {
       greet();
     }
@@ -154,8 +160,14 @@ export class TechnicianDesk extends Observable<TechnicianDeskState, TechnicianHa
     }
   }
 
-  /** Returns whether it was sent. */
-  act(input: ManualInput): boolean {
+  /**
+   * Returns whether it was sent.
+   *
+   * With permission to share the clipboard, a combination that pastes takes
+   * the `clipboard` text there before, and one that copies brings with `null`
+   * what it leaves on it, as `clipboard` or `clipboardFailed`.
+   */
+  act(input: ManualInput, clipboard?: string | null): boolean {
     const { channel } = this;
     const { permissions, frame } = this.getState();
     const id = this.ids.get('control');
@@ -170,21 +182,36 @@ export class TechnicianDesk extends Observable<TechnicianDeskState, TechnicianHa
       return false;
     }
     const isMotion = input.kind === 'move' || input.kind === 'wheel';
-    if (!letsGo && channel.bufferedAmount > (isMotion ? motionLimitBytes : actionLimitBytes)) {
+    const limit = isMotion ? motionLimitBytes : actionLimitBytes;
+    if (channel.bufferedAmount === 0) {
+      this.textBytes = 0;
+    }
+    if (!letsGo && channel.bufferedAmount > limit + this.textBytes) {
       return false;
     }
-    this.send({ type: 'input', id, input, at: Math.round(performance.now()) });
+    const shared = this.ids.get('clipboard');
+    const shares = clipboard !== undefined && shared && permissions.clipboard === 'granted';
+    if (shares && (clipboard?.length ?? 0) > clipboardTextLimit) {
+      return false;
+    }
+    const message = pack({
+      type: 'input',
+      id,
+      input,
+      at: Date.now(),
+      ...(shares ? { clipboard: { id: shared, text: clipboard } } : {}),
+    } satisfies AssistanceMessage);
+    if (!message || channel.readyState !== 'open') {
+      return false;
+    }
+    if (shares && clipboard) {
+      this.textBytes += message.length * 3;
+    }
+    channel.send(message);
     return true;
   }
 
-  sendClipboard(text: string): void {
-    const id = this.ids.get('clipboard');
-    if (id && this.getState().permissions.clipboard === 'granted') {
-      this.send({ type: 'clipboard', id, text });
-    }
-  }
-
-  /** The answer arrives as `clipboard`. */
+  /** Whatever is there. The answer is `clipboard` or `clipboardFailed`. */
   readClipboard(): void {
     const id = this.ids.get('clipboard');
     if (id && this.getState().permissions.clipboard === 'granted') {
@@ -256,6 +283,11 @@ export class TechnicianDesk extends Observable<TechnicianDeskState, TechnicianHa
           this.getState().permissions.clipboard === 'granted'
         ) {
           this.emit('clipboard', { text: message.text });
+        }
+        break;
+      case 'clipboard-failed':
+        if (this.ids.get('clipboard') === message.id) {
+          this.emit('clipboardFailed', { reason: message.reason });
         }
         break;
       case 'refused':

@@ -1,4 +1,4 @@
-import { type AssistanceKind, type ManualInput } from '@lume/protocol';
+import { clipboardTextLimit, type AssistanceKind, type ManualInput } from '@lume/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CustomerDesk, type CustomerShare, type CustomerTools } from '../src/customer-desk';
@@ -73,10 +73,11 @@ async function grant(
 const allow = (desk: CustomerDesk) => desk.allow(desk.getState().question?.id ?? 'none');
 const deny = (desk: CustomerDesk) => desk.deny(desk.getState().question?.id ?? 'none');
 
-let now = 1_000;
+const noon = Date.UTC(2027, 0, 1, 12);
+let now = noon;
 beforeEach(() => {
-  now = 1_000;
-  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  now = noon;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -312,6 +313,48 @@ describe('actions', () => {
     expect(done.at(-1)?.input.kind).toBe('click');
   });
 
+  it('are carried out again after the clock of the other computer changes', async () => {
+    const { tools, done } = fakeTools();
+    const desks = setUp(twoMonitors(tools));
+    await settle();
+    await grant(desks, 'control');
+    const id = desks.a.ofType<{ id: string }>('request').at(-1)!.id;
+    let theirs = now;
+    const click = async () => {
+      const input = { kind: 'click', x: 0.5, y: 0.5, button: 'left' };
+      desks.a.send(JSON.stringify({ type: 'input', id, input, at: theirs }));
+      await settle();
+    };
+    const wait = (ms: number) => {
+      now += ms;
+      theirs += ms;
+    };
+    await click();
+    expect(done).toHaveLength(1);
+
+    // It was ten minutes ahead, and somebody has put it right.
+    theirs -= 10 * 60_000;
+    for (let i = 0; i < 5; i++) {
+      wait(500);
+      await click();
+    }
+    expect(done, 'they may still be from before a cut').toHaveLength(1);
+    wait(1_000);
+    await click();
+    wait(100);
+    await click();
+    expect(done.length).toBeGreaterThanOrEqual(2);
+
+    // And a cut after that is told apart as always.
+    const { length } = done;
+    now += 9_000;
+    await click();
+    expect(done).toHaveLength(length);
+    theirs += 9_000;
+    await click();
+    expect(done).toHaveLength(length + 1);
+  });
+
   it('are not sent while the connection is known to be down', async () => {
     const { tools } = fakeTools();
     const desks = setUp(twoMonitors(tools));
@@ -462,6 +505,30 @@ describe('monitors', () => {
     expect(customer.getState().question?.kind).toBe('display');
   });
 
+  it('asks again when the technician comes with a new connection', async () => {
+    const { tools } = fakeTools();
+    const { technician, customer } = setUp(twoMonitors(tools));
+    await settle();
+    technician.askForDisplay(2);
+    await settle();
+    await allow(customer);
+    await settle();
+
+    const [a, b] = channelPair();
+    technician.attach({ channel: a, visit: null });
+    customer.attach({ channel: b, visit: null });
+    await settle();
+    // What is on screen goes on being shown.
+    technician.askForDisplay(2);
+    await settle();
+    expect(customer.getState().question).toBeNull();
+    tools.switchDisplay.mockClear();
+    technician.askForDisplay(1);
+    await settle();
+    expect(customer.getState().question).toMatchObject({ display: { title: 'Monitor 1' } });
+    expect(tools.switchDisplay).not.toHaveBeenCalled();
+  });
+
   it('refuses one that does not exist', async () => {
     const { tools } = fakeTools();
     const { technician, customer } = setUp(twoMonitors(tools));
@@ -474,58 +541,205 @@ describe('monitors', () => {
 });
 
 describe('clipboard', () => {
-  it('moves text only with permission, in both directions', async () => {
+  const copy: ManualInput = { kind: 'press', key: 'c', modifiers: ['control'] };
+  const paste: ManualInput = { kind: 'press', key: 'v', modifiers: ['control'] };
+
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+  afterEach(() => void vi.useRealTimers());
+
+  /** A computer with a clipboard, and programs that take their time. */
+  async function sharing({ copyMs = 0, copies = 'lo copiado' as string | null } = {}) {
     const { tools } = fakeTools();
+    const there = { text: 'de antes', order: [] as string[], tools };
+    tools.readClipboard.mockImplementation(async () => {
+      there.order.push('read');
+      return there.text;
+    });
+    tools.writeClipboard.mockImplementation((async (_id: string, text: string) => {
+      there.order.push('write');
+      there.text = text;
+    }) as never);
+    tools.input.mockImplementation(async (_id, input) => {
+      there.order.push(input.kind === 'press' ? input.key : input.kind);
+      if (input.kind === 'press' && input.key === 'c' && copies !== null) {
+        setTimeout(() => (there.text = copies), copyMs);
+      }
+    });
     const desks = setUp(twoMonitors(tools));
-    const copied = vi.fn();
-    desks.technician.on('clipboard', copied);
+    const heard: unknown[] = [];
+    desks.technician.on('clipboard', (event) => heard.push(event));
+    desks.technician.on('clipboardFailed', (event) => heard.push(event));
     await settle();
-    desks.technician.sendClipboard('antes');
-    desks.technician.readClipboard();
-    await settle();
-    expect(tools.writeClipboard).not.toHaveBeenCalled();
-    expect(tools.readClipboard).not.toHaveBeenCalled();
+    await grant(desks, 'control');
+    const pass = async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await settle();
+    };
+    return { ...desks, there, heard, pass };
+  }
+
+  it('is not touched without permission, and the keys still work', async () => {
+    const { technician, there, heard, pass } = await sharing();
+    technician.act(copy, null);
+    technician.act(paste, 'hola');
+    technician.readClipboard();
+    await pass(3_000);
+    expect(there.order).toEqual(['c', 'v']);
+    expect(there.text).toBe('lo copiado');
+    expect(heard).toEqual([]);
+  });
+
+  it('brings what was copied, however long the program takes', async () => {
+    const desks = await sharing({ copyMs: 900 });
     await grant(desks, 'clipboard');
-    desks.technician.sendClipboard('hola');
+    desks.technician.act(copy, null);
+    await desks.pass(800);
+    expect(desks.heard, 'what is there is from before').toEqual([]);
+    await desks.pass(300);
+    expect(desks.heard).toEqual([{ text: 'lo copiado' }]);
+    await desks.pass(5_000);
+    expect(desks.heard).toHaveLength(1);
+  });
+
+  it('says that nothing was copied instead of bringing what was there before', async () => {
+    const desks = await sharing({ copies: null });
+    await grant(desks, 'clipboard');
+    desks.technician.act(copy, null);
+    await desks.pass(5_000);
+    expect(desks.heard).toEqual([{ reason: 'unchanged' }]);
     desks.technician.readClipboard();
-    await settle();
-    expect(tools.writeClipboard).toHaveBeenCalledWith(expect.any(String), 'hola');
-    expect(copied).toHaveBeenCalledWith({ text: 'texto copiado' });
+    await desks.pass(0);
+    expect(desks.heard.at(-1)).toEqual({ text: 'de antes' });
+  });
+
+  it('pastes only what the technician sent', async () => {
+    const desks = await sharing();
+    await grant(desks, 'clipboard');
+    desks.there.order.length = 0;
+    desks.technician.act(paste, 'hola');
+    await desks.pass(0);
+    expect(desks.there.order).toEqual(['write', 'v']);
+
+    desks.there.tools.writeClipboard.mockRejectedValueOnce('Clipboard unavailable');
+    desks.technician.act(paste, 'adiós');
+    await desks.pass(0);
+    expect(desks.there.order, 'the old text would have been pasted').toEqual(['write', 'v']);
+    expect(desks.heard).toEqual([{ reason: 'unpasted' }]);
+
+    // The customer changes their mind while it is on its way.
+    desks.technician.act(paste, 'tarde');
+    desks.customer.stop('clipboard');
+    await desks.pass(0);
+    expect(desks.there.order).toEqual(['write', 'v']);
+  });
+
+  it('does not take the text of the technician for one copied there', async () => {
+    const desks = await sharing({ copies: null });
+    await grant(desks, 'clipboard');
+    desks.technician.act(copy, null);
+    await desks.pass(200);
+    desks.technician.act(paste, 'mío');
+    await desks.pass(5_000);
+    expect(desks.heard).toEqual([]);
+  });
+
+  it.each([
+    ['No text in clipboard', 'empty'],
+    ['Text too long', 'long'],
+    ['Clipboard unavailable', 'unavailable'],
+  ])('says why there is nothing to bring: %s', async (message, reason) => {
+    const desks = await sharing();
+    await grant(desks, 'clipboard');
+    desks.there.tools.readClipboard.mockRejectedValue(message);
+    desks.technician.readClipboard();
+    await desks.pass(0);
+    expect(desks.heard).toEqual([{ reason }]);
+  });
+
+  it('says that what was copied is too long, whatever was there before', async () => {
+    const desks = await sharing({ copies: null });
+    await grant(desks, 'clipboard');
+    desks.technician.act(copy, null);
+    await desks.pass(20);
+    desks.there.tools.readClipboard.mockRejectedValue('Text too long');
+    await desks.pass(5_000);
+    desks.technician.act(copy, null);
+    await desks.pass(5_000);
+    expect(desks.heard).toEqual([{ reason: 'long' }, { reason: 'long' }]);
+  });
+
+  it('does not even try to send one that is too long', async () => {
+    const desks = await sharing();
+    await grant(desks, 'clipboard');
+    desks.there.order.length = 0;
+    expect(desks.technician.act(paste, 'x'.repeat(clipboardTextLimit + 1))).toBe(false);
+    expect(desks.technician.act(paste, '\u0001'.repeat(clipboardTextLimit))).toBe(false);
+    expect(desks.technician.act(paste, 'ñ'.repeat(clipboardTextLimit))).toBe(true);
+    await desks.pass(0);
+    expect(desks.there.order).toEqual(['write', 'v']);
   });
 });
 
-it('writes the clipboard before the paste that follows it, and reads it after the copy', async () => {
-  const { tools } = fakeTools();
-  const desks = setUp(twoMonitors(tools));
-  await settle();
-  await grant(desks, 'control');
-  await grant(desks, 'clipboard');
-  const order: string[] = [];
-  let written = (): void => undefined;
-  tools.writeClipboard.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        written = () => {
-          order.push('written');
-          resolve(undefined);
-        };
-      }),
-  );
-  tools.input.mockImplementation(async () => {
-    order.push('pressed');
+describe('somebody who sends without end', () => {
+  it('cannot keep the customer from using the page', async () => {
+    const { tools } = fakeTools();
+    const desks = setUp(twoMonitors(tools));
+    await settle();
+    await grant(desks, 'control');
+    const changes = vi.fn();
+    desks.customer.subscribe(changes);
+    for (let i = 0; i < 5_000 && desks.a.readyState === 'open'; i++) {
+      desks.a.send(JSON.stringify({ type: 'voice', on: i % 2 === 0 }));
+      if (i % 100 === 0) {
+        await settle(200);
+      }
+    }
+    expect(desks.b.readyState).toBe('closed');
+    expect(changes.mock.calls.length).toBeLessThan(500);
+    expect(desks.customer.getState()).toMatchObject({ active: [], question: null });
   });
-  tools.readClipboard.mockImplementation(async () => {
-    order.push('read');
-    return 'x';
+
+  it('cannot do it with questions that are withdrawn at once either', async () => {
+    const { tools } = fakeTools();
+    const { technician, customer } = setUp(twoMonitors(tools));
+    await settle();
+    let questions = 0;
+    customer.subscribe(() => {
+      questions += customer.getState().question ? 1 : 0;
+    });
+    const insist = async (times: number) => {
+      for (let i = 0; i < times; i++) {
+        technician.ask('record');
+        await settle();
+        technician.stop('record');
+        await settle();
+      }
+    };
+    await insist(40);
+    expect(questions).toBeLessThanOrEqual(10);
+    // A while later they can ask again.
+    now += 60_000;
+    technician.ask('record');
+    await settle();
+    expect(customer.getState().question?.kind).toBe('record');
   });
-  desks.technician.sendClipboard('hola');
-  desks.technician.act({ kind: 'press', key: 'v', modifiers: ['control'] });
-  desks.technician.readClipboard();
-  await settle();
-  expect(order).toEqual([]);
-  written();
-  await settle();
-  expect(order).toEqual(['written', 'pressed', 'read']);
+
+  it('is not somebody who moves the mouse and works at full speed', async () => {
+    const { tools, done } = fakeTools();
+    const desks = setUp(twoMonitors(tools));
+    await settle();
+    await grant(desks, 'control');
+    for (let i = 0; i < 20_000; i++) {
+      desks.technician.act(i % 10 === 0 ? click : move((i % 100) / 100));
+      now += 4;
+      if (i % 20 === 0) {
+        await settle(60);
+      }
+    }
+    await settle(100);
+    expect(desks.customer.getState().active).toEqual(['control']);
+    expect(done.length).toBeGreaterThan(2_000);
+  });
 });
 
 it.each([

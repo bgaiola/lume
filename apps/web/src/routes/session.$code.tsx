@@ -6,19 +6,15 @@ import { lazy, Suspense, useState } from 'react';
 
 import { Route as RootRoute } from './__root';
 
-import { requireAccount } from '@/lib/account';
+import { accountRequest, requireAccount } from '@/lib/account';
 import { ApiClientError } from '@/lib/api';
 import { enterSession, type RoomAccess } from '@/room/access';
 import { readLinkAccess } from '@/room/link-access';
 import { expectRoom, loadRoom } from '@/room/load';
-import { useAuthStore } from '@/stores/auth-store';
 
 const Room = lazy(async () => ({ default: (await loadRoom()).Room }));
 
-const account: RoomAccess = {
-  scope: 'account',
-  token: () => useAuthStore.getState().accessToken,
-};
+const account: RoomAccess = { scope: 'account', request: accountRequest };
 
 function SessionPage() {
   const { code } = useParams({ from: Route.id });

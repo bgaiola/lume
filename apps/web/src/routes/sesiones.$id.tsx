@@ -3,24 +3,25 @@ import {
   type SessionDetailResponse,
   type SessionEvent,
   type SessionMetadata,
-  type SessionOutcome,
   type UpdateSessionRequest,
 } from '@lume/protocol';
 import { formatDate, formatTime, t, Wordmark } from '@lume/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute, Link, useParams, useRouterState } from '@tanstack/react-router';
 import { ArrowLeft, Printer } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 import { Route as RootRoute } from './__root';
 
 import { AppShell } from '@/components/layout/app-shell';
+import { LeaveGuard } from '@/components/leave-guard';
 import { accountRequest, requireAccount } from '@/lib/account';
 import { Ask } from '@/panel/ask';
 import { HandOver } from '@/panel/hand-over';
 import { OutcomeChoice } from '@/panel/outcome-choice';
 import { Problem } from '@/panel/problem';
 import { useCompany } from '@/panel/use-company';
+import { useEdits } from '@/panel/use-edits';
 import {
   durationOf,
   eventWords,
@@ -196,28 +197,28 @@ function deviceWords(metadata: SessionMetadata | null): string {
 function Write({ detail }: { detail: SessionDetailResponse }): JSX.Element {
   const id = useId();
   const cache = useQueryClient();
-  const [clientName, setClientName] = useState(detail.session.clientName ?? '');
-  const [outcome, setOutcome] = useState<SessionOutcome | null>(detail.session.outcome);
-  const [summary, setSummary] = useState(detail.session.summary ?? '');
-  const [notes, setNotes] = useState(detail.notes ?? '');
-
-  const changes: UpdateSessionRequest = {
-    ...(clientName.trim() !== (detail.session.clientName ?? '') && {
-      clientName: clientName.trim() || null,
-    }),
-    ...(outcome !== detail.session.outcome && { outcome }),
-    ...(summary.trim() !== (detail.session.summary ?? '') && { summary: summary.trim() || null }),
-    ...(notes !== (detail.notes ?? '') && { notes: notes || null }),
-  };
-  const changed = Object.keys(changes).length > 0;
+  // Whoever attends may be writing at this moment, from the room.
+  const { values, changes, changed, edit, settle } = useEdits({
+    clientName: detail.session.clientName ?? '',
+    outcome: detail.session.outcome,
+    summary: detail.session.summary ?? '',
+    notes: detail.notes ?? '',
+  });
   const save = useMutation({
-    mutationFn: () =>
-      accountRequest<SessionDetailResponse>(`/sessions/${detail.session.id}`, {
+    mutationFn: (sent: typeof changes) => {
+      const texts = Object.entries(sent).map(([name, value]) => [
+        name,
+        typeof value === 'string' ? value.trim() || null : value,
+      ]);
+      const body = Object.fromEntries(texts) as UpdateSessionRequest;
+      return accountRequest<SessionDetailResponse>(`/sessions/${detail.session.id}`, {
         method: 'PATCH',
-        body: changes,
-      }),
-    onSuccess: (saved) => {
+        body,
+      });
+    },
+    onSuccess: (saved, sent) => {
       cache.setQueryData(['sessions', 'detail', detail.session.id], saved);
+      settle(sent);
       void cache.invalidateQueries({ queryKey: ['sessions', 'list'] });
       void cache.invalidateQueries({ queryKey: ['sessions', 'stats'] });
     },
@@ -229,11 +230,27 @@ function Write({ detail }: { detail: SessionDetailResponse }): JSX.Element {
       onSubmit={(event) => {
         event.preventDefault();
         if (changed && !save.isPending) {
-          save.mutate();
+          save.mutate(changes);
         }
       }}
     >
-      <OutcomeChoice value={outcome} onChange={setOutcome} />
+      <LeaveGuard
+        losses={() =>
+          changed
+            ? [
+                {
+                  text: t('Hay cambios sin guardar.'),
+                  save: () =>
+                    save.mutateAsync(changes).then(
+                      () => true,
+                      () => false,
+                    ),
+                },
+              ]
+            : []
+        }
+      />
+      <OutcomeChoice value={values.outcome} onChange={(outcome) => edit({ outcome })} />
       <div className="grid gap-2">
         <label htmlFor={`${id}-summary`} className="font-semibold">
           {t('Resumen')}
@@ -242,8 +259,8 @@ function Write({ detail }: { detail: SessionDetailResponse }): JSX.Element {
           id={`${id}-summary`}
           className="field min-h-28"
           maxLength={4_000}
-          value={summary}
-          onChange={(event) => setSummary(event.target.value)}
+          value={values.summary}
+          onChange={(event) => edit({ summary: event.target.value })}
         />
       </div>
       <div className="grid gap-2">
@@ -255,8 +272,8 @@ function Write({ detail }: { detail: SessionDetailResponse }): JSX.Element {
           className="field min-h-40"
           maxLength={20_000}
           aria-describedby={`${id}-notes-hint`}
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
+          value={values.notes}
+          onChange={(event) => edit({ notes: event.target.value })}
         />
         <p id={`${id}-notes-hint`} className="text-sm text-ink-secondary">
           {t('Solo las ve tu empresa. No salen en el informe.')}
@@ -270,8 +287,8 @@ function Write({ detail }: { detail: SessionDetailResponse }): JSX.Element {
           id={`${id}-client`}
           className="field"
           maxLength={120}
-          value={clientName}
-          onChange={(event) => setClientName(event.target.value)}
+          value={values.clientName}
+          onChange={(event) => edit({ clientName: event.target.value })}
         />
       </div>
       <div className="flex flex-wrap items-center gap-3">

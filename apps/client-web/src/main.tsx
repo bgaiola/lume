@@ -3,6 +3,7 @@ import './styles/globals.css';
 import {
   askedLanguage,
   chosenLanguage,
+  clearScratch,
   preferredLanguage,
   reloadWhenOutdated,
   Safe,
@@ -21,6 +22,7 @@ if (!rootElement) {
 }
 
 reloadWhenOutdated();
+void clearScratch();
 
 // A public page has an address for each language, and the one in Spanish is the
 // plain one: whoever comes to index it has a browser in English. A session

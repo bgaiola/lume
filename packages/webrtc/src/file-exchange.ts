@@ -10,8 +10,10 @@ import {
   type FileMessage,
 } from '@lume/protocol';
 
+import { follow } from './channel';
 import { Observable } from './observable';
 import { type PeerChannel } from './peer-session';
+import { Quota } from './quota';
 
 /** Where a file being received is written. */
 export interface FileSink {
@@ -42,7 +44,7 @@ export interface FilesState {
 export interface FileExchangeOptions {
   /** Called once the file has been accepted, and before anything arrives. */
   openSink(transfer: Transfer): Promise<FileSink>;
-  /** Files taken without asking. By default none is. */
+  /** Files taken without asking. By default none is. It is not in the list yet. */
   acceptAlone?(transfer: Transfer): boolean;
 }
 
@@ -61,6 +63,8 @@ interface Incoming {
   received: number;
   written: number;
   acknowledged: number;
+  /** Everything has been sent, and it is being closed. */
+  ending: boolean;
   /** Writes happen in order, one after the other. */
   tail: Promise<void>;
 }
@@ -68,6 +72,8 @@ interface Incoming {
 const readBlockBytes = 16 * fileChunkBytes;
 /** Kept low so that a click never waits behind a file. */
 const bufferLimitBytes = 512 * 1024;
+/** Files in the list. Nobody looks for anything among more. */
+const listLimit = 500;
 
 /**
  * Files in both directions over one channel, one at a time each way.
@@ -88,6 +94,8 @@ export class FileExchange extends Observable<
   private readonly wireIds = new Map<string, string>();
   private outgoing: Outgoing | null = null;
   private incoming: Incoming | null = null;
+  /** Offers taken back before anything arrived. Too many, and no more are listened to. */
+  private readonly withdrawn = new Quota(5, 60_000);
   private wake = (): void => undefined;
 
   constructor(private readonly options: FileExchangeOptions) {
@@ -110,27 +118,25 @@ export class FileExchange extends Observable<
       this.update({ available: true });
       this.next();
     };
-    const receive = ({ data }: MessageEvent) => {
-      if (data instanceof ArrayBuffer) {
-        this.receiveBytes(new Uint8Array(data));
-        return;
-      }
-      const message = readFileMessage(data);
-      if (message) {
-        this.receiveMessage(message);
-      }
-    };
     const drained = () => this.wake();
-    const close = () => this.detach();
-    channel.addEventListener('open', open);
-    channel.addEventListener('message', receive);
     channel.addEventListener('bufferedamountlow', drained);
-    channel.addEventListener('close', close);
+    const unfollow = follow(channel, {
+      open,
+      message: (data) => {
+        if (data instanceof ArrayBuffer) {
+          this.receiveBytes(new Uint8Array(data));
+          return;
+        }
+        const message = readFileMessage(data);
+        if (message) {
+          this.receiveMessage(message);
+        }
+      },
+      close: () => this.detach(),
+    });
     this.unlisten = () => {
-      channel.removeEventListener('open', open);
-      channel.removeEventListener('message', receive);
+      unfollow();
       channel.removeEventListener('bufferedamountlow', drained);
-      channel.removeEventListener('close', close);
     };
     if (channel.readyState === 'open') {
       open();
@@ -192,10 +198,15 @@ export class FileExchange extends Observable<
     this.next();
   }
 
-  /** Send again a file that did not get there. */
+  /** Send again a file that did not get there. One that is too large never will. */
   retry(id: string): void {
     const transfer = this.find(id);
-    if (transfer?.direction === 'out' && this.sources.has(id) && isOver(transfer)) {
+    if (
+      transfer?.direction === 'out' &&
+      transfer.failure !== 'size' &&
+      this.sources.has(id) &&
+      isOver(transfer)
+    ) {
       this.change(id, { state: 'queued', moved: 0, failure: undefined });
       this.next();
     }
@@ -231,6 +242,7 @@ export class FileExchange extends Observable<
       received: 0,
       written: 0,
       acknowledged: 0,
+      ending: false,
       tail: Promise.resolve(),
     };
     this.send({ type: 'file-accept', id: wireId });
@@ -260,9 +272,11 @@ export class FileExchange extends Observable<
   clear(): void {
     const kept = this.getState().transfers.filter((transfer) => !isOver(transfer));
     const ids = new Set(kept.map(({ id }) => id));
-    for (const id of [...this.sources.keys()]) {
-      if (!ids.has(id)) {
-        this.sources.delete(id);
+    for (const names of [this.sources, this.wireIds]) {
+      for (const id of [...names.keys()]) {
+        if (!ids.has(id)) {
+          names.delete(id);
+        }
       }
     }
     this.update({ transfers: kept });
@@ -314,7 +328,8 @@ export class FileExchange extends Observable<
         }
         break;
       case 'file-end':
-        if (incoming?.wireId === message.id) {
+        if (incoming?.wireId === message.id && !incoming.ending) {
+          incoming.ending = true;
           void this.complete(incoming);
         }
         break;
@@ -341,7 +356,7 @@ export class FileExchange extends Observable<
     const busy = this.getState().transfers.some(
       ({ direction, state }) => direction === 'in' && (state === 'asking' || state === 'moving'),
     );
-    if (busy) {
+    if (busy || !this.withdrawn.open || !this.makeRoom()) {
       this.send({ type: 'file-reject', id: message.id });
       return;
     }
@@ -357,8 +372,9 @@ export class FileExchange extends Observable<
       state: 'asking',
       risky: mayRunPrograms(message.name),
     };
+    const alone = this.options.acceptAlone?.(transfer) ?? false;
     this.add(transfer);
-    if (this.options.acceptAlone?.(transfer)) {
+    if (alone) {
       void this.accept(transfer.id);
     } else {
       this.emit('offered', transfer);
@@ -410,7 +426,12 @@ export class FileExchange extends Observable<
     try {
       await incoming.sink.finish();
     } catch {
-      this.fail(incoming.id, 'storage');
+      if (this.incoming === incoming) {
+        this.fail(incoming.id, 'storage');
+      }
+      return;
+    }
+    if (this.incoming !== incoming) {
       return;
     }
     this.incoming = null;
@@ -470,6 +491,9 @@ export class FileExchange extends Observable<
         this.wireId(candidate.id) === wireId && !isOver(candidate) && candidate.state !== 'queued',
     );
     if (transfer) {
+      if (transfer.direction === 'in' && transfer.moved === 0) {
+        this.withdrawn.take();
+      }
       this.close(transfer.id, end);
     }
   }
@@ -505,6 +529,25 @@ export class FileExchange extends Observable<
 
   private wireId(id: string): string {
     return this.wireIds.get(id) ?? id;
+  }
+
+  /**
+   * Whether one more fits in the list. What did not arrive gives its place
+   * away. What did stays until this person clears it.
+   */
+  private makeRoom(): boolean {
+    const { transfers } = this.getState();
+    if (transfers.length < listLimit) {
+      return true;
+    }
+    const useless = transfers.find(
+      (transfer) => transfer.direction === 'in' && isOver(transfer) && transfer.state !== 'done',
+    );
+    if (useless) {
+      this.wireIds.delete(useless.id);
+      this.update({ transfers: transfers.filter((transfer) => transfer !== useless) });
+    }
+    return useless !== undefined;
   }
 
   private add(transfer: Transfer): void {

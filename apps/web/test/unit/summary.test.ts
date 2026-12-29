@@ -1,7 +1,7 @@
 import { setTexts } from '@lume/ui';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { draftSummary, summaryWriter } from '../../src/room/summary';
+import { draftSummary, placeDraft, summaryWriter } from '../../src/room/summary';
 
 beforeEach(() => {
   vi.stubGlobal('document', { documentElement: {} });
@@ -42,4 +42,27 @@ it('picks phrases when the browser has no model for that language', async () => 
   vi.stubGlobal('Summarizer', undefined);
   expect(await summaryWriter()).toBe('phrases');
   expect(await draftSummary('Não imprimia.', 'phrases', asked)).toBe('• Não imprimia.');
+});
+
+it('puts the draft under what somebody has written, and never over it', () => {
+  const place = (summary: string, before: string, draft: string, limit = 4_000) =>
+    placeDraft(summary, { before, draft, limit });
+  const first = place('', '', '• Cable cambiado.');
+  expect(first).toEqual({ summary: '• Cable cambiado.', placed: '• Cable cambiado.' });
+  // Asked again, the new one takes the place of the old one.
+  expect(place(first.summary, first.placed, '• Cable nuevo.').summary).toBe('• Cable nuevo.');
+
+  const under = place('Avisar a compras.  ', '', '• Cable cambiado.');
+  expect(under.summary).toBe('Avisar a compras.\n\n• Cable cambiado.');
+  expect(place(under.summary, under.placed, '• Cable nuevo.').summary).toBe(
+    'Avisar a compras.\n\n• Cable nuevo.',
+  );
+  // Once corrected by hand, the draft is theirs too.
+  expect(place('• Cable cambiado ayer.', '• Cable cambiado.', '• Cable nuevo.').summary).toBe(
+    '• Cable cambiado ayer.\n\n• Cable nuevo.',
+  );
+  expect(place('x'.repeat(95), '', 'una frase larga', 100).summary).toBe(
+    `${'x'.repeat(95)}\n\nuna`,
+  );
+  expect(place('x'.repeat(100), '', 'una frase', 100).summary).toBe('x'.repeat(100));
 });

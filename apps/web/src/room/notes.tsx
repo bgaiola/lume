@@ -9,11 +9,13 @@ const notesLimit = 20_000;
 export type SaveNotes = (changes: UpdateSessionRequest) => Promise<unknown>;
 
 export interface NotesState {
+  /** What was written on an earlier visit is here. Before that, writing would cover it. */
+  ready: boolean;
   text: string;
   status: 'idle' | 'saving' | 'saved' | 'failed';
   write: (text: string) => void;
-  /** Save now whatever is not saved yet. */
-  flush: () => Promise<void>;
+  /** Save now whatever is not saved yet. Answers whether everything is. */
+  flush: () => Promise<boolean>;
 }
 
 /** The technician's notes, saved by themselves while they write. */
@@ -22,7 +24,7 @@ export function useNotes(detail: SessionDetailResponse | undefined, save: SaveNo
   const [status, setStatus] = useState<NotesState['status']>('idle');
   const latest = useRef({ text: '', saved: '', touched: false });
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  const saving = useRef<Promise<void>>(Promise.resolve());
+  const saving = useRef<Promise<boolean>>(Promise.resolve(true));
   const saver = useRef(save);
   saver.current = save;
 
@@ -35,22 +37,24 @@ export function useNotes(detail: SessionDetailResponse | undefined, save: SaveNo
     }
   }, [detail]);
 
-  const flush = useCallback((): Promise<void> => {
+  const flush = useCallback((): Promise<boolean> => {
     clearTimeout(timer.current);
     saving.current = saving.current.then(async () => {
       const { text: wanted, saved } = latest.current;
       if (wanted === saved) {
-        return;
+        return true;
       }
       setStatus('saving');
       try {
         await saver.current({ notes: wanted || null });
         latest.current.saved = wanted;
         setStatus(latest.current.text === wanted ? 'saved' : 'saving');
+        return latest.current.text === wanted;
       } catch {
         setStatus('failed');
         clearTimeout(timer.current);
         timer.current = setTimeout(() => void flush(), retryMs);
+        return false;
       }
     });
     return saving.current;
@@ -70,12 +74,19 @@ export function useNotes(detail: SessionDetailResponse | undefined, save: SaveNo
   // Leaving the page or the room does not lose the last words.
   useEffect(() => () => void flush().finally(() => clearTimeout(timer.current)), [flush]);
 
-  return { text, status, write, flush };
+  return { ready: detail !== undefined, text, status, write, flush };
 }
 
-export function NotesPanel({ notes }: { notes: NotesState }): JSX.Element {
+export function NotesPanel({
+  notes,
+  retry,
+}: {
+  notes: NotesState;
+  /** When what was written before could not be brought. */
+  retry: (() => void) | null;
+}): JSX.Element {
   const id = useId();
-  const { text, status, write } = notes;
+  const { ready, text, status, write } = notes;
   return (
     <div className="notes">
       <label htmlFor={id} className="font-semibold">
@@ -89,9 +100,21 @@ export function NotesPanel({ notes }: { notes: NotesState }): JSX.Element {
         className="field"
         value={text}
         maxLength={notesLimit}
+        disabled={!ready}
         onChange={(event) => write(event.target.value)}
       />
       <p role="status" className="min-h-5 text-sm text-ink-secondary">
+        {!ready &&
+          (retry ? (
+            <>
+              <span className="text-danger">{t('No se han podido traer las notas.')}</span>{' '}
+              <button type="button" className="text-link min-h-11" onClick={retry}>
+                {t('Reintentar')}
+              </button>
+            </>
+          ) : (
+            t('Trayendo las notas…')
+          ))}
         {status === 'saving' && t('Guardando…')}
         {status === 'saved' && t('Guardado.')}
         {status === 'failed' && (

@@ -1,16 +1,23 @@
-import { type SessionDetailResponse, type SessionOutcome } from '@lume/protocol';
+import {
+  type SessionDetailResponse,
+  type SessionOutcome,
+  type UpdateSessionRequest,
+} from '@lume/protocol';
 import { FileList, t, useObservable, Wordmark } from '@lume/ui';
 import { type LumeDisconnectReason } from '@lume/webrtc';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { TakesList } from './files-panel';
-import { type NotesState, type SaveNotes } from './notes';
-import { draftSummary, summaryWriter, type SummaryWriter } from './summary';
+import { lossesIn } from './losses';
+import { type NotesState } from './notes';
+import { draftSummary, placeDraft, summaryWriter, type SummaryWriter } from './summary';
 import { type TechnicianRoom } from './technician-room';
 import { endings } from './words';
 
+import { LeaveGuard } from '@/components/leave-guard';
 import { OutcomeChoice } from '@/panel/outcome-choice';
+import { useEdits } from '@/panel/use-edits';
 
 const summaryLimit = 4_000;
 
@@ -28,7 +35,7 @@ export function EndedRoom({
   reason: LumeDisconnectReason;
   detail: SessionDetailResponse | undefined;
   notes: NotesState;
-  save: SaveNotes;
+  save: (changes: UpdateSessionRequest) => Promise<unknown>;
   /** Opened from another program: there is no panel to go back to. */
   external: boolean;
   /** Who goes on with it, when this person has chosen them. */
@@ -36,7 +43,11 @@ export function EndedRoom({
 }): JSX.Element {
   const over = reason === 'ended' || reason === 'expired';
   const mine = reason !== 'handed-over';
-  const { takes } = useObservable(room);
+  const { takes, since } = useObservable(room);
+  const result = useResult(detail, notes, save);
+  const session = detail?.session;
+  /** The customer never came. There is nothing to say about how it went. */
+  const unused = over && since === null && session?.startedAt === null;
   const transfers = room.files
     .getState()
     .transfers.filter(({ direction, state }) => direction === 'in' && state === 'done');
@@ -53,13 +64,24 @@ export function EndedRoom({
             {over ? t('Sesión finalizada') : t('Ya no estás en la sesión')}
           </h1>
           <p className="mt-3 text-ink-secondary" role="status">
-            {handedTo ? t('{name} sigue con la sesión.', { name: handedTo }) : endings[reason]()}
+            {handedTo
+              ? t('{name} sigue con la sesión.', { name: handedTo })
+              : unused
+                ? t('Nadie ha llegado a usar el código {code}, y ya no sirve.', {
+                    code: session.code,
+                  })
+                : endings[reason]()}
           </p>
-          {over ? (
-            <Outcome detail={detail} notes={notes} save={save} external={external} />
+          {notes.status === 'failed' && (
+            <p className="mt-3 text-danger" role="alert">
+              {t('Las últimas notas aún no se han podido guardar.')}
+            </p>
+          )}
+          {over && !unused ? (
+            <Outcome result={result} notes={notes.text} external={external} />
           ) : (
             <div className="mt-6 flex flex-wrap gap-2">
-              {mine && (
+              {!over && mine && (
                 <button
                   type="button"
                   className="action-primary"
@@ -69,9 +91,19 @@ export function EndedRoom({
                 </button>
               )}
               {!external && (
-                <Link to="/dashboard" className={mine ? 'action-secondary' : 'action-primary'}>
-                  {t('Ir a las sesiones')}
-                </Link>
+                <>
+                  <Link
+                    to="/dashboard"
+                    className={over || mine ? 'action-secondary' : 'action-primary'}
+                  >
+                    {t('Ir a las sesiones')}
+                  </Link>
+                  {over && (
+                    <Link to="/session/new" className="action-secondary">
+                      {t('Nueva sesión')}
+                    </Link>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -93,28 +125,84 @@ export function EndedRoom({
           </aside>
         )}
       </main>
+      <LeaveGuard
+        losses={() => [
+          ...lossesIn(room, notes),
+          ...(result.changed
+            ? [{ text: t('El resultado y el resumen no están guardados.'), save: result.save }]
+            : []),
+        ]}
+      />
     </div>
   );
 }
 
+interface Result {
+  outcome: SessionOutcome | null;
+  summary: string;
+  changed: boolean;
+  status: 'open' | 'saving' | 'saved' | 'failed';
+  edit: (changes: { outcome?: SessionOutcome | null; summary?: string }) => void;
+  save: () => Promise<boolean>;
+}
+
+/** How it went, in the words of whoever attended. It is theirs until they save it. */
+function useResult(
+  detail: SessionDetailResponse | undefined,
+  notes: NotesState,
+  save: (changes: UpdateSessionRequest) => Promise<unknown>,
+): Result {
+  const { values, changes, changed, edit, settle } = useEdits({
+    outcome: detail?.session.outcome ?? null,
+    summary: detail?.session.summary ?? '',
+  });
+  const [status, setStatus] = useState<Result['status']>('open');
+  return {
+    ...values,
+    changed,
+    status,
+    edit: (more) => {
+      edit(more);
+      setStatus('open');
+    },
+    save: async () => {
+      const { summary } = changes;
+      setStatus('saving');
+      try {
+        await notes.flush();
+        await save({
+          ...changes,
+          ...(summary === undefined ? {} : { summary: summary.trim() || null }),
+        });
+        settle(changes);
+        setStatus('saved');
+        return true;
+      } catch {
+        setStatus('failed');
+        return false;
+      }
+    },
+  };
+}
+
 function Outcome({
-  detail,
+  result,
   notes,
-  save,
   external,
 }: {
-  detail: SessionDetailResponse | undefined;
-  notes: NotesState;
-  save: SaveNotes;
+  result: Result;
+  notes: string;
   external: boolean;
 }) {
   const id = useId();
-  const [outcome, setOutcome] = useState<SessionOutcome | null>(detail?.session.outcome ?? null);
-  const [summary, setSummary] = useState(detail?.session.summary ?? '');
-  const [status, setStatus] = useState<'open' | 'saving' | 'saved' | 'failed'>('open');
+  const { outcome, summary, status, edit } = result;
   const [writer, setWriter] = useState<SummaryWriter>('phrases');
   const [draft, setDraft] = useState<{ busy: boolean; note: string }>({ busy: false, note: '' });
   const job = useRef<AbortController | null>(null);
+  /** The last draft put in the summary, to replace it with the next one. */
+  const placed = useRef('');
+  const written = useRef(summary);
+  written.current = summary;
 
   useEffect(() => {
     void summaryWriter().then(setWriter);
@@ -126,12 +214,18 @@ function Outcome({
     job.current = run;
     setDraft({ busy: true, note: t('Preparando el resumen…') });
     try {
-      const text = await draftSummary(notes.text, writer, {
+      const text = await draftSummary(notes, writer, {
         signal: run.signal,
         onProgress: (percent) =>
           setDraft({ busy: true, note: t('Descargando el modelo: {percent} %', { percent }) }),
       });
-      setSummary(text.slice(0, summaryLimit));
+      const next = placeDraft(written.current, {
+        before: placed.current,
+        draft: text,
+        limit: summaryLimit,
+      });
+      placed.current = next.placed;
+      edit({ summary: next.summary });
       setDraft({ busy: false, note: t('Revísalo antes de guardarlo.') });
     } catch {
       setDraft({
@@ -141,32 +235,15 @@ function Outcome({
     }
   };
 
-  const submit = async () => {
-    setStatus('saving');
-    try {
-      await notes.flush();
-      await save({ outcome, summary: summary.trim() || null });
-      setStatus('saved');
-    } catch {
-      setStatus('failed');
-    }
-  };
-
   return (
     <form
       className="mt-8 grid max-w-xl gap-6"
       onSubmit={(event) => {
         event.preventDefault();
-        void submit();
+        void result.save();
       }}
     >
-      <OutcomeChoice
-        value={outcome}
-        onChange={(next) => {
-          setOutcome(next);
-          setStatus('open');
-        }}
-      />
+      <OutcomeChoice value={outcome} onChange={(next) => edit({ outcome: next })} />
       <div className="grid gap-2">
         <label htmlFor={`${id}-summary`} className="font-semibold">
           {t('Resumen para el historial')}
@@ -176,12 +253,9 @@ function Outcome({
           className="field min-h-28"
           maxLength={summaryLimit}
           value={summary}
-          onChange={(event) => {
-            setSummary(event.target.value);
-            setStatus('open');
-          }}
+          onChange={(event) => edit({ summary: event.target.value })}
         />
-        {notes.text.trim() && (
+        {notes.trim() && (
           <div className="flex flex-wrap items-center gap-3">
             {draft.busy ? (
               <button

@@ -5,15 +5,19 @@ import {
   type AssistanceKind,
   type AssistanceMessage,
   type CaptureFrameState,
+  type ClipboardFailure,
   type DisplayChoice,
   type ManualInput,
   type ShareSource,
 } from '@lume/protocol';
 
+import { follow, pack } from './channel';
 import { Observable } from './observable';
 import { type PeerChannel } from './peer-session';
+import { Quota } from './quota';
 
 type Ready = Extract<AssistanceMessage, { type: 'ready' }>;
+type Input = Extract<AssistanceMessage, { type: 'input' }>;
 
 /** What this computer lets Lume do. A browser tab offers none of it. */
 export interface CustomerTools {
@@ -72,8 +76,23 @@ export interface CustomerDeskOptions {
 
 /** One thing to do on this computer. They are done in the order they arrived. */
 type Action =
-  | { kind: 'control'; id: string; input: ManualInput }
-  | { kind: 'clipboard'; id: string; text: string | null };
+  | ({ kind: 'control' } & Pick<Input, 'id' | 'input' | 'clipboard'>)
+  | { kind: 'clipboard'; id: string };
+
+/** What was on the clipboard when somebody looked: a text, or why there is none. */
+type Look = { text: string; reason?: undefined } | { text?: undefined; reason: ClipboardFailure };
+
+async function look(tools: CustomerTools, id: string): Promise<Look> {
+  try {
+    return { text: await tools.readClipboard(id) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('No text')) {
+      return { reason: 'empty' };
+    }
+    return { reason: message.includes('too long') ? 'long' : 'unavailable' };
+  }
+}
 
 /** The system refuses this one action. The next one may well be possible. */
 function refusalOf(error: unknown): 'elevated' | 'application' | null {
@@ -87,8 +106,15 @@ function refusalOf(error: unknown): 'elevated' | 'application' | null {
 const actionLimit = 64;
 /** Far more than anybody asks in a session. */
 const questionLimit = 2_000;
+/** Messages in ten seconds, without counting the pointer and the keys. */
+const messageLimit = 300;
 /** An action that took longer than this to arrive was meant for another moment. */
 const lateMs = 2_500;
+/** What a cut held back arrives at once. When it lasts longer, a clock has changed. */
+const lateForMs = 3_000;
+/** A program takes its time to copy. This often it is looked at, and for this long. */
+const lookEveryMs = 80;
+const copyLimitMs = 1_500;
 
 const idle: CustomerDeskState = {
   question: null,
@@ -114,6 +140,8 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   private questions: Question[] = [];
   /** Names already used by a question. Each one gets a single answer. */
   private readonly asked = new Set<string>();
+  /** Questions withdrawn before an answer. Too many in a row, and no more are shown. */
+  private readonly withdrawn = new Quota(5, 30_000);
   /** Monitors the customer has agreed to show since they started sharing. */
   private readonly shownDisplays = new Set<number>();
   private actions: Action[] = [];
@@ -122,6 +150,10 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   private refusal: string | null = null;
   /** Smallest difference seen between the two clocks. Anything above it is delay. */
   private clockGap = Infinity;
+  /** Since when everything arrives late, and the smallest difference since then. */
+  private late: { since: number; gap: number } | null = null;
+  /** Names the last thing done with the clipboard. Only that one is still of interest. */
+  private clipboardUse = 0;
 
   constructor(private readonly options: CustomerDeskOptions) {
     super(idle);
@@ -130,23 +162,25 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   attach({ channel }: PeerChannel): void {
     this.detach();
     this.channel = channel;
-    this.clockGap = Infinity;
+    const lately = new Quota(messageLimit);
     const introduce = () => this.introduce();
-    const receive = ({ data }: MessageEvent) => {
-      const message = readAssistance(data);
-      if (message) {
+    this.unlisten = follow(channel, {
+      open: introduce,
+      message: (data) => {
+        const message = readAssistance(data);
+        if (!message) {
+          return;
+        }
+        if (message.type !== 'input' && message.type !== 'pointer' && !lately.take()) {
+          // Nobody works like this. Everything allowed ends here.
+          channel.close();
+          this.detach();
+          return;
+        }
         this.receive(message);
-      }
-    };
-    const close = () => this.detach();
-    channel.addEventListener('open', introduce);
-    channel.addEventListener('message', receive);
-    channel.addEventListener('close', close);
-    this.unlisten = () => {
-      channel.removeEventListener('open', introduce);
-      channel.removeEventListener('message', receive);
-      channel.removeEventListener('close', close);
-    };
+      },
+      close: () => this.detach(),
+    });
     if (channel.readyState === 'open') {
       introduce();
     }
@@ -160,6 +194,7 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     this.unlisten = () => undefined;
     this.withdrawAll();
     this.channel = null;
+    this.keepOnlyShownDisplay();
     this.update({ technicianTalks: false, pointer: null });
   }
 
@@ -168,10 +203,7 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     this.withdrawAll();
     this.share = share;
     this.frame = null;
-    this.shownDisplays.clear();
-    if (share?.display !== undefined) {
-      this.shownDisplays.add(share.display);
-    }
+    this.keepOnlyShownDisplay();
     this.introduce();
   }
 
@@ -208,6 +240,8 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     }
     if (allow && question.kind !== 'display') {
       this.grants.set(question.kind, question.id);
+      this.clockGap = Infinity;
+      this.late = null;
     }
     this.answer(question, allow);
   }
@@ -280,8 +314,11 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
         this.receiveRequest(message);
         break;
       case 'stop':
-        this.questions = this.questions.filter(({ id }) => id !== message.id);
-        this.showQuestion();
+        if (this.questions.some(({ id }) => id === message.id)) {
+          this.withdrawn.take();
+          this.questions = this.questions.filter(({ id }) => id !== message.id);
+          this.showQuestion();
+        }
         if (this.grants.get(message.kind) === message.id) {
           this.finish(message.kind);
         }
@@ -289,11 +326,8 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
       case 'input':
         this.receiveInput(message);
         break;
-      case 'clipboard':
-        this.enqueue({ kind: 'clipboard', id: message.id, text: message.text });
-        break;
       case 'clipboard-read':
-        this.enqueue({ kind: 'clipboard', id: message.id, text: null });
+        this.enqueue({ kind: 'clipboard', id: message.id });
         break;
       case 'reshare':
         this.emit('reshare', undefined);
@@ -329,7 +363,7 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     }
     this.asked.add(id);
     if (kind !== 'display') {
-      if (this.grants.has(kind)) {
+      if (this.grants.has(kind) || !this.withdrawn.open) {
         refuse();
         return;
       }
@@ -347,8 +381,20 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
       void this.showAgain(question);
       return;
     }
+    if (!this.withdrawn.open) {
+      refuse();
+      return;
+    }
     this.questions.push(question);
     this.showQuestion();
+  }
+
+  /** Any other monitor needs a new yes. */
+  private keepOnlyShownDisplay(): void {
+    this.shownDisplays.clear();
+    if (this.share?.display !== undefined) {
+      this.shownDisplays.add(this.share.display);
+    }
   }
 
   /** The customer already agreed to show this monitor. Going back to it needs no question. */
@@ -396,20 +442,17 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
       this.refusal = null;
       void share?.tools?.revokeControl().catch(() => undefined);
     } else if (kind === 'clipboard') {
+      this.clipboardUse += 1;
       void share?.tools?.revokeClipboard().catch(() => undefined);
     }
   }
 
-  private receiveInput({ id, input, at }: Extract<AssistanceMessage, { type: 'input' }>): void {
+  private receiveInput({ id, input, at, clipboard }: Input): void {
     if (this.grants.get('control') !== id || !this.mayAct(input)) {
       return;
     }
-    if (at !== undefined) {
-      const gap = performance.now() - at;
-      this.clockGap = Math.min(this.clockGap, gap);
-      if (gap - this.clockGap > lateMs && input.kind !== 'up') {
-        return;
-      }
+    if (at !== undefined && this.isLate(at) && input.kind !== 'up') {
+      return;
     }
     const last = this.actions.at(-1);
     if (
@@ -422,7 +465,26 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
       last.input = input;
       return;
     }
-    this.enqueue({ kind: 'control', id, input });
+    this.enqueue({ kind: 'control', id, input, clipboard });
+  }
+
+  /** Whether an action sent at that moment of the other clock was held back on its way. */
+  private isLate(at: number): boolean {
+    const now = Date.now();
+    const gap = now - at;
+    if (gap - this.clockGap <= lateMs) {
+      this.clockGap = Math.min(this.clockGap, gap);
+      this.late = null;
+      return false;
+    }
+    const late = this.late ?? { since: now, gap };
+    this.late = { since: late.since, gap: Math.min(late.gap, gap) };
+    if (now - late.since < lateForMs) {
+      return true;
+    }
+    this.clockGap = this.late.gap;
+    this.late = null;
+    return gap - this.clockGap > lateMs;
   }
 
   /**
@@ -465,16 +527,73 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
 
   private async carryOut(action: Action): Promise<void> {
     const tools = this.share?.tools;
-    if (action.kind === 'control') {
-      await tools?.input(action.id, action.input);
-      this.refusal = null;
-    } else if (action.text !== null) {
-      await tools?.writeClipboard(action.id, action.text);
-    } else {
-      const text = await tools?.readClipboard(action.id);
-      if (text !== undefined && this.grants.get('clipboard') === action.id) {
-        this.send({ type: 'clipboard', id: action.id, text });
+    if (!tools) {
+      return;
+    }
+    if (action.kind === 'clipboard') {
+      this.clipboardUse += 1;
+      this.tellClipboard(action.id, await look(tools, action.id));
+      return;
+    }
+    const { id, input, clipboard } = action;
+    const shared = clipboard !== undefined && this.grants.get('clipboard') === clipboard.id;
+    if (clipboard?.text) {
+      // Without their text on it, pressing would paste something else.
+      if (!shared || !(await this.putOnClipboard(tools, clipboard.id, clipboard.text))) {
+        return;
       }
+      if (this.grants.get('control') !== id) {
+        return;
+      }
+    }
+    const before = shared && clipboard.text === null ? await look(tools, clipboard.id) : null;
+    await tools.input(id, input);
+    this.refusal = null;
+    if (before && clipboard) {
+      void this.bringCopied(tools, clipboard.id, before);
+    }
+  }
+
+  private async putOnClipboard(tools: CustomerTools, id: string, text: string): Promise<boolean> {
+    this.clipboardUse += 1;
+    try {
+      await tools.writeClipboard(id, text);
+      return true;
+    } catch {
+      this.tellClipboard(id, { reason: 'unpasted' });
+      return false;
+    }
+  }
+
+  /** Until the program has copied, what is on the clipboard is from before. */
+  private async bringCopied(tools: CustomerTools, id: string, before: Look): Promise<void> {
+    this.clipboardUse += 1;
+    const use = this.clipboardUse;
+    for (let waited = 0; waited < copyLimitMs; waited += lookEveryMs) {
+      await new Promise((resolve) => setTimeout(resolve, lookEveryMs));
+      if (use !== this.clipboardUse) {
+        return;
+      }
+      const now = await look(tools, id);
+      if (use !== this.clipboardUse) {
+        return;
+      }
+      const changed = now.text !== before.text || now.reason !== before.reason;
+      if (changed && now.reason !== 'unavailable') {
+        this.tellClipboard(id, now);
+        return;
+      }
+    }
+    // One long text cannot be told from another.
+    this.tellClipboard(id, { reason: before.reason === 'long' ? 'long' : 'unchanged' });
+  }
+
+  private tellClipboard(id: string, { text, reason }: Look): void {
+    if (this.grants.get('clipboard') !== id) {
+      return;
+    }
+    if (reason || !this.send({ type: 'clipboard', id, text: text ?? '' })) {
+      this.send({ type: 'clipboard-failed', id, reason: reason ?? 'long' });
     }
   }
 
@@ -529,9 +648,12 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
     }
   }
 
-  private send(message: AssistanceMessage): void {
-    if (this.channel?.readyState === 'open') {
-      this.channel.send(JSON.stringify(message));
+  /** Answers whether it could be sent. */
+  private send(message: AssistanceMessage): boolean {
+    const packed = this.channel?.readyState === 'open' ? pack(message) : null;
+    if (packed) {
+      this.channel?.send(packed);
     }
+    return packed !== null;
   }
 }

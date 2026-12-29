@@ -119,7 +119,7 @@ export function SessionScreen({
               )}
             </div>
           )}
-          {connected && device.features.includes('voice') && (
+          {(connected || microphone.open) && device.features.includes('voice') && (
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"

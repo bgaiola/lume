@@ -22,7 +22,7 @@ export class ApiClientError extends Error {
   }
 }
 
-interface RequestOptions {
+export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   token?: string | null;
@@ -32,6 +32,9 @@ interface RequestOptions {
   /** Sending the same one twice does the thing once. */
   idempotencyKey?: string;
 }
+
+/** The same, with whoever asks already in it. */
+export type Requester = <T>(path: string, options?: Omit<RequestOptions, 'token'>) => Promise<T>;
 
 export async function apiRequest<T>(
   path: string,

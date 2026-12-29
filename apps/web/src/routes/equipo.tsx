@@ -15,10 +15,9 @@ import { useId, useState } from 'react';
 import { Route as RootRoute } from './__root';
 
 import { AppShell } from '@/components/layout/app-shell';
-import { accountRequest, requireAccount } from '@/lib/account';
+import { accountRequest, refreshMe, requireAccount } from '@/lib/account';
 import { Ask } from '@/panel/ask';
 import { DownloadData } from '@/panel/download-data';
-import { refreshMe } from '@/panel/me';
 import { Problem } from '@/panel/problem';
 import { membersKey, useApiKeys, useMembers } from '@/panel/team';
 import { useCompany } from '@/panel/use-company';

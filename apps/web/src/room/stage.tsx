@@ -134,19 +134,34 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(
 
   /* ---- Closer and further ---- */
   useEffect(() => {
-    const element = video.current;
-    const area = surface.current?.getBoundingClientRect();
-    if (wanted === 'whole') {
+    const [element, box] = [video.current, surface.current];
+    if (wanted === 'whole' || !element || !box) {
       look(wholePicture);
-    } else if (wanted === 'actual' && element && area) {
-      const zoom = actualSizeZoom(
-        area,
-        { width: element.videoWidth, height: element.videoHeight },
-        window.devicePixelRatio,
-      );
-      const center = { x: area.width / 2, y: area.height / 2 };
-      look(zoomAt(latest.current, area, center, zoom / latest.current.zoom));
+      return;
     }
+    // The window and the customer's screen can both change size afterwards.
+    const place = () => {
+      const area = box.getBoundingClientRect();
+      const { zoom } = latest.current;
+      const right =
+        wanted === 'actual'
+          ? actualSizeZoom(
+              area,
+              { width: element.videoWidth, height: element.videoHeight },
+              window.devicePixelRatio,
+            )
+          : zoom;
+      const center = { x: area.width / 2, y: area.height / 2 };
+      look(zoomAt(latest.current, area, center, right / zoom));
+    };
+    place();
+    const sizes = new ResizeObserver(place);
+    sizes.observe(box);
+    element.addEventListener('resize', place);
+    return () => {
+      sizes.disconnect();
+      element.removeEventListener('resize', place);
+    };
   }, [wanted, look]);
   const pinch = useCallback(
     (center: Place, factor: number, dx: number, dy: number) => {

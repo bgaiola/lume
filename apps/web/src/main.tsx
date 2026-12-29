@@ -1,6 +1,6 @@
 import './styles/globals.css';
 
-import { preferredLanguage, reloadWhenOutdated, Safe, speak, t } from '@lume/ui';
+import { clearScratch, preferredLanguage, reloadWhenOutdated, Safe, speak, t } from '@lume/ui';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import React from 'react';
@@ -23,6 +23,7 @@ if (window.top !== window.self) {
 
 reloadWhenOutdated();
 keepSignedIn();
+void clearScratch();
 await speak(preferredLanguage(), {
   pt: () => import('./texts/pt.json'),
   en: () => import('./texts/en.json'),

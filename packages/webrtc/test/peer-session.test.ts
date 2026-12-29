@@ -60,6 +60,8 @@ class FakeSender {
 class FakePeer {
   static all: FakePeer[] = [];
   static refuseOffers = false;
+  /** How long each step takes. */
+  static stepMs = 0;
   connectionState = 'new';
   signalingState = 'stable';
   localDescription: { type: string; sdp: string } | null = null;
@@ -85,16 +87,30 @@ class FakePeer {
   }
   getTransceivers = () => this.transceivers;
   getStats = async () => new Map();
-  createOffer = async ({ iceRestart }: { iceRestart?: boolean } = {}) => ({
-    type: 'offer',
-    sdp: iceRestart ? 'restart' : 'first',
-  });
-  createAnswer = async () => ({ type: 'answer', sdp: '' });
+  /** As in every browser, what was under way when it closed is never answered. */
+  private async takeTime(): Promise<void> {
+    if (FakePeer.stepMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, FakePeer.stepMs));
+    }
+    if (this.connectionState === 'closed') {
+      await new Promise(() => undefined);
+    }
+  }
+  createOffer = async ({ iceRestart }: { iceRestart?: boolean } = {}) => {
+    await this.takeTime();
+    return { type: 'offer', sdp: iceRestart ? 'restart' : 'first' };
+  };
+  createAnswer = async () => {
+    await this.takeTime();
+    return { type: 'answer', sdp: '' };
+  };
   setLocalDescription = async (description: { type: string; sdp: string }) => {
+    await this.takeTime();
     this.localDescription = description;
     this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable';
   };
   setRemoteDescription = async (description: { type: string }) => {
+    await this.takeTime();
     if (FakePeer.refuseOffers && description.type === 'offer') {
       FakePeer.refuseOffers = false;
       throw new Error('does not fit');
@@ -129,6 +145,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   FakePeer.all = [];
   FakePeer.refuseOffers = false;
+  FakePeer.stepMs = 0;
   vi.stubGlobal('RTCPeerConnection', FakePeer);
   vi.stubGlobal('MediaStream', class {});
   vi.stubGlobal('RTCRtpSender', class {});
@@ -241,6 +258,34 @@ describe('the customer’s end', () => {
     expect(channels).toHaveBeenCalledTimes(1);
   });
 
+  it.each([5, 15, 25])(
+    'builds it as well when they reload %i ms into the negotiation',
+    async (moment) => {
+      FakePeer.stepMs = 10;
+      const client = new LumeClient(options);
+      const link = FakeLink.last;
+      client.connect();
+      link.hear('up');
+      link.hear('joined', other('host', 'panel-1'));
+      if (moment > 20) {
+        await vi.advanceTimersByTimeAsync(20);
+        answer(link);
+        await vi.advanceTimersByTimeAsync(moment - 20);
+      } else {
+        await vi.advanceTimersByTimeAsync(moment);
+      }
+      const { length } = link.described;
+      link.hear('joined', other('host', 'panel-2', 's2'));
+      link.hear('candidate', { to: '', from: '', candidate: { candidate: 'a' } });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(link.described).toHaveLength(length + 1);
+      answer(link);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(peer().signalingState).toBe('stable');
+      expect(peer().candidates).toEqual([{ candidate: 'a' }]);
+    },
+  );
+
   it('keeps showing the same picture and the same microphone on the new one', async () => {
     const { client, link } = await connected();
     const track = { kind: 'video' };
@@ -297,6 +342,60 @@ describe('the customer’s end', () => {
     link.hear('up');
     link.hear('joined', { ...other('host', 'panel-9', 's3'), visit: 'w' });
     expect(seen).toEqual([{ presence: 'here', visit: 'w' }]);
+  });
+
+  it('does not believe that somebody is there when the service no longer knows them', async () => {
+    const { client, link } = await connected();
+    const seen: string[] = [];
+    client.on('presence', ({ presence }) => seen.push(presence));
+    // The service has started again. Whoever is there says so in a moment.
+    link.hear('down');
+    link.hear('up');
+    link.hear('seated');
+    expect(seen).toEqual(['away']);
+    expect(client.currentState, 'nothing has happened to the direct one').toBe('connected');
+    link.hear('joined', other('host', 'panel-1', 's2'));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(seen).toEqual(['away', 'here']);
+
+    link.hear('down');
+    link.hear('up');
+    link.hear('seated');
+    await vi.advanceTimersByTimeAsync(89_000);
+    expect(client.currentPresence).toBe('away');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(client.currentPresence).toBe('absent');
+    expect(client.currentState).toBe('connected');
+    peer().become('failed');
+    expect(client.currentState).toBe('awaiting-peer');
+  });
+
+  it('believes what the service says while it comes back', async () => {
+    const { client, link } = await connected();
+    for (const event of ['away', 'joined'] as const) {
+      link.hear('down');
+      link.hear('up');
+      link.hear(event, event === 'away' ? {} : other('host', 'panel-1', 's3'));
+      link.hear('seated');
+      expect(client.currentPresence).toBe(event === 'away' ? 'away' : 'here');
+    }
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(client.currentPresence).toBe('here');
+  });
+
+  it('knows when there is nobody left to hear or see anything', async () => {
+    const { client, link } = await connected();
+    expect(client.alone).toBe(false);
+    link.hear('left', { reason: 'timeout' });
+    expect(client.alone, 'the direct connection may still be working').toBe(false);
+    peer().become('failed');
+    expect(client.alone).toBe(true);
+    link.hear('joined', other('host', 'panel-1', 's2'));
+    expect(client.alone).toBe(false);
+    link.hear('away', {});
+    expect(client.alone, 'back in a moment').toBe(false);
+    link.hear('left', { reason: 'handed-over' });
+    expect(client.alone).toBe(true);
   });
 
   it('waits ten minutes for a technician who vanished, and not forever', async () => {
@@ -384,6 +483,23 @@ describe('the technician’s end', () => {
     expect(FakePeer.all).toHaveLength(2);
     expect(FakePeer.all[0]?.connectionState).toBe('closed');
   });
+
+  it.each([5, 15, 25, 35])(
+    'answers them as well when they do it %i ms into the negotiation',
+    async (moment) => {
+      FakePeer.stepMs = 10;
+      const { link } = setUp();
+      link.hear('joined', other('client', 'app-1'));
+      offer(link, 'n1');
+      await vi.advanceTimersByTimeAsync(moment);
+      link.hear('joined', other('client', 'app-2', 's2'));
+      link.hear('candidate', { to: '', from: '', candidate: { candidate: 'a' } });
+      offer(link, 'n2');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(link.described.at(-1)).toMatchObject({ type: 'answer', negotiation: 'n2' });
+      expect(peer().candidates).toEqual([{ candidate: 'a' }]);
+    },
+  );
 
   it('is over for whoever has handed the session over', () => {
     const { host, link } = setUp();

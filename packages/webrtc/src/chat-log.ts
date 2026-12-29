@@ -1,7 +1,9 @@
 import { chatTextLimit, readChat, type ChatMessage } from '@lume/protocol';
 
+import { follow } from './channel';
 import { Observable } from './observable';
 import { type PeerChannel } from './peer-session';
+import { Quota } from './quota';
 
 export interface ChatEntry {
   id: string;
@@ -28,6 +30,8 @@ export interface ChatMemory {
 }
 
 const historyLimit = 300;
+/** In ten seconds. Everything written during a long cut fits. */
+const messageLimit = 200;
 /** An older service does not say who arrived. It equals nobody, not even itself. */
 const unknownVisit = '?';
 const answerLimitMs = 6_000;
@@ -39,6 +43,8 @@ const typingEveryMs = 2_500;
  * written during a cut is delivered afterwards, and nothing appears twice.
  */
 export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
+  /** Written and not sent yet. It is here so that closing the panel does not lose it. */
+  draft = '';
   private channel: RTCDataChannel | null = null;
   /** The last person here. Null when there has not been one. */
   private visit: string | null;
@@ -46,6 +52,7 @@ export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
   private silence: ReturnType<typeof setTimeout> | undefined;
   private typingEnds: ReturnType<typeof setTimeout> | undefined;
   private saidTypingAt = 0;
+  private readonly lately = new Quota(messageLimit);
 
   constructor(private readonly memory?: ChatMemory) {
     const { visit, entries } = recall(memory);
@@ -74,21 +81,17 @@ export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
       clearTimeout(this.silence);
       this.silence = setTimeout(() => this.update({ status: 'silent' }), answerLimitMs);
     };
-    const receive = ({ data }: MessageEvent) => {
-      const message = readChat(data);
-      if (message) {
-        this.receive(message);
-      }
-    };
-    const close = () => this.detach();
-    channel.addEventListener('open', greet);
-    channel.addEventListener('message', receive);
-    channel.addEventListener('close', close);
-    this.unlisten = () => {
-      channel.removeEventListener('open', greet);
-      channel.removeEventListener('message', receive);
-      channel.removeEventListener('close', close);
-    };
+    this.unlisten = follow(channel, {
+      open: greet,
+      message: (data) => {
+        const message = readChat(data);
+        // What does not fit is not confirmed, so whoever wrote it knows.
+        if (message && this.lately.take()) {
+          this.receive(message);
+        }
+      },
+      close: () => this.detach(),
+    });
     if (channel.readyState === 'open') {
       greet();
     }
@@ -175,7 +178,9 @@ export class ChatLog extends Observable<ChatState, { message: ChatEntry }> {
         );
         break;
       case 'chat-typing':
-        this.update({ typing: true });
+        if (!this.getState().typing) {
+          this.update({ typing: true });
+        }
         clearTimeout(this.typingEnds);
         this.typingEnds = setTimeout(() => this.update({ typing: false }), typingShownMs);
         break;

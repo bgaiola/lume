@@ -14,12 +14,17 @@ export function AppShell({ children }: { children: ReactNode }): JSX.Element {
   const navigate = useNavigate();
   const here = useRouterState({ select: ({ location }) => location.pathname });
   const leaving = useRef(false);
+  const known = useRef(user?.id);
 
   // Somebody closed this sign-in from elsewhere, or took them out of the company.
   useEffect(() => {
     if (!user) {
       cache.clear();
       void navigate({ to: '/login', search: leaving.current ? {} : { next: here } });
+    } else if (known.current !== user.id) {
+      // Another person has come in from another tab. Nothing of the first one stays.
+      known.current = user.id;
+      void cache.resetQueries();
     }
   }, [user, here, cache, navigate]);
 

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { needsInputFeature, readAssistance, readChat, typedTextLimit } from './assistance';
+import {
+  clipboardTextLimit,
+  needsInputFeature,
+  readAssistance,
+  readChat,
+  typedTextLimit,
+} from './assistance';
 import { sessionCodeSchema } from './common';
 import { mayRunPrograms, readFileMessage, safeFileName } from './files';
 import { peerLeftEventSchema, signalingAuthSchema } from './signaling';
@@ -62,11 +68,34 @@ describe('a newer application and this version', () => {
   });
 });
 
+describe('the clipboard', () => {
+  it('carries the longest text, whatever it is made of', () => {
+    for (const letter of ['a', 'ñ', '\n', '\u0001']) {
+      const text = letter.repeat(clipboardTextLimit);
+      expect(readAssistance(wire({ type: 'clipboard', id, text }))).toMatchObject({ text });
+    }
+  });
+
+  it('gives a reason that a newer version may have invented', () => {
+    const failed = wire({ type: 'clipboard-failed', id, reason: 'haunted' });
+    expect(readAssistance(failed)).toMatchObject({ reason: 'unavailable' });
+  });
+});
+
 describe('hostile messages', () => {
   it.each([
     ['not text', new ArrayBuffer(8)],
     ['not JSON', '{'],
-    ['too long', wire({ type: 'hello', padding: 'x'.repeat(20_000) })],
+    ['too long', wire({ type: 'hello', padding: 'x'.repeat(400_000) })],
+    [
+      'a clipboard text above the limit',
+      wire({
+        type: 'input',
+        id,
+        input: { kind: 'press', key: 'v' },
+        clipboard: { id, text: 'x'.repeat(clipboardTextLimit + 1) },
+      }),
+    ],
     ['outside the screen', wire({ type: 'input', id, input: { kind: 'move', x: 1.2, y: 0 } })],
     ['not a number', '{"type":"input","id":"' + id + '","input":{"kind":"move","x":null,"y":0}}'],
     [

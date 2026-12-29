@@ -19,6 +19,8 @@ export interface MenuItem {
 
 const gap = 4;
 const margin = 8;
+/** Until it is known how big it is. Something with `visibility: hidden` cannot take the focus. */
+const unplaced: CSSProperties = { opacity: 0 };
 
 /** A button that opens a short list of actions. */
 export function Menu({
@@ -39,7 +41,7 @@ export function Menu({
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden' });
+  const [place, setPlace] = useState(unplaced);
 
   const close = (focusButton: boolean) => {
     setOpen(false);
@@ -75,7 +77,7 @@ export function Menu({
     return () => {
       document.removeEventListener('pointerdown', outside, true);
       window.removeEventListener('resize', away);
-      setPlace({ visibility: 'hidden' });
+      setPlace(unplaced);
     };
   }, [open]);
 

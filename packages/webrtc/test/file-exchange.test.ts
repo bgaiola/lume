@@ -293,5 +293,98 @@ it('does not even offer a file above the limit', () => {
   Object.defineProperty(huge, 'size', { value: fileSizeLimit + 1 });
   technician.offer([huge]);
   expect(out()).toMatchObject({ state: 'failed', failure: 'size' });
+  // Nor again: it would be just as big.
+  technician.retry(out().id);
+  expect(technician.getState().transfers).toHaveLength(1);
   expect(a.sent).toEqual([]);
+});
+
+it('finishes a file once, whatever the sender repeats', async () => {
+  const finish = vi.fn(async () => tick().then(() => undefined));
+  const { customer, a, b, into } = setUp(() => ({
+    write: async () => undefined,
+    finish,
+    cancel: async () => undefined,
+  }));
+  const id = crypto.randomUUID();
+  const say = (message: object) => a.send(JSON.stringify({ id, ...message }));
+  const finished = vi.fn();
+  customer.on('finished', finished);
+  say({ type: 'file-offer', name: 'a.txt', size: 4 });
+  await until(() => into()?.state === 'asking');
+  await customer.accept(into().id);
+  say({ type: 'file-start' });
+  a.send(new ArrayBuffer(4));
+  say({ type: 'file-end' });
+  say({ type: 'file-end' });
+  say({ type: 'file-end' });
+  await until(() => into().state === 'done');
+  await tick();
+  expect(finish).toHaveBeenCalledTimes(1);
+  expect(finished).toHaveBeenCalledTimes(1);
+  expect(b.ofType('file-done')).toHaveLength(1);
+});
+
+it('stays cancelled when that arrives while it was being closed', async () => {
+  let close = (): void => undefined;
+  const { customer, a, b, into } = setUp(() => ({
+    write: async () => undefined,
+    finish: () => new Promise<void>((resolve) => (close = resolve)),
+    cancel: async () => undefined,
+  }));
+  const id = crypto.randomUUID();
+  const say = (message: object) => a.send(JSON.stringify({ id, ...message }));
+  say({ type: 'file-offer', name: 'a.txt', size: 0 });
+  await until(() => into()?.state === 'asking');
+  await customer.accept(into().id);
+  say({ type: 'file-start' });
+  say({ type: 'file-end' });
+  await tick();
+  say({ type: 'file-cancel' });
+  await until(() => into().state === 'cancelled');
+  close();
+  await tick();
+  expect(into().state).toBe('cancelled');
+  expect(b.ofType('file-done')).toEqual([]);
+});
+
+it('stops asking after several offers withdrawn before an answer', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+  const { customer, a, b, openSink } = setUp();
+  const offered = vi.fn();
+  customer.on('offered', offered);
+  const offer = () => {
+    const id = crypto.randomUUID();
+    a.send(JSON.stringify({ type: 'file-offer', id, name: 'a.txt', size: 1 }));
+    return id;
+  };
+  for (let i = 0; i < 2_000; i++) {
+    a.send(JSON.stringify({ type: 'file-cancel', id: offer() }));
+  }
+  await tick();
+  expect(offered.mock.calls.length).toBeLessThanOrEqual(5);
+  expect(customer.getState().transfers.length).toBeLessThanOrEqual(5);
+  expect(b.ofType('file-reject').length).toBeGreaterThan(1_900);
+
+  clock.mockReturnValue(200_000);
+  offer();
+  await tick();
+  expect(customer.getState().transfers.at(-1)?.state).toBe('asking');
+  expect(openSink).not.toHaveBeenCalled();
+  clock.mockRestore();
+});
+
+it('keeps a list that a person can read, and never drops what has arrived', async () => {
+  const { technician, customer, a } = setUp(undefined, () => true);
+  technician.offer(Array.from({ length: 30 }, (_, i) => new File(['x'], `foto ${i}.jpg`)));
+  await until(() => technician.getState().transfers.every(({ state }) => state === 'done'));
+  for (let i = 0; i < 3_000; i++) {
+    const id = crypto.randomUUID();
+    a.send(JSON.stringify({ type: 'file-offer', id, name: 'a.txt', size: 1 }));
+    a.send(JSON.stringify({ type: 'file-cancel', id }));
+  }
+  await tick();
+  const { transfers } = customer.getState();
+  expect(transfers.length).toBeLessThanOrEqual(500);
+  expect(transfers.filter(({ state }) => state === 'done')).toHaveLength(30);
 });

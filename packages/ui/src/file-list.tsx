@@ -47,10 +47,11 @@ export function FileList({
   return (
     <ul className="file-list" aria-label={t('Archivos de la sesión')}>
       {[...transfers].reverse().map((transfer) => {
-        const { id, direction, state, name, size, moved, risky } = transfer;
+        const { id, direction, state, failure, name, size, moved, risky } = transfer;
         const incoming = direction === 'in';
         const Icon = incoming ? ArrowDownToLine : ArrowUpFromLine;
-        const retriable = !incoming && (state === 'failed' || state === 'declined');
+        const retriable =
+          !incoming && failure !== 'size' && (state === 'failed' || state === 'declined');
         return (
           <li key={id} data-state={state}>
             <Icon size={17} aria-hidden />

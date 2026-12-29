@@ -13,6 +13,7 @@ import {
   openSession,
   pictureMoves,
   technician,
+  until,
 } from './actors.mjs';
 import { startStack } from './stack.mjs';
 
@@ -179,7 +180,10 @@ test('the history is searched, filtered, corrected and found again on the way ba
 
   await page.getByLabel('Fecha').selectOption('30');
   await page.getByText('Jordi Puig').waitFor({ state: 'detached' });
-  await page.getByLabel('Buscar en el historial').fill('soler');
+  // At the pace of somebody who looks for the keys, with searches in between.
+  const search = page.getByLabel('Buscar en el historial');
+  await search.pressSequentially('taller soler', { delay: 340 });
+  assert.equal(await search.inputValue(), 'taller soler');
   await page.getByText('Ana Prieto').waitFor({ state: 'detached' });
   await list.click();
 
@@ -191,7 +195,7 @@ test('the history is searched, filtered, corrected and found again on the way ba
 
   await page.getByRole('link', { name: 'Sesiones' }).last().click();
   await page.getByText('Contraseña cambiada y comprobada.').waitFor();
-  assert.equal(await page.getByLabel('Buscar en el historial').inputValue(), 'soler');
+  assert.equal(await search.inputValue(), 'taller soler');
   assert.equal(await list.count(), 1);
 
   // Somebody from another company does not get to know that it exists.
@@ -233,6 +237,18 @@ test('a team grows and shrinks, and whoever is out is out at once', async () => 
     email,
   );
   assert.equal(await boss.page.getByLabel(`Función de ${email}`).inputValue(), 'ADMIN');
+  const invite = guest.page.getByRole('button', { name: 'Enviar invitación' });
+  await guest.page.reload();
+  await invite.waitFor();
+  // And not any more: their page finds out when it is told no.
+  await boss.page.getByLabel(`Función de ${email}`).selectOption('TECHNICIAN');
+  await guest.page.getByLabel('Correo de la persona').fill(address('otra'));
+  await until('the change', async () => {
+    const { body } = await boss.api('GET', '/organizations/me/members');
+    return body.members.some((member) => member.email === email && member.role === 'TECHNICIAN');
+  });
+  await invite.click();
+  await invite.waitFor({ state: 'detached' });
 
   const person = boss.page.getByRole('listitem').filter({ hasText: email });
   await person.getByRole('button', { name: 'Quitar' }).click();
@@ -396,6 +412,20 @@ test('an open session can be entered again from the front page', async () => {
   await row.getByRole('link', { name: 'Abrir' }).click();
   await tech.page.waitForURL('**/session/' + session.code);
   await tech.page.getByText(session.code).first().waitFor();
+
+  // Once it ends somewhere else, the front page has it in the history.
+  const client = await customer(browser, stack);
+  await enterSharing(client.page, `${stack.urls.client}/${session.code}`);
+  const front = await tech.context.newPage();
+  await front.goto(stack.urls.panel + '/dashboard');
+  await front.getByRole('link', { name: 'Abrir' }).waitFor();
+  assert.equal(await front.getByRole('link', { name: /Nuria, compras/ }).count(), 0);
+  await tech.page.getByRole('button', { name: 'Finalizar' }).click();
+  await tech.page.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await tech.page.getByText('Sesión finalizada').waitFor();
+  await front.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await front.getByRole('link', { name: /Nuria, compras/ }).waitFor();
+  assert.equal(await front.getByRole('link', { name: 'Abrir' }).count(), 0);
   assert.deepEqual(tech.page.problems, []);
-  await tech.context.close();
+  await Promise.all([tech.context.close(), client.context.close()]);
 });

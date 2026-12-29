@@ -28,6 +28,12 @@ export class Microphone extends Observable<
     return this.track !== null;
   }
 
+  /** It listens, or is about to. */
+  get open(): boolean {
+    const { status } = this.getState();
+    return status === 'on' || status === 'asking';
+  }
+
   async talk(): Promise<void> {
     if (this.track || this.getState().status === 'asking') {
       return;

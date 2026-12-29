@@ -14,12 +14,12 @@ import { z } from 'zod';
  */
 export const assistanceChannel = 'lume.assistance.v1';
 
-/** Longest message accepted. Text to type and the list of monitors need room. */
-const messageLimit = 16_384;
 /** Longest text sent to the customer's keyboard in one message. */
 export const typedTextLimit = 2_000;
-/** Longest clipboard text sent in one message. */
-export const clipboardTextLimit = 8_000;
+/** Longest text that goes from one clipboard to the other. */
+export const clipboardTextLimit = 64_000;
+/** Longest message accepted. A letter can take six on the wire. */
+const messageLimit = 6 * clipboardTextLimit + 512;
 
 /** Things the technician asks for and the customer allows, one by one. */
 export const assistanceKind = z.enum(['control', 'capture', 'record', 'display', 'clipboard']);
@@ -64,6 +64,16 @@ const features = z
  */
 const captureFrameState = z.enum(['visible', 'paused', 'recovering', 'secure']);
 export type CaptureFrameState = z.infer<typeof captureFrameState>;
+
+/**
+ * `unchanged`: pressing left no new text on it. `empty`: what is there is not
+ * text. `long`: above the limit. `unpasted`: the text could not be put on it,
+ * so nothing was pasted.
+ */
+const clipboardFailure = z
+  .enum(['unchanged', 'empty', 'long', 'unavailable', 'unpasted'])
+  .catch('unavailable');
+export type ClipboardFailure = z.infer<typeof clipboardFailure>;
 
 /** What the customer is showing. */
 export const shareSource = z.enum(['display', 'window', 'browser', 'camera', 'unknown']);
@@ -188,6 +198,14 @@ export const assistanceMessage = z.discriminatedUnion('type', [
      * made now from one made blindly ten seconds ago.
      */
     at: z.number().finite().nonnegative().optional(),
+    /**
+     * For a combination that copies or pastes, under the permission to share
+     * the clipboard. A `text` is put on it before pressing. `null` asks for
+     * what pressing leaves on it.
+     */
+    clipboard: z
+      .object({ id, text: z.string().min(1).max(clipboardTextLimit).nullable() })
+      .optional(),
   }),
   /**
    * One action was not carried out, and control goes on. `elevated`: the
@@ -202,8 +220,12 @@ export const assistanceMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('reshare') }),
   /** Where the technician points, or nothing when they stop. */
   z.object({ type: z.literal('pointer'), x: point.nullable(), y: point.nullable() }),
-  z.object({ type: z.literal('clipboard'), id, text: z.string().max(clipboardTextLimit) }),
+  /** Asks for what is on the customer's clipboard. */
   z.object({ type: z.literal('clipboard-read'), id }),
+  /** What was on it. */
+  z.object({ type: z.literal('clipboard'), id, text: z.string().max(clipboardTextLimit) }),
+  /** Why it has not been possible. Nobody should believe that an old text is the new one. */
+  z.object({ type: z.literal('clipboard-failed'), id, reason: clipboardFailure }),
   z.object({ type: z.literal('voice'), on: z.boolean() }),
 ]);
 export type AssistanceMessage = z.infer<typeof assistanceMessage>;

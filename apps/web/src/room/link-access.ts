@@ -1,5 +1,7 @@
 import { type RoomAccess } from './access';
 
+import { apiRequest } from '@/lib/api';
+
 const key = (code: string) => `lume-acceso-${code}`;
 const prefix = '#acceso=';
 
@@ -15,5 +17,7 @@ export function readLinkAccess(code: string): RoomAccess | null {
     window.history.replaceState(window.history.state, '', pathname + search);
   }
   const token = sessionStorage.getItem(key(code));
-  return token ? { scope: 'session', token: () => token } : null;
+  return token
+    ? { scope: 'session', request: (path, options) => apiRequest(path, { ...options, token }) }
+    : null;
 }

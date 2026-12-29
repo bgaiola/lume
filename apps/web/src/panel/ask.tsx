@@ -31,16 +31,19 @@ export function Ask({
 }): JSX.Element {
   const [open, setOpen] = useState(false);
   const action = useMutation({ mutationFn: run, onSuccess: () => setOpen(false) });
+  const busy = action.isPending;
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        action.reset();
-        setOpen(next);
+        if (!busy) {
+          action.reset();
+          setOpen(next);
+        }
       }}
     >
       <DialogTrigger className={className}>{label}</DialogTrigger>
-      <DialogContent>
+      <DialogContent busy={busy}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription asChild>
           <div className="grid gap-2 text-ink-secondary">{children}</div>
@@ -51,16 +54,21 @@ export function Ask({
           </p>
         )}
         <DialogFooter>
-          <button type="button" className="action-secondary" onClick={() => setOpen(false)}>
+          <button
+            type="button"
+            className="action-secondary"
+            disabled={busy}
+            onClick={() => setOpen(false)}
+          >
             {t('Cancelar')}
           </button>
           <button
             type="button"
             className="action-stop"
-            disabled={action.isPending}
+            disabled={busy}
             onClick={() => action.mutate()}
           >
-            {action.isPending ? t('Un momento…') : confirm}
+            {busy ? t('Un momento…') : confirm}
           </button>
         </DialogFooter>
       </DialogContent>

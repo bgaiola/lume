@@ -18,7 +18,7 @@ import {
   ZoomIn,
   type LucideIcon,
 } from 'lucide-react';
-import { type ButtonHTMLAttributes } from 'react';
+import { useRef, type ButtonHTMLAttributes } from 'react';
 
 import { type RecordingState } from './recording';
 
@@ -53,6 +53,9 @@ export function Tool({ icon: Icon, label, on, kept, ...props }: ToolProps): JSX.
   );
 }
 
+/** The second half of a double click would undo what the first one has just done. */
+const doubleClickMs = 600;
+
 /** Something the customer has to allow: ask, wait, use, give back. */
 function PermissionTool({
   permission,
@@ -73,6 +76,14 @@ function PermissionTool({
   onAsk: () => void;
   onStop: () => void;
 }) {
+  const pressedAt = useRef(-Infinity);
+  const once = (run: () => void) => () => {
+    const now = performance.now();
+    if (now - pressedAt.current > doubleClickMs) {
+      pressedAt.current = now;
+      run();
+    }
+  };
   if (permission === 'asked') {
     return (
       <Tool
@@ -81,7 +92,7 @@ function PermissionTool({
         data-asked
         kept="first"
         title={t('Pulsa para retirar la petición')}
-        onClick={onStop}
+        onClick={once(onStop)}
       />
     );
   }
@@ -93,7 +104,7 @@ function PermissionTool({
       on={on}
       disabled={disabled && !on}
       kept={kept}
-      onClick={on ? onStop : onAsk}
+      onClick={once(on ? onStop : onAsk)}
     />
   );
 }
@@ -113,7 +124,7 @@ export interface ToolbarProps {
   monitors: readonly MenuItem[];
   keys: readonly MenuItem[];
   microphone: 'off' | 'asking' | 'on' | 'blocked';
-  /** The customer's version can hear and be heard. */
+  /** The customer's version can hear and be heard, or this microphone is still open. */
   talks: boolean;
   /** Theirs can share the clipboard. */
   clipboard: boolean;
@@ -169,23 +180,17 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
             kept="middle"
           />
         ))}
-      {permissions.capture === 'asked' ? (
-        <Tool
-          icon={Hand}
-          label={t('Esperando permiso')}
-          data-asked
-          kept="first"
-          onClick={props.onCapture}
-        />
-      ) : (
-        <Tool
-          icon={Camera}
-          label={t('Capturar')}
-          kept="last"
-          disabled={!ready}
-          onClick={props.onCapture}
-        />
-      )}
+      <PermissionTool
+        // Once allowed, it takes another one. There is nothing to leave on or off.
+        permission={permissions.capture === 'asked' ? 'asked' : 'none'}
+        icon={Camera}
+        label={t('Capturar')}
+        onLabel={t('Capturar')}
+        disabled={!ready}
+        kept="last"
+        onAsk={props.onCapture}
+        onStop={props.onCapture}
+      />
       {recordable &&
         (recordingNow ? (
           <>

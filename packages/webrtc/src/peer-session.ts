@@ -49,6 +49,9 @@ export type PeerSessionEvents = {
   disconnect: { reason: LumeDisconnectReason };
 };
 
+/** What the service waits as well for whoever has lost the connection. */
+const missedMs = 90_000;
+
 const reasonFor: Partial<Record<SignalingErrorEvent['code'], LumeDisconnectReason>> = {
   SESSION_ENDED: 'ended',
   SESSION_FULL: 'busy',
@@ -80,6 +83,9 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
   private visit: string | null = null;
   /** Whether the service has ever let this end in. */
   private seated = false;
+  /** Whether it has said anything about the other person since it is connected. */
+  private told = false;
+  private absence: ReturnType<typeof setTimeout> | undefined;
   private steps: Promise<void> = Promise.resolve();
   private held: RTCIceCandidateInit[] = [];
 
@@ -94,9 +100,15 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
       token: options.token,
       sessionCode: options.sessionCode,
     });
-    this.link.on('up', () => this.refresh());
+    this.link.on('up', () => {
+      this.told = false;
+      this.refresh();
+    });
     this.link.on('seated', () => {
       this.seated = true;
+      if (!this.told) {
+        this.miss();
+      }
       this.refresh();
     });
     this.link.on('down', () => this.refresh());
@@ -119,6 +131,11 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
     return this.presence;
   }
 
+  /** Nobody is at the other end, and no connection could still be reaching them. */
+  get alone(): boolean {
+    return !this.flowing && (this.presence === 'absent' || this.presence === 'changing');
+  }
+
   /** For reading statistics. Everything else belongs to this class. */
   get peerConnection(): RTCPeerConnection | null {
     return this.pc;
@@ -138,6 +155,7 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
       return;
     }
     this.stopped = true;
+    clearTimeout(this.absence);
     // First the service, so the other end knows this was on purpose before the
     // direct connection goes quiet.
     this.link.close();
@@ -203,6 +221,8 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
     this.voiceSender = null;
     this.worked = false;
     this.held = [];
+    // A closed connection never answers what it was asked. Nobody waits for it.
+    this.steps = Promise.resolve();
     if (pc) {
       pc.close();
       this.emit('picture', { stream: null });
@@ -260,6 +280,8 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
   private setPresence(presence: LumePresence): void {
     // The service only talks about the other person to whoever is in.
     this.seated = true;
+    this.told = true;
+    clearTimeout(this.absence);
     const visit = this.other?.visit ?? null;
     if (this.presence !== presence || this.visit !== visit) {
       this.presence = presence;
@@ -267,6 +289,17 @@ export abstract class PeerSession extends TypedEmitter<PeerSessionEvents> {
       this.emit('presence', { presence, visit });
     }
     this.refresh();
+  }
+
+  /**
+   * The service starts again without memory of who was there. Whoever is still
+   * there says so in a moment. If not, this end is the only one who can tell.
+   */
+  private miss(): void {
+    if (this.presence === 'here' || this.presence === 'away') {
+      this.setPresence('away');
+      this.absence = setTimeout(() => this.setPresence('absent'), missedMs);
+    }
   }
 
   private meet(event: PeerJoinedEvent): void {

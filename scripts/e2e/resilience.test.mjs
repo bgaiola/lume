@@ -85,8 +85,24 @@ test('the picture comes back after a network cut, with the same chat', async () 
 
 test('the technician can reload the page and carry on', async () => {
   const s = await liveSession();
+  const clock = () => s.panel.getByRole('timer').innerText();
+  await wait(2_500);
+  const before = await clock();
   await s.panel.reload();
   await pictureMoves(s.panel, 'after the reload', 30_000);
+  assert.ok((await clock()) >= before, 'the time of the session goes on');
   await say(s.client, s.panel, 'Sigo compartiendo');
+  await s.close();
+});
+
+test('reloading in the middle of the greeting, whenever it is, ends with a picture', async () => {
+  const s = await liveSession();
+  for (const pause of [0, 60, 120, 180, 260, 360, 500, 700, 950, 1_300]) {
+    await s.panel.reload({ waitUntil: 'commit' });
+    await wait(pause);
+    await s.panel.reload({ waitUntil: 'commit' });
+    await pictureMoves(s.panel, `after going away ${pause} ms into it`, 30_000);
+  }
+  await say(s.client, s.panel, 'Y seguimos');
   await s.close();
 });

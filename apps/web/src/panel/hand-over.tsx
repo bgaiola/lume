@@ -57,6 +57,7 @@ export function HandOver({
       await cache.invalidateQueries({ queryKey: ['sessions'] });
     },
   });
+  const busy = pass.isPending;
   const others = data?.people ?? [];
   if (others.length === 0) {
     return null;
@@ -65,16 +66,18 @@ export function HandOver({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        pass.reset();
-        setTo(others.length === 1 ? (others[0]?.id ?? null) : null);
-        setOpen(next);
+        if (!busy) {
+          pass.reset();
+          setTo(others.length === 1 ? (others[0]?.id ?? null) : null);
+          setOpen(next);
+        }
       }}
     >
       <DialogTrigger className="action-secondary hand-over" aria-label={t('Pasar a otra persona')}>
         <UserRoundCheck size={17} aria-hidden />
         <span>{t('Pasar a otra persona')}</span>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent busy={busy}>
         <DialogTitle>{t('¿Quién sigue con la sesión?')}</DialogTitle>
         <DialogDescription asChild>
           <div className="grid gap-2 text-ink-secondary">
@@ -90,12 +93,12 @@ export function HandOver({
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (to && !pass.isPending) {
+            if (to && !busy) {
               pass.mutate(to);
             }
           }}
         >
-          <fieldset className="choice">
+          <fieldset className="choice" disabled={busy}>
             <legend className="sr-only">{t('Personas de tu equipo')}</legend>
             {others.map(({ id: userId, name, email }) => (
               <label key={userId}>
@@ -118,11 +121,16 @@ export function HandOver({
             </p>
           )}
           <DialogFooter>
-            <button type="button" className="action-secondary" onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              className="action-secondary"
+              disabled={busy}
+              onClick={() => setOpen(false)}
+            >
               {t('Cancelar')}
             </button>
-            <button type="submit" className="action-primary" disabled={!to || pass.isPending}>
-              {pass.isPending ? t('Un momento…') : t('Pasar la sesión')}
+            <button type="submit" className="action-primary" disabled={!to || busy}>
+              {busy ? t('Un momento…') : t('Pasar la sesión')}
             </button>
           </DialogFooter>
         </form>

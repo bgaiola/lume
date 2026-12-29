@@ -57,7 +57,7 @@ export function ChatPanel({
   links?: boolean;
 }): JSX.Element {
   const { entries, status, typing } = useObservable(chat);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(chat.draft);
   const fieldId = useId();
   const list = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -69,11 +69,15 @@ export function ChatPanel({
     }
   }, [entries, typing]);
 
+  const write = (text: string) => {
+    chat.draft = text;
+    setDraft(text);
+  };
   const send = (event?: FormEvent) => {
     event?.preventDefault();
     if (chat.send(draft)) {
       atEnd.current = true;
-      setDraft('');
+      write('');
     }
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -137,7 +141,7 @@ export function ChatPanel({
           maxLength={chatTextLimit}
           disabled={status === 'silent'}
           onChange={(event) => {
-            setDraft(event.target.value);
+            write(event.target.value);
             chat.typing();
           }}
           onKeyDown={onKeyDown}

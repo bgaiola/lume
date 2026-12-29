@@ -5,7 +5,7 @@ import {
 } from '@lume/protocol';
 import { type ReportEvents } from '@lume/webrtc';
 
-import { ApiClientError, apiRequest } from '@/lib/api';
+import { ApiClientError, type Requester } from '@/lib/api';
 
 /**
  * Permission to work in a session: the technician's own account, or a link
@@ -13,37 +13,36 @@ import { ApiClientError, apiRequest } from '@/lib/api';
  */
 export interface RoomAccess {
   scope: 'account' | 'session';
-  /** Read every time. An account's token is renewed while the session goes on. */
-  token: () => string | null;
+  request: Requester;
 }
 
 const path = (code: string) => `/sessions/${encodeURIComponent(code)}`;
 
-export const enterSession = (code: string, access: RoomAccess): Promise<HostTokenResponse> =>
-  apiRequest(`${path(code)}/host-token`, { method: 'POST', token: access.token() });
+export const enterSession = (code: string, { request }: RoomAccess): Promise<HostTokenResponse> =>
+  request(`${path(code)}/host-token`, { method: 'POST' });
 
-export const readSession = (code: string, access: RoomAccess): Promise<SessionDetailResponse> =>
-  apiRequest(path(code), { token: access.token() });
+export const readSession = (
+  code: string,
+  { request }: RoomAccess,
+): Promise<SessionDetailResponse> => request(path(code));
 
 export const updateSession = (
   code: string,
-  access: RoomAccess,
+  { request }: RoomAccess,
   changes: UpdateSessionRequest,
-): Promise<SessionDetailResponse> =>
-  apiRequest(path(code), { method: 'PATCH', body: changes, token: access.token() });
+): Promise<SessionDetailResponse> => request(path(code), { method: 'PATCH', body: changes });
 
 /** For both people, and for good. */
-export const endSession = (code: string, access: RoomAccess): Promise<unknown> =>
-  apiRequest(`${path(code)}/end`, { method: 'POST', token: access.token() });
+export const endSession = (code: string, { request }: RoomAccess): Promise<unknown> =>
+  request(`${path(code)}/end`, { method: 'POST' });
 
 export const reportTo =
-  (code: string, access: RoomAccess): ReportEvents =>
+  (code: string, { request }: RoomAccess): ReportEvents =>
   async (events, { closing }) => {
     try {
-      await apiRequest(`${path(code)}/events`, {
+      await request(`${path(code)}/events`, {
         method: 'POST',
         body: { events },
-        token: access.token(),
         keepalive: closing,
       });
       return 'saved';

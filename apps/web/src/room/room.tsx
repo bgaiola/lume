@@ -1,8 +1,8 @@
-import { clipboardTextLimit, typedTextLimit, type HostTokenResponse } from '@lume/protocol';
+import { clipboardTextLimit, type HostTokenResponse } from '@lume/protocol';
 import { ChatPanel, formatClock, someone, t, useObservable, VoiceOutput } from '@lume/ui';
 import { type Transfer } from '@lume/webrtc';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useBlocker } from '@tanstack/react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import {
   ArrowLeft,
   FolderOpen,
@@ -21,13 +21,16 @@ import { FilesPanel } from './files-panel';
 import { InfoPanel, qualityOf, qualityWords } from './info-panel';
 import { Invitation } from './invitation';
 import { specialKeys } from './keyboard';
+import { lossesIn } from './losses';
 import { NotesPanel, useNotes } from './notes';
 import { canRecord } from './recording';
 import { Stage, StageCover, type PictureSize, type StageHandle } from './stage';
 import { TechnicianRoom } from './technician-room';
 import { Tool, Toolbar } from './toolbar';
-import { permissionWords } from './words';
+import { typedAtOnce, typedPieces } from './typed-text';
+import { clipboardWords, endProblem, permissionWords } from './words';
 
+import { LeaveGuard } from '@/components/leave-guard';
 import {
   Dialog,
   DialogContent,
@@ -35,6 +38,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useFullscreenElement } from '@/lib/fullscreen';
 import { HandOver } from '@/panel/hand-over';
 
 const panels = ['chat', 'files', 'notes', 'info'] as const;
@@ -66,6 +70,7 @@ export function Room({ entry, access }: { entry: HostTokenResponse; access: Room
       window.removeEventListener('pagehide', goodbye);
       window.removeEventListener('pageshow', back);
       next.leave();
+      next.discard();
     };
   }, [entry, access]);
   return room && <LiveRoom room={room} entry={entry} access={access} />;
@@ -96,26 +101,29 @@ function LiveRoom({
   const [notice, setNotice] = useState<Notice | null>(null);
   const [shown, setShown] = useState(false);
   const [view, setView] = useState<PictureSize>('whole');
-  const [fullscreen, setFullscreen] = useState(false);
+  const fullscreen = useFullscreenElement() !== null;
   const [asking, setAsking] = useState(false);
-  const [ending, setEnding] = useState<'busy' | 'failed' | null>(null);
   const [askedToShare, setAskedToShare] = useState(false);
   const [handedTo, setHandedTo] = useState<string | null>(null);
 
   /* ---- Who is on the other side, and what is written about it ---- */
   const cache = useQueryClient();
   const detailKey = useMemo(() => ['sessions', 'detail', code], [code]);
-  const { data: detail } = useQuery({
+  const {
+    data: detail,
+    isError: detailMissing,
+    refetch: readDetail,
+  } = useQuery({
     queryKey: detailKey,
     queryFn: () => readSession(code, access),
     staleTime: Infinity,
   });
   useEffect(() => {
-    if (presence === 'here') {
-      // Their name and device are known from now on.
+    if (presence === 'here' || ended === 'ended') {
+      // Their name and device are known from now on, and at the end whether they ever came.
       void cache.invalidateQueries({ queryKey: detailKey });
     }
-  }, [presence, cache, detailKey]);
+  }, [presence, ended, cache, detailKey]);
   const name = detail?.session.clientName ?? entry.session.clientName;
   const peer = name ?? someone();
   const save = useCallback(
@@ -215,7 +223,7 @@ function LiveRoom({
           { bad: true },
         ),
       ),
-      room.on('copied', ({ text }) => {
+      desk.on('clipboard', ({ text }) => {
         const copy = () =>
           navigator.clipboard.writeText(text).then(() => tell(t('Copiado también en tu equipo.')));
         void copy().catch(() =>
@@ -224,6 +232,17 @@ function LiveRoom({
           }),
         );
       }),
+      desk.on('clipboardFailed', ({ reason }) =>
+        tell(
+          clipboardWords[reason](who()),
+          reason === 'unchanged'
+            ? { action: { label: t('Traer lo que hay'), run: () => desk.readClipboard() } }
+            : { bad: true },
+        ),
+      ),
+      room.on('hushed', () =>
+        tell(t('Tu micrófono se ha cerrado porque {peer} ha salido.', { peer: who() })),
+      ),
       chat.on('message', ({ text }) => {
         if (now.current.panel !== 'chat') {
           tell(`${who()}: ${text.length > 120 ? `${text.slice(0, 120)}…` : text}`, {
@@ -248,9 +267,17 @@ function LiveRoom({
         }
       }),
       recording.on('saved', () => tell(t('Grabación guardada en tus descargas.'))),
-      recording.on('failed', () => {
-        room.giveBack('record');
-        tell(t('La grabación se ha parado: no se ha podido seguir guardando.'), { bad: true });
+      recording.on('over', ({ cut, kept }) => {
+        if (cut) {
+          tell(
+            kept
+              ? t(
+                  'La grabación se ha parado porque este equipo no ha podido seguir guardando. Lo grabado hasta ahora está en tus descargas.',
+                )
+              : t('No se ha podido grabar.'),
+            { bad: true },
+          );
+        }
       }),
     ];
     return () => undo.forEach((stop) => stop());
@@ -297,11 +324,6 @@ function LiveRoom({
       viewport?.removeEventListener('scroll', fit);
     };
   }, []);
-  useEffect(() => {
-    const change = () => setFullscreen(document.fullscreenElement !== null);
-    document.addEventListener('fullscreenchange', change);
-    return () => document.removeEventListener('fullscreenchange', change);
-  }, []);
   const toggleFullscreen = async () => {
     try {
       if (document.fullscreenElement) {
@@ -316,26 +338,22 @@ function LiveRoom({
     }
   };
 
-  /* ---- Leaving with something half done ---- */
-  const moving = transfers.some(({ state }) => state === 'moving');
-  const unfinished = !ended && (recorded.status !== 'idle' || moving);
-  const blocker = useBlocker({
-    shouldBlockFn: () => unfinished,
-    enableBeforeUnload: () => unfinished,
-    withResolver: true,
-  });
-
-  const finish = async () => {
-    setEnding('busy');
-    try {
+  /* ---- Ending, and leaving with something half done ---- */
+  const finish = useMutation({
+    mutationFn: async () => {
       await notes.flush();
       await endSession(code, access);
+    },
+    onSuccess: () => {
       setAsking(false);
-      setEnding(null);
-    } catch {
-      setEnding('failed');
-    }
-  };
+      room.over();
+    },
+  });
+  const cut = [
+    recorded.status !== 'idle' && t('Si sales, la grabación se para y se guarda en tus descargas.'),
+    transfers.some(({ state }) => state === 'moving') &&
+      t('Si sales, se corta el archivo que se está enviando.'),
+  ].filter((text) => text !== false);
 
   if (handedTo || (ended && ended !== 'user')) {
     return (
@@ -355,22 +373,38 @@ function LiveRoom({
   const reconnecting = link === 'reconnecting' && since !== null;
   const sharing = share?.active ?? picture !== null;
   const ready = link === 'connected' && shown && sharing && !covered;
-  const waiting = presence === 'absent' && !reconnecting;
+  const waiting = presence === 'absent' && link !== 'connected' && !reconnecting;
   const understands = (feature: Parameters<typeof desk.understands>[0]) =>
     customer?.features.includes(feature) ?? false;
   const there =
     customer?.platform === 'macos' ? 'macos' : customer?.platform === 'linux' ? 'linux' : 'windows';
   const complete = understands('input');
   const quality = qualityOf(stats);
+  // Counted from the first time they were together, also after opening this page again.
+  const startedAt = detail?.session.startedAt;
+  const clock = since && startedAt ? Math.min(since, Date.parse(startedAt)) : since;
 
   const typeMyClipboard = async () => {
+    let text: string;
     try {
-      const text = await navigator.clipboard.readText();
-      for (let at = 0; at < text.length; at += typedTextLimit) {
-        room.act({ kind: 'text', text: text.slice(at, at + typedTextLimit) });
-      }
+      text = await navigator.clipboard.readText();
     } catch {
       tell(t('Tu navegador no ha permitido leer el portapapeles.'), { bad: true });
+      return;
+    }
+    if (text.length > typedAtOnce) {
+      tell(t('El texto es demasiado largo para escribirlo. Envíalo como archivo.'), { bad: true });
+    } else if (!typedPieces(text).every((piece) => room.act({ kind: 'text', text: piece }))) {
+      tell(t('No se ha escrito todo el texto. Compruébalo en el equipo de {peer}.', { peer }), {
+        bad: true,
+      });
+    }
+  };
+  const paste = (text: string | null) => {
+    if (text && text.length > clipboardTextLimit) {
+      tell(t('El texto es demasiado largo para pegarlo. Envíalo como archivo.'), { bad: true });
+    } else if (!room.paste(text)) {
+      tell(t('No se ha podido pegar. Vuelve a intentarlo.'), { bad: true });
     }
   };
   const keys = complete
@@ -467,7 +501,7 @@ function LiveRoom({
           <div className="room-status" data-live={ready || undefined}>
             <span role="status">{status}</span>
             {/* A clock inside what is read aloud would be read aloud every second. */}
-            {since !== null && <Elapsed since={since} />}
+            {clock !== null && <Elapsed since={clock} />}
             {quality && link === 'connected' && (
               <span data-quality={quality}>{qualityWords[quality]()}</span>
             )}
@@ -489,17 +523,16 @@ function LiveRoom({
               room.leave();
             }}
           >
-            {recorded.status !== 'idle' && (
-              <p>{t('Si sales, la grabación se para y se guarda en tus descargas.')}</p>
-            )}
-            {moving && <p>{t('Si sales, se corta el archivo que se está enviando.')}</p>}
+            {cut.map((text) => (
+              <p key={text}>{text}</p>
+            ))}
           </HandOver>
         )}
         <button
           type="button"
           className="action-stop"
           onClick={() => {
-            setEnding(null);
+            finish.reset();
             setAsking(true);
           }}
         >
@@ -521,7 +554,7 @@ function LiveRoom({
           }))}
           keys={keys}
           microphone={talking}
-          talks={understands('voice')}
+          talks={understands('voice') || microphone.open}
           clipboard={understands('clipboard')}
           view={view}
           fullscreen={document.fullscreenEnabled ? fullscreen : null}
@@ -593,15 +626,7 @@ function LiveRoom({
                   },
                   act: room.act,
                   copy: (cut) => room.copy(cut),
-                  paste: (text) => {
-                    if (text && text.length > clipboardTextLimit) {
-                      tell(t('El texto es demasiado largo para pegarlo. Envíalo como archivo.'), {
-                        bad: true,
-                      });
-                      return;
-                    }
-                    room.paste(text);
-                  },
+                  paste,
                   sharesClipboard: () => desk.getState().permissions.clipboard === 'granted',
                 }
               : null
@@ -714,58 +739,49 @@ function LiveRoom({
       >
         {panel === 'chat' && <ChatPanel chat={chat} peer={peer} />}
         {panel === 'files' && <FilesPanel room={room} peer={peer} />}
-        {panel === 'notes' && <NotesPanel notes={notes} />}
+        {panel === 'notes' && (
+          <NotesPanel notes={notes} retry={detailMissing ? () => void readDetail() : null} />
+        )}
         {panel === 'info' && <InfoPanel room={room} detail={detail} />}
       </aside>
       {voice && customerTalks && <VoiceOutput stream={voice} />}
 
-      <Dialog open={asking} onOpenChange={setAsking}>
-        <DialogContent>
+      <Dialog open={asking} onOpenChange={(open) => !finish.isPending && setAsking(open)}>
+        <DialogContent busy={finish.isPending}>
           <DialogTitle>{t('¿Finalizar la sesión?')}</DialogTitle>
           <DialogDescription>
             {t('Termina para los dos y el código {code} deja de servir.', { code })}
           </DialogDescription>
-          {ending === 'failed' && (
+          {finish.error && (
             <p role="alert" className="text-danger">
-              {t('No se ha podido finalizar. Comprueba tu conexión y vuelve a intentarlo.')}
+              {endProblem(finish.error, access)}
             </p>
           )}
           <DialogFooter>
-            <button type="button" className="action-secondary" onClick={() => setAsking(false)}>
+            <button
+              type="button"
+              className="action-secondary"
+              disabled={finish.isPending}
+              onClick={() => setAsking(false)}
+            >
               {t('Seguir en la sesión')}
             </button>
             <button
               type="button"
               className="action-stop"
-              disabled={ending === 'busy'}
-              onClick={() => void finish()}
+              disabled={finish.isPending}
+              onClick={() => finish.mutate()}
             >
-              {ending === 'busy' ? t('Finalizando…') : t('Finalizar sesión')}
+              {finish.isPending ? t('Finalizando…') : t('Finalizar sesión')}
             </button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog
-        open={blocker.status === 'blocked'}
-        onOpenChange={(open) => !open && blocker.reset?.()}
-      >
-        <DialogContent>
-          <DialogTitle>{t('Hay algo a medias')}</DialogTitle>
-          <DialogDescription>
-            {recorded.status !== 'idle' &&
-              t('Si sales, la grabación se para y se guarda en tus descargas.')}{' '}
-            {moving && t('Si sales, se corta el archivo que se está enviando.')}
-          </DialogDescription>
-          <DialogFooter>
-            <button type="button" className="action-secondary" onClick={() => blocker.reset?.()}>
-              {t('Quedarme')}
-            </button>
-            <button type="button" className="action-stop" onClick={() => blocker.proceed?.()}>
-              {t('Salir igualmente')}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LeaveGuard
+        losses={() => [...cut.map((text) => ({ text })), ...lossesIn(room, notes)]}
+        // Working on another computer, the keys that close a page are pressed out of habit.
+        closing={() => notes.status === 'saving' || permissions.control === 'granted'}
+      />
     </div>
   );
 }

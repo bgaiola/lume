@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test';
 import {
   allow,
   customer,
+  enterSharing,
   hand,
   launch,
   meet as meetIn,
@@ -161,9 +162,184 @@ test('the technician looks at real size, reaches the edges and uses the whole sc
   await panel.getByRole('button', { name: 'Pantalla completa', exact: true }).click();
   await panel.getByRole('button', { name: 'Salir de pantalla completa' }).waitFor();
   assert.ok(await panel.evaluate(() => document.fullscreenElement !== null));
+  // There, a question outside of what fills the screen would stop everything without being seen.
+  await panel.getByRole('button', { name: 'Finalizar' }).click();
+  const question = panel.getByRole('dialog');
+  await question.waitFor();
+  assert.ok(await question.evaluate((dialog) => document.fullscreenElement.contains(dialog)));
+  await question.getByRole('button', { name: 'Seguir en la sesión' }).click();
+  await question.waitFor({ state: 'detached' });
   await panel.getByRole('button', { name: 'Salir de pantalla completa' }).click();
   await panel.getByRole('button', { name: 'Pantalla completa', exact: true }).waitFor();
   await s.close();
+});
+
+test('real size stays real when the window changes, and the menus need no mouse', async () => {
+  const s = await meet({
+    desktop: true,
+    name: 'Ana Prieto',
+    tech: { viewport: { width: 1000, height: 640 } },
+  });
+  const { panel } = s;
+  const focused = () => panel.evaluate(() => document.activeElement?.textContent);
+  const menu = panel.getByRole('button', { name: 'Vista' });
+  await menu.focus();
+  await panel.keyboard.press('Enter');
+  await until('the first option is ready', async () => (await focused()) === 'Pantalla entera');
+  await panel.keyboard.press('ArrowDown');
+  assert.equal(await focused(), 'Tamaño real');
+  await panel.keyboard.press('Escape');
+  await panel.getByRole('menu').waitFor({ state: 'detached' });
+  assert.equal(await focused(), 'Vista');
+  await panel.keyboard.press('Enter');
+  await until('open again', async () => (await focused()) === 'Pantalla entera');
+  await panel.keyboard.press('ArrowUp');
+  await panel.keyboard.press('Enter');
+
+  const size = () =>
+    panel.locator('video').evaluate((video) => {
+      const { width, height } = video.getBoundingClientRect();
+      return Math.min(width / video.videoWidth, height / video.videoHeight);
+    });
+  await until('real size', async () => near(await size(), 1));
+  await panel.setViewportSize({ width: 1500, height: 900 });
+  await until('still real in a bigger window', async () => near(await size(), 1));
+  await s.close();
+});
+
+test('what only this page has is not lost without asking', async () => {
+  const s = await meet({ name: 'Taller Norte' });
+  const { panel } = s;
+  await s.client.getByRole('button', { name: /^Archivos/ }).click();
+  await s.client.locator('input[type=file]').setInputFiles({
+    name: 'medidas.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('largo 2.400'),
+  });
+  await panel.getByText('Taller Norte te ha enviado medidas.pdf.').waitFor();
+
+  // Not even by closing the window, which asks in the words of the browser.
+  const asked = panel.waitForEvent('dialog');
+  await panel.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  assert.equal(dialog.type(), 'beforeunload');
+  await dialog.dismiss();
+
+  await panel.getByRole('button', { name: 'Finalizar' }).click();
+  await panel.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await panel.getByText('Sesión finalizada').waitFor();
+  await panel.getByLabel('Resuelto', { exact: true }).check();
+  await panel.getByLabel('Resumen para el historial').fill('Medidas comprobadas.');
+  const away = panel.getByRole('link', { name: 'Ir a las sesiones' });
+  await away.click();
+  const question = panel.getByRole('dialog');
+  await question.getByText('Hay archivos recibidos que no has guardado').waitFor();
+  await question.getByText('El resultado y el resumen no están guardados.').waitFor();
+  await question.getByRole('button', { name: 'Quedarme' }).click();
+  await question.waitFor({ state: 'detached' });
+  assert.equal(
+    await panel.getByLabel('Resumen para el historial').inputValue(),
+    'Medidas comprobadas.',
+  );
+
+  // If it cannot be saved, they stay with it in front of them.
+  await panel.route('**/v1/sessions/*', (route) =>
+    route.request().method() === 'PATCH' ? route.abort() : route.continue(),
+  );
+  await away.click();
+  const saveAndLeave = question.getByRole('button', { name: 'Guardar y salir' });
+  const [file] = await Promise.all([panel.waitForEvent('download'), saveAndLeave.click()]);
+  assert.equal(file.suggestedFilename(), 'medidas.pdf');
+  await question.getByText('No se ha podido guardar. Vuelve a intentarlo.').waitFor();
+  assert.equal(await question.getByText('Hay archivos recibidos').count(), 0);
+  await panel.unroute('**/v1/sessions/*');
+  await saveAndLeave.click();
+  await panel.waitForURL('**/dashboard');
+  const { session } = await s.api(`/sessions/${s.code}`);
+  assert.equal(session.outcome, 'RESOLVED');
+  assert.equal(session.summary, 'Medidas comprobadas.');
+  await s.close();
+});
+
+test('with a full disk, a recording ends with all that there was', async () => {
+  const s = await meet({ name: 'Taller Norte' });
+  const { panel } = s;
+  // The browser hands over the video every few seconds. There is room for the first time.
+  await panel.evaluate(() => {
+    const real = FileSystemWritableFileStream.prototype.write;
+    window.testRoom = 1;
+    FileSystemWritableFileStream.prototype.write = function write(...rest) {
+      window.testRoom -= 1;
+      return window.testRoom < 0
+        ? Promise.reject(new DOMException('No room', 'QuotaExceededError'))
+        : real.apply(this, rest);
+    };
+  });
+  const record = async () => {
+    await panel.getByRole('button', { name: 'Grabar' }).click();
+    await allow(s.client, 'grabe en vídeo');
+    await panel.getByRole('button', { name: 'Parar la grabación' }).waitFor();
+  };
+  await record();
+  const video = await panel.waitForEvent('download', { timeout: 40_000 });
+  await panel.getByText('este equipo no ha podido seguir guardando', { exact: false }).waitFor();
+  const cut = await watchVideo(panel, await readFile(await video.path()));
+  assert.ok(cut.width === 960 && cut.length > 8, `with both times: ${JSON.stringify(cut)}`);
+  await s.client.getByText('Está grabando en vídeo').waitFor({ state: 'detached' });
+
+  // With room again, so is there a way to record.
+  await panel.evaluate(() => {
+    window.testRoom = Infinity;
+  });
+  await record();
+  await wait(1_500);
+  const [again] = await Promise.all([
+    panel.waitForEvent('download'),
+    panel.getByRole('button', { name: 'Parar la grabación' }).click(),
+  ]);
+  assert.ok((await watchVideo(panel, await readFile(await again.path()))).at > 0.3);
+  await s.close();
+});
+
+test('signing out in another tab leaves the session standing, and says how to end it', async () => {
+  const s = await meet({ name: 'Taller Norte' });
+  const { panel } = s;
+  const email = s.auth.user.email;
+  const tab = await panel.context().newPage();
+  await tab.goto(stack.urls.panel + '/dashboard');
+  await tab.getByRole('button', { name: 'Salir de tu cuenta' }).click();
+  await tab.getByLabel('Tu correo').waitFor();
+
+  await say(s.client, panel, 'Sigo aquí');
+  await panel.getByRole('button', { name: 'Finalizar' }).click();
+  await panel.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await panel.getByText('Has salido de tu cuenta en este navegador.', { exact: false }).waitFor();
+
+  await tab.getByLabel('Tu correo').fill(email);
+  const before = stack.logs.api.length;
+  await tab.getByRole('button', { name: 'Enviar código' }).click();
+  const { code } = await stack.mail(email, 'callback?token=', before);
+  await tab.getByLabel('Código de 6 cifras').fill(code);
+  await tab.waitForURL('**/dashboard');
+  await panel.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await panel.getByText('Sesión finalizada').waitFor();
+  await s.client.getByText('La sesión ha terminado').waitFor();
+  await s.close();
+});
+
+test('a code that nobody used ends without asking how it went', async () => {
+  const { page, context } = await technician(browser, stack);
+  const { session } = await openSession(page, stack, 'Nadie todavía');
+  await page.getByRole('button', { name: 'Finalizar' }).click();
+  await page.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await page
+    .getByText(`Nadie ha llegado a usar el código ${session.code}`, { exact: false })
+    .waitFor();
+  assert.equal(await page.getByText('¿Cómo ha quedado?').count(), 0);
+  await page.getByRole('link', { name: 'Ir a las sesiones' }).click();
+  await page.waitForURL('**/dashboard');
+  assert.deepEqual(page.problems, []);
+  await context.close();
 });
 
 /** Whether this page is making a sound with the other person's voice. */
@@ -198,6 +374,15 @@ test('they talk to each other, and each one can see whose microphone is open', a
   await s.panel.getByRole('button', { name: 'Silenciar' }).click();
   await s.client.getByText('te está hablando').waitFor({ state: 'detached' });
   assert.equal(await s.client.locator('audio').count(), 0);
+
+  // Whoever comes in later would hear them without knowing it. So it closes when they go.
+  await s.panel.getByRole('button', { name: 'Hablar' }).click();
+  await s.client.getByText('te está hablando').waitFor();
+  await s.client.getByRole('button', { name: 'Salir' }).click();
+  await s.panel.getByText('Tu micrófono se ha cerrado porque Taller Norte ha salido.').waitFor();
+  await s.client.getByRole('button', { name: 'Volver a entrar' }).click();
+  await s.panel.getByRole('button', { name: 'Hablar' }).waitFor();
+  assert.equal(await s.client.getByText('te está hablando').count(), 0);
   const kinds = (await s.api(`/sessions/${s.code}`)).events.map(({ kind }) => kind);
   assert.ok(kinds.includes('VOICE_STARTED'), `in the record: ${kinds}`);
   await s.close();
@@ -338,9 +523,10 @@ test('whoever shares from a browser is told how to be helped with the mouse', as
 });
 
 test('the invitation is copied, and the notes are kept until the summary', async () => {
-  const { page, context } = await technician(browser, stack, {
-    permissions: ['clipboard-read', 'clipboard-write'],
-  });
+  const [{ page, context, auth }, client] = await Promise.all([
+    technician(browser, stack, { permissions: ['clipboard-read', 'clipboard-write'] }),
+    customer(browser, stack),
+  ]);
   const { joinUrl, session } = await openSession(page, stack, 'Nuria, compras');
   const copied = () => page.evaluate(() => navigator.clipboard.readText());
   await page.getByRole('button', { name: 'Copiar enlace' }).click();
@@ -360,11 +546,20 @@ test('the invitation is copied, and the notes are kept until the summary', async
     'No imprimía desde el jueves. Era el controlador antiguo. Queda instalado el nuevo.',
   );
   await page.getByText('Guardado.').waitFor();
+
+  // Until the ones from before are here, nobody can write over them.
+  const detail = `**/v1/sessions/${session.code}`;
+  await page.route(detail, (route) => route.abort());
   await page.reload();
   await page.getByRole('button', { name: /^Notas/ }).click();
+  await page.getByText('No se han podido traer las notas.').waitFor();
+  assert.ok(await notes.isDisabled());
+  await page.unroute(detail);
+  await page.getByRole('button', { name: 'Reintentar' }).click();
   await until('the notes are back', async () =>
     (await notes.inputValue()).startsWith('No imprimía'),
   );
+  await enterSharing(client.page, joinUrl);
 
   // The last words count, even without waiting for them to be saved.
   await notes.press('Control+End');
@@ -372,9 +567,14 @@ test('the invitation is copied, and the notes are kept until the summary', async
   await page.getByRole('button', { name: 'Finalizar' }).click();
   await page.getByRole('button', { name: 'Finalizar sesión' }).click();
   await page.getByText('Sesión finalizada').waitFor();
-  await page.getByRole('button', { name: /mis notas/ }).click();
   const summary = page.getByLabel('Resumen para el historial');
-  await until('a draft', async () => (await summary.inputValue()).length > 20);
+  await summary.fill('Impresora de Nuria.');
+  await page.getByRole('button', { name: /mis notas/ }).click();
+  await until('a draft', async () => (await summary.inputValue()).length > 40);
+  assert.ok(
+    (await summary.inputValue()).startsWith('Impresora de Nuria.'),
+    'under their own words',
+  );
   await page.getByLabel('Queda algo pendiente').check();
   await page.getByRole('button', { name: 'Guardar', exact: true }).click();
   await page.getByText('Guardado en el historial.').waitFor();
@@ -384,8 +584,32 @@ test('the invitation is copied, and the notes are kept until the summary', async
     (await page.getByLabel('Resumen').inputValue()).includes('Avisar a compras'),
   );
   assert.ok(await page.getByLabel('Queda algo pendiente').isChecked());
-  assert.deepEqual(page.problems, []);
-  await context.close();
+
+  // What is being corrected here does not take back what somebody writes meanwhile elsewhere.
+  await page.getByLabel('Resumen').fill('Impresora de Nuria, resuelto.');
+  await page.evaluate(
+    async ([url, token]) => {
+      await fetch(url, {
+        method: 'PATCH',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ notes: 'Escrito desde otro sitio.' }),
+      });
+    },
+    [`${stack.urls.api}/v1/sessions/${session.id}`, auth.accessToken],
+  );
+  await page.getByRole('link', { name: 'Sesiones' }).last().click();
+  await page.getByText('Hay cambios sin guardar.').waitFor();
+  await page.getByRole('button', { name: 'Guardar y salir' }).click();
+  await page.waitForURL('**/dashboard*');
+  await page.getByRole('link', { name: /Nuria, compras/ }).click();
+  await until(
+    'both changes',
+    async () =>
+      (await page.getByLabel('Notas internas').inputValue()) === 'Escrito desde otro sitio.' &&
+      (await page.getByLabel('Resumen').inputValue()) === 'Impresora de Nuria, resuelto.',
+  );
+  assert.deepEqual([...page.problems, ...client.page.problems], []);
+  await Promise.all([context.close(), client.context.close()]);
 });
 
 test('an address that leads nowhere says so, and a page from an older version renews itself', async () => {

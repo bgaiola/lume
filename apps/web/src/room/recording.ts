@@ -12,6 +12,8 @@ const bitsPerSecond = 3_500_000;
 const pieceMs = 1_000;
 /** A window being dragged to another size goes through many. Wait for the last one. */
 const settledMs = 600;
+/** More than any browser needs to hand over the last piece. */
+const endingMs = 5_000;
 
 export interface RecordingState {
   status: 'idle' | 'recording' | 'paused' | 'saving';
@@ -21,7 +23,8 @@ export interface RecordingState {
 
 type RecordingEvents = {
   saved: { file: Blob; extension: 'mp4' | 'webm'; part: number };
-  failed: undefined;
+  /** `cut`: this computer could not go on. `kept`: there is something of it. */
+  over: { cut: boolean; kept: boolean };
 };
 
 export const canRecord = (): boolean => typeof MediaRecorder !== 'undefined';
@@ -31,6 +34,8 @@ const firstSupported = (types: readonly string[]) =>
 
 interface Part {
   recorder: MediaRecorder;
+  /** The browser has handed over the last piece. */
+  over: Promise<unknown>;
   file: ScratchFile;
   written: Promise<void>;
   bytes: number;
@@ -53,6 +58,9 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
   private before = 0;
   private since = 0;
   private work: Promise<void> = Promise.resolve();
+  private cut = false;
+  private kept = false;
+  private readonly files: ScratchFile[] = [];
 
   constructor() {
     super({ status: 'idle', seconds: 0, bytes: 0 });
@@ -67,6 +75,8 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
     this.video = video;
     this.types = sizeVaries ? [...anySize, ...oneSize] : [...oneSize, ...anySize];
     this.parts = 0;
+    this.cut = false;
+    this.kept = false;
     this.before = 0;
     this.since = performance.now();
     this.update({ status: 'recording', seconds: 0, bytes: 0 });
@@ -105,16 +115,34 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
     this.video?.removeEventListener('resize', this.onResize);
     this.update({ status: 'saving' });
     this.enqueue(async () => {
-      await this.end();
-      this.stream = null;
-      this.video = null;
-      this.update({ status: 'idle' });
+      try {
+        await this.end();
+      } finally {
+        this.stream = null;
+        this.video = null;
+        this.update({ status: 'idle' });
+        this.emit('over', { cut: this.cut, kept: this.kept });
+      }
     });
   }
 
   /** Resolves once everything asked for so far has been done. */
   settled(): Promise<void> {
     return this.work;
+  }
+
+  /** Nobody is going to save these recordings again. */
+  discard(): void {
+    for (const file of this.files.splice(0)) {
+      void file.discard();
+    }
+  }
+
+  /** What has been recorded until now is kept. */
+  private giveUp(): void {
+    const { status } = this.getState();
+    this.cut ||= status === 'recording' || status === 'paused';
+    this.stop();
   }
 
   private readonly onResize = (): void => {
@@ -149,10 +177,7 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
   }
 
   private enqueue(step: () => Promise<void>): void {
-    this.work = this.work.then(step).catch(() => {
-      this.emit('failed', undefined);
-      this.stop();
-    });
+    this.work = this.work.then(step).catch(() => this.giveUp());
   }
 
   private async begin(): Promise<void> {
@@ -166,31 +191,26 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
       ...(mimeType ? { mimeType } : {}),
       videoBitsPerSecond: bitsPerSecond,
     });
-    const part: Part = {
-      recorder,
-      file: await scratchFile(),
-      written: Promise.resolve(),
-      bytes: 0,
-    };
+    const file = await scratchFile();
+    this.files.push(file);
+    const over = new Promise((resolve) =>
+      recorder.addEventListener('stop', resolve, { once: true }),
+    );
+    const part: Part = { recorder, over, file, written: Promise.resolve(), bytes: 0 };
     recorder.ondataavailable = ({ data }) => {
       if (data.size === 0) {
         return;
       }
       part.bytes += data.size;
       this.update({ bytes: this.getState().bytes + data.size });
-      part.written = part.written.then(() => part.file.write(data));
-      // A full disk ends the recording with what has been written.
-      part.written.catch(() => {
-        this.emit('failed', undefined);
-        this.stop();
-      });
+      // A full disk ends the recording with all that there is of it.
+      part.written = part.written.then(() => file.write(data)).catch(() => this.giveUp());
     };
-    // The other end stopped showing, or this browser cannot go on.
-    recorder.onerror = () => this.stop();
+    recorder.onerror = () => this.giveUp();
+    recorder.start(pieceMs);
     this.part = part;
     this.parts += 1;
     this.size = this.currentSize();
-    recorder.start(pieceMs);
     if (this.getState().status === 'paused') {
       recorder.pause();
     }
@@ -202,20 +222,17 @@ export class Recording extends Observable<RecordingState, RecordingEvents> {
       return;
     }
     this.part = null;
-    const { recorder, file } = part;
+    const { recorder, over, file } = part;
     if (recorder.state !== 'inactive') {
-      const stopped = new Promise((resolve) => recorder.addEventListener('stop', resolve));
       recorder.stop();
-      await stopped;
-    } else {
-      // Its last piece and its end may still be on their way.
-      await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    await part.written.catch(() => undefined);
+    await Promise.race([over, new Promise((resolve) => setTimeout(resolve, endingMs))]);
+    await part.written;
     if (part.bytes === 0) {
       await file.discard();
       return;
     }
+    this.kept = true;
     this.emit('saved', {
       file: await file.finish(),
       extension: recorder.mimeType.includes('mp4') ? 'mp4' : 'webm',

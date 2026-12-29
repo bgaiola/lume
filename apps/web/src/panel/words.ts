@@ -20,7 +20,7 @@ export const statuses: Record<SessionStatus, () => string> = {
   PENDING: () => t('Esperando al cliente'),
   ACTIVE: () => t('En curso'),
   ENDED: () => t('Finalizada'),
-  CANCELLED: () => t('Caducada sin usarse'),
+  CANCELLED: () => t('Código sin usar'),
 };
 
 export const roles: Record<OrganizationRole, { name: () => string; detail: () => string }> = {

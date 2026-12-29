@@ -1,7 +1,7 @@
-import { type AuthSession } from '@lume/protocol';
+import { type AuthenticatedUser, type AuthSession } from '@lume/protocol';
 import { redirect } from '@tanstack/react-router';
 
-import { ApiClientError, apiRequest } from './api';
+import { ApiClientError, apiRequest, type Requester, type RequestOptions } from './api';
 
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -66,20 +66,42 @@ export async function signOut(): Promise<void> {
   }
 }
 
-/** Asks the API for something as the person who is signed in. */
-export async function accountRequest<T>(
-  path: string,
-  options: Omit<Parameters<typeof apiRequest>[1], 'token'> = {},
-): Promise<T> {
+const failedWith = (error: unknown, status: number): boolean =>
+  error instanceof ApiClientError && error.statusCode === status;
+
+const signedRequest: Requester = async <T>(path: string, options?: RequestOptions) => {
   const send = () =>
     apiRequest<T>(path, { ...options, token: useAuthStore.getState().accessToken });
   try {
     return await send();
   } catch (error) {
-    if (error instanceof ApiClientError && error.statusCode === 401 && (await renew())) {
+    if (failedWith(error, 401) && (await renew())) {
       return send();
     }
     throw error;
+  }
+};
+
+/** Asks the API for something as the person who is signed in. */
+export const accountRequest: Requester = async (path, options) => {
+  try {
+    return await signedRequest(path, options);
+  } catch (error) {
+    if (failedWith(error, 403)) {
+      // Somebody may have changed what they can do here, and this page does not know it yet.
+      void refreshMe().catch(() => undefined);
+    }
+    throw error;
+  }
+};
+
+/** After something that changes who the person is here: their name, their company, their role. */
+export async function refreshMe(): Promise<void> {
+  const me = await signedRequest<AuthenticatedUser>('/auth/me');
+  const { user, setUser } = useAuthStore.getState();
+  // By the time it arrives they may have left, or be somebody else.
+  if (user?.id === me.id) {
+    setUser(me);
   }
 }
 
@@ -103,10 +125,19 @@ export function keepSignedIn(): void {
     }
   };
   check();
+  if (useAuthStore.getState().isAuthenticated()) {
+    void refreshMe().catch(() => undefined);
+  }
   setInterval(check, checkEveryMs);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       check();
+    }
+  });
+  // Coming in or going out in another tab is done here as well.
+  window.addEventListener('storage', ({ key }) => {
+    if (key === useAuthStore.persist.getOptions().name) {
+      void useAuthStore.persist.rehydrate();
     }
   });
 }

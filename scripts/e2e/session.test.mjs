@@ -123,7 +123,8 @@ test('a capture and a recording need permission, and end up in the downloads', a
 test("the technician works on the customer's computer", async () => {
   const s = await meet({ desktop: true, name: 'Ana Prieto' });
   const events = s.actions;
-  await s.panel.getByRole('button', { name: 'Controlar' }).click();
+  // Out of habit, twice. The second one does not take the question back.
+  await s.panel.getByRole('button', { name: 'Controlar' }).dblclick();
   await allow(s.client, 'use el ratón y el teclado');
   await s.panel.getByRole('button', { name: 'Dejar el control' }).waitFor();
   await s.client.getByText('Puede usar el ratón y el teclado').waitFor();
@@ -177,13 +178,38 @@ test("the technician works on the customer's computer", async () => {
   await until('the paste', () =>
     s.client.evaluate(() => window.testMachine.text.endsWith('3.450 € (IVA aparte)')),
   );
+  const copiedHere = (text) => () =>
+    s.panel.evaluate(async (all) => (await navigator.clipboard.readText()) === all, text);
   await s.client.evaluate(() => {
-    window.testMachine.clipboard = 'Referencia 88-120';
+    window.testMachine.selected = 'Referencia 88-120';
   });
   await s.panel.keyboard.press('Control+c');
-  await until('the copy', () =>
-    s.panel.evaluate(async () => (await navigator.clipboard.readText()) === 'Referencia 88-120'),
+  await until('the copy', copiedHere('Referencia 88-120'));
+  // Nothing was selected this time. What is there is not passed off as new, and can be brought.
+  await s.client.evaluate(() => {
+    window.testMachine.selected = '';
+    window.testMachine.clipboard = 'De ayer';
+  });
+  await s.panel.keyboard.press('Control+c');
+  await s.panel.getByText('No se ha copiado texto nuevo en el equipo de Ana Prieto.').waitFor();
+  assert.ok(await copiedHere('Referencia 88-120')());
+  await s.panel.getByRole('button', { name: 'Traer lo que hay' }).click();
+  await until('what was there', copiedHere('De ayer'));
+  // A long text arrives whole, and one that is too long is not cut without a word.
+  const long = 'Línea del presupuesto. '.repeat(2_700);
+  await s.panel.evaluate((text) => navigator.clipboard.writeText(text), long);
+  await s.panel.locator('video').click();
+  await s.panel.keyboard.press('Control+v');
+  await until('all of it', () =>
+    s.client.evaluate((text) => window.testMachine.text.endsWith(text), long),
   );
+  await s.client.evaluate(() => {
+    window.testMachine.selected = 'x'.repeat(64_001);
+  });
+  await s.panel.keyboard.press('Control+c');
+  await s.panel
+    .getByText('Lo copiado es demasiado largo para traerlo.', { exact: false })
+    .waitFor();
 
   // Another monitor, also with permission. Control goes on.
   await s.panel.getByRole('button', { name: 'Monitor' }).click();
