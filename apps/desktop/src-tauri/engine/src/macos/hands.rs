@@ -5,7 +5,7 @@
 //! front meanwhile never receives them. Only what belongs to the system, like Command and Tab, goes
 //! through the session too.
 use super::{
-    access::Questions,
+    access::{Questions, DIGESTION, PATIENCE},
     keyboard::{self, Keyboard},
     screen::{self, Front},
 };
@@ -90,7 +90,7 @@ impl Hands {
         }
         let (mut key, mut goal) = (None, Goal::default());
         if action.uses_keyboard() {
-            let front = self.keyboard_goes_to(aim.source)?;
+            let front = self.keyboard_goes_to(aim.source, PATIENCE)?;
             goal.keyboard = Some(front.target());
             if let Some(wanted) = action.key() {
                 let mut keyboard = open(&self.keyboard);
@@ -160,7 +160,7 @@ impl Hands {
     }
 
     /// The program that would receive the keys, when it is allowed there.
-    fn keyboard_goes_to(&self, source: Source) -> Result<Front, Refusal> {
+    fn keyboard_goes_to(&self, source: Source, patience: Duration) -> Result<Front, Refusal> {
         let screens = screen::screens();
         // What is written has to be seen by who writes it.
         let front = screen::in_front(&screens).filter(|front| front.is_seen(source, &screens));
@@ -168,7 +168,8 @@ impl Hands {
         if !screen::may_be_used(front.pid, self.owner) {
             return Err(Refusal::Ignored);
         }
-        self.questions.may_type(&front, source, &screens)?;
+        self.questions
+            .may_type(&front, source, &screens, patience)?;
         Ok(front)
     }
 
@@ -177,6 +178,7 @@ impl Hands {
         open(&self.keyboard).refresh();
         let mut rest = keys;
         let mut asked: Option<Front> = None;
+        let mut patience = PATIENCE;
         while !rest.is_empty() {
             let group;
             (group, rest) = rest.split_at(together(rest, GROUP).len());
@@ -187,8 +189,9 @@ impl Hands {
             // The one that is kept has answered everything.
             let front = match asked.take() {
                 Some(front) => front,
-                None => self.keyboard_goes_to(source)?,
+                None => self.keyboard_goes_to(source, patience)?,
             };
+            patience = DIGESTION;
             let mut strokes = Vec::new();
             let mut sent = Vec::with_capacity(group.len() * 2);
             for key in group {

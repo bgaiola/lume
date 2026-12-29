@@ -25,7 +25,10 @@ use std::{
 /// How long a program can take to say who has the keyboard, or what is under the pointer, with all its
 /// answers together. Some need more than a second the first time. The technician goes on sending
 /// meanwhile, and what waits its turn has a limit too.
-const PATIENCE: Duration = Duration::from_millis(1_500);
+pub(super) const PATIENCE: Duration = Duration::from_millis(1_500);
+/// The same in the middle of a text. It can be busy with what it has just received, as the first time it
+/// has to draw some letters, and what is left of the text would be lost.
+pub(super) const DIGESTION: Duration = Duration::from_secs(5);
 /// Before asking it again.
 const PAUSE: Duration = Duration::from_millis(15);
 /// One that has said nothing is left alone for a moment, and then it has to answer soon. Otherwise what is
@@ -98,9 +101,10 @@ impl Questions {
         front: &Front,
         source: Source,
         screens: &[(u32, Rect)],
+        patience: Duration,
     ) -> Result<(), Refusal> {
         let (everything, program) = (everything(), application(front.pid));
-        self.insist(front.pid, |limit| {
+        self.insist(front.pid, patience, |limit| {
             let first = part(&everything, "AXFocusedApplication", limit)?;
             if first.is_some_and(|first| process_of(&first).is_some_and(|pid| pid != front.pid)) {
                 return Ok(false);
@@ -119,7 +123,7 @@ impl Questions {
     /// Whether a program can be touched at a point.
     pub fn may_press(&self, pid: i32, (x, y): (i32, i32)) -> Result<(), Refusal> {
         let program = application(pid);
-        self.insist(pid, |limit| {
+        self.insist(pid, PATIENCE, |limit| {
             // SAFETY: the place where the answer is left is valid.
             let found = receive(&program, limit, |place| unsafe {
                 program.copy_element_at_position(x as f32, y as f32, place)
@@ -133,13 +137,14 @@ impl Questions {
     fn insist(
         &self,
         pid: i32,
+        patience: Duration,
         allows: impl Fn(Limit) -> Result<bool, Silence>,
     ) -> Result<(), Refusal> {
         let silent = self.silent().filter(|(silent, _)| *silent == pid);
         let limit = Limit::new(match silent {
             Some((_, since)) if since.elapsed() < TRUCE => return Err(Refusal::Ignored),
             Some(_) => DISTRUST,
-            None => PATIENCE,
+            None => patience,
         });
         loop {
             let outcome = match allows(limit) {
@@ -318,7 +323,7 @@ mod tests {
     /// What comes out when a program answers this, the last one for ever, and how many times it is asked.
     fn after(answers: &[Result<bool, Silence>]) -> (Result<(), Refusal>, usize) {
         let asked = Cell::new(0);
-        let outcome = Questions::default().insist(PROGRAM, |_| {
+        let outcome = Questions::default().insist(PROGRAM, PATIENCE, |_| {
             let answer = answers[asked.get().min(answers.len() - 1)];
             asked.set(asked.get() + 1);
             answer
@@ -342,7 +347,7 @@ mod tests {
         let questions = Questions::default();
         let ask = |pid, answer| {
             let began = Instant::now();
-            let outcome = questions.insist(pid, |_| answer);
+            let outcome = questions.insist(pid, PATIENCE, |_| answer);
             (outcome, began.elapsed())
         };
         let (busy, ignored) = (Err(Silence::Busy), Err(Refusal::Ignored));

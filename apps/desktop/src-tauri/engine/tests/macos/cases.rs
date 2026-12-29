@@ -505,7 +505,9 @@ fn text_arrives_as_it_is() {
     let technician = mac.control();
     board.tell("write");
     let text = "Señor: ¿añadimos 3 €? «Sí», ÁÜÇ ß 日本 😀\n\tfin (1/2) [a] {b} \\ @ #";
+    let began = Instant::now();
     technician.types(text);
+    println!("Letters of several alphabets in {:?}", began.elapsed());
     board.has_written(text);
     board.tell("clear");
     let long = "Una línea con ñ y acentos áéíóú. ".repeat(50);
