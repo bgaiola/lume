@@ -445,6 +445,10 @@ fn a_real_window_is_seen_and_controlled() {
     technician.presses("F5", &[]);
     technician.presses("s", &[Modifier::Control]);
     technician.presses("Delete", &[Modifier::Control, Modifier::Shift]);
+    // This keyboard does not have it, and nobody loses the control for that. In Wine it is a "?".
+    if !is_wine() {
+        technician.presses("щ", &[Modifier::Control]);
+    }
     technician.presses(",", &[Modifier::Control]);
     assert_eq!(
         board.received(),
@@ -627,20 +631,28 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
     let other = Painter::start();
     computer.share_monitor("Pantalla 1");
     let technician = computer.control();
-    let mut changes = 0;
-    for _ in 0..10 {
+    let (mut changes, mut rounds) = (0, 0);
+    let (mut bringing, mut acting) = (Duration::ZERO, Duration::ZERO);
+    let start = Instant::now();
+    while rounds < 10 && start.elapsed() < Duration::from_secs(20) {
+        rounds += 1;
         // The last two that were used, which is what Alt and Tab go through.
+        let began = Instant::now();
         bring(board.window());
         bring(other.window());
+        bringing += began.elapsed();
         board.received();
+        let began = Instant::now();
         technician.presses("Tab", &[Modifier::Alt]);
         technician.presses("Enter", &[]);
         technician.types("s\n");
+        acting += began.elapsed();
         assert_eq!(board.received(), [""; 0]);
         assert_eq!(board.written(), "");
         // SAFETY: only a question.
         changes += u32::from(unsafe { GetForegroundWindow() } == board.window());
     }
+    println!("{changes} changes in {rounds} rounds: {bringing:?} preparing, {acting:?} acting");
     assert!(changes > 0 || is_wine());
 }
 

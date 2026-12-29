@@ -73,7 +73,8 @@ impl Hands {
             goal.keyboard = Some(target(window));
             if let Some(wanted) = action.key() {
                 let found = keyboard::find(wanted.unshifted(), keyboard::layout_of(window));
-                key = Some(found.ok_or("Unsupported key")?);
+                // This keyboard does not have it.
+                key = Some(found.ok_or(Refusal::Ignored)?);
             }
         }
         if let Some(fraction) = action.point() {
@@ -190,7 +191,7 @@ impl Hands {
                         }
                     }
                     Key::Named(_) => {
-                        let found = keyboard::find(*key, layout).ok_or("Unsupported key")?;
+                        let found = keyboard::find(*key, layout).ok_or(Refusal::Ignored)?;
                         strokes.push(found.stroke);
                         inputs.extend([true, false].map(|down| press(found, down)));
                     }
