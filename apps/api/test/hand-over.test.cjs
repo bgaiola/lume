@@ -245,6 +245,10 @@ test('whatever else happens at that instant, somebody of the company attends it 
   for (let round = 0; round < 8; round += 1) {
     const nuria = await api.member(owner);
     const { session } = await api.openSession(marta);
+    if (round % 4 === 0) {
+      // Whoever leaves already has it. Left to chance, this order hardly ever comes.
+      await handOver(marta, session.id, nuria);
+    }
     await Promise.all([
       handOver(marta, session.id, nuria, any),
       handOver(owner, session.id, pedro, any),
@@ -268,7 +272,9 @@ test('whatever else happens at that instant, somebody of the company attends it 
       attends = detail.to;
     }
     assert.equal(now.hostUserId, attends);
-    assert.ok(now.status === 'ENDED' || attends !== nuria.user.id, 'given to somebody who left');
+    // Nobody had used its code, so either end is possible.
+    const isOver = ['ENDED', 'CANCELLED'].includes(now.status);
+    assert.ok(isOver || attends !== nuria.user.id, 'given to somebody who left');
   }
 });
 
