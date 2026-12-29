@@ -27,7 +27,9 @@ function describe({ state, direction, moved, size, failure }: Transfer): string 
     case 'cancelled':
       return t('Cancelado');
     case 'failed':
-      return failures[failure ?? 'lost']();
+      return failure === 'lost' && moved === 0
+        ? t('No ha llegado a salir.')
+        : failures[failure ?? 'lost']();
   }
 }
 

@@ -1,61 +1,58 @@
 import { normalizeSessionCode } from '@lume/shared';
+import { t } from '@lume/ui';
 import { ArrowRight } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
-import { isDesktop } from '../lib/desktop-share';
+import { sessionPath } from '@/lib/env';
 
-/**
- * Lets a customer reach their session by typing the code.
- *
- * Until this existed the only way in was clicking the technician's link, so
- * the most ordinary support flow there is, reading the code out over the
- * phone, had no path at all. It also rescues anyone whose link was mangled by
- * a mail client or a chat app.
- */
+/** For whoever has been told the code over the phone, or has lost the link. */
 export function CodeEntry(): JSX.Element {
   const [value, setValue] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [wrong, setWrong] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
 
-  const submit = (e: FormEvent): void => {
-    e.preventDefault();
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
     const code = normalizeSessionCode(value);
-    if (!code) {
-      setError('El código son 5 caracteres. Compruébalo con tu técnico.');
-      return;
+    if (code) {
+      window.location.href = sessionPath(code);
+    } else {
+      setWrong(true);
+      field.current?.focus();
     }
-    window.location.href = isDesktop ? `?code=${code}` : `/${code}`;
   };
 
   return (
-    <form onSubmit={submit} className="flex w-full flex-col gap-2">
+    <form onSubmit={submit} className="flex w-full flex-col gap-2" noValidate>
       <label htmlFor="session-code" className="text-sm font-semibold">
-        Código de sesión
+        {t('Código de sesión')}
       </label>
       <div className="flex max-w-md gap-2">
         <input
+          ref={field}
           id="session-code"
           value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError(null);
+          onChange={(event) => {
+            setValue(event.target.value);
+            setWrong(false);
           }}
-          placeholder="ABC12"
-          maxLength={8}
+          placeholder="ABC23"
+          maxLength={12}
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
-          aria-invalid={error !== null}
-          aria-describedby={error ? 'session-code-error' : undefined}
+          aria-invalid={wrong}
+          aria-describedby={wrong ? 'session-code-error' : undefined}
           className="field flex-1 font-mono text-lg uppercase tracking-[.16em]"
         />
         <button type="submit" className="action-primary">
-          Entrar
-          <ArrowRight className="h-4 w-4" aria-hidden />
+          {t('Entrar')}
+          <ArrowRight size={17} aria-hidden />
         </button>
       </div>
-      {error && (
-        <p id="session-code-error" role="alert" className="text-xs text-warm">
-          {error}
+      {wrong && (
+        <p id="session-code-error" role="alert" className="text-sm font-medium text-danger">
+          {t('El código son 5 letras y números. Compruébalo con tu técnico.')}
         </p>
       )}
     </form>

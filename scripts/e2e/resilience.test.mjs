@@ -7,7 +7,15 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 
-import { customer, launch, openSession, pictureMoves, technician } from './actors.mjs';
+import {
+  customer,
+  enterSharing,
+  launch,
+  openSession,
+  pictureMoves,
+  say,
+  technician,
+} from './actors.mjs';
 import { startStack } from './stack.mjs';
 
 let stack, browser;
@@ -23,8 +31,7 @@ async function liveSession() {
   const tech = await technician(browser, stack);
   const client = await customer(browser, stack);
   const { joinUrl } = await openSession(tech.page, stack);
-  await client.page.goto(joinUrl);
-  await client.page.getByRole('button', { name: 'Compartir pantalla' }).click();
+  await enterSharing(client.page, joinUrl);
   await pictureMoves(tech.page, 'first connection');
   return {
     panel: tech.page,
@@ -34,12 +41,6 @@ async function liveSession() {
     },
   };
 }
-const say = async (from, to, text) => {
-  await from.getByLabel(/^Mensaje/).fill(text);
-  await from.getByRole('button', { name: 'Enviar', exact: true }).click();
-  await to.getByText(text, { exact: true }).waitFor();
-};
-
 test('the session survives a short cut of the signaling service', async () => {
   const s = await liveSession();
   await say(s.panel, s.client, 'Antes del corte');

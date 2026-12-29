@@ -80,6 +80,8 @@ export class FileExchange extends Observable<
   { offered: Transfer; finished: Transfer }
 > {
   private channel: RTCDataChannel | null = null;
+  /** The last person here. Undefined when there has not been one. */
+  private visit: string | null | undefined;
   private unlisten = (): void => undefined;
   private readonly sources = new Map<string, File>();
   /** The sender's name for the file being offered or received. */
@@ -92,8 +94,15 @@ export class FileExchange extends Observable<
     super({ available: false, transfers: [] });
   }
 
-  attach({ channel }: PeerChannel): void {
+  attach({ channel, visit }: PeerChannel): void {
     this.detach();
+    // What was offered to one person never goes to another on its own. Without
+    // a name to compare, whoever arrives counts as somebody else.
+    const another = this.visit !== undefined && (visit === null || visit !== this.visit);
+    this.visit = visit;
+    if (another) {
+      this.withdraw();
+    }
     this.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.bufferedAmountLowThreshold = bufferLimitBytes / 2;
@@ -152,6 +161,15 @@ export class FileExchange extends Observable<
     }
     if (outgoing && this.find(outgoing.id)?.state === 'failed') {
       this.emitFinished(outgoing.id);
+    }
+  }
+
+  private withdraw(): void {
+    for (const { id, direction, state } of this.getState().transfers) {
+      if (direction === 'out' && state === 'queued') {
+        this.change(id, { state: 'failed', failure: 'lost' });
+        this.emitFinished(id);
+      }
     }
   }
 

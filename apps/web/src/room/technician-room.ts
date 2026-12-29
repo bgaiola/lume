@@ -11,6 +11,7 @@ import {
   EventJournal,
   FileExchange,
   LumeHost,
+  Microphone,
   Observable,
   StatsReader,
   TechnicianDesk,
@@ -19,12 +20,18 @@ import {
   type LumePeerState,
   type LumePresence,
   type ReportEvents,
+  type Transfer,
 } from '@lume/webrtc';
 
 import { Recording } from './recording';
 
-/** Taken without asking. They stay inside the browser until the technician saves them. */
-const quietFileBytes = 100 * 1024 * 1024;
+/**
+ * Taken without asking, all together. They stay inside the browser until the
+ * technician saves them. From there on, and for anything that could start a
+ * program, the technician decides.
+ */
+const quietBytes = 100 * 1024 * 1024;
+const quietFiles = 20;
 const statsEveryMs = 2_000;
 /** Time the other computer needs to put what was copied on its clipboard. */
 const copyMs = 300;
@@ -36,7 +43,6 @@ export interface RoomState {
   ended: LumeDisconnectReason | null;
   picture: MediaStream | null;
   voice: MediaStream | null;
-  microphone: 'off' | 'asking' | 'on' | 'blocked';
   /** When the two first got to work together. */
   since: number | null;
   /** When the connection was last lost, while it is. */
@@ -56,12 +62,12 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
   readonly received = new ReceivedFiles();
   readonly files: FileExchange;
   readonly recording = new Recording();
+  readonly microphone: Microphone;
   private readonly host: LumeHost;
   private readonly journal: EventJournal;
   private readonly statsReader = new StatsReader();
   private statsTimer: ReturnType<typeof setInterval> | undefined;
   private copyTimer: ReturnType<typeof setTimeout> | undefined;
-  private microphone: MediaStreamTrack | null = null;
 
   constructor(
     { session, hostToken, iceServers, signalingUrl }: HostTokenResponse,
@@ -73,7 +79,6 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
       ended: null,
       picture: null,
       voice: null,
-      microphone: 'off',
       since: null,
       lostAt: null,
       stats: emptyStats,
@@ -88,8 +93,9 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     this.chat = new ChatLog(memoryFor(session.code));
     this.files = new FileExchange({
       openSink: this.received.openSink,
-      acceptAlone: ({ size }) => size <= quietFileBytes,
+      acceptAlone: (offered) => this.takesQuietly(offered),
     });
+    this.microphone = new Microphone({ send: (track) => this.host.setMicrophone(track) });
     this.listen(session.code);
   }
 
@@ -101,16 +107,16 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
   /** The technician goes away. The session stays open for coming back. */
   leave(): void {
     this.recording.stop();
+    this.close();
     this.journal.close();
     this.host.disconnect('user');
-    this.close();
   }
 
   /** What the customer sees and hears stops, and so does everything allowed. */
   private close(): void {
     clearInterval(this.statsTimer);
     clearTimeout(this.copyTimer);
-    this.dropMicrophone();
+    this.microphone.hush();
     this.desk.detach();
     this.chat.detach();
     this.files.detach();
@@ -142,42 +148,6 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     return this.desk.getState().customer?.platform === 'macos' ? 'meta' : 'control';
   }
 
-  async talk(): Promise<void> {
-    if (this.microphone || this.getState().microphone === 'asking') {
-      return;
-    }
-    this.update({ microphone: 'asking' });
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
-      const [track] = stream.getAudioTracks();
-      if (!track || this.getState().ended || this.getState().microphone !== 'asking') {
-        stream.getTracks().forEach((unwanted) => unwanted.stop());
-        this.update({ microphone: 'off' });
-        return;
-      }
-      this.microphone = track;
-      track.addEventListener('ended', () => this.hush());
-      await this.host.setMicrophone(track);
-      this.desk.setTalking(true);
-      this.journal.record('VOICE_STARTED');
-      this.update({ microphone: 'on' });
-    } catch {
-      this.update({ microphone: 'blocked' });
-    }
-  }
-
-  hush(): void {
-    if (this.microphone) {
-      this.dropMicrophone();
-      void this.host.setMicrophone(null);
-      this.desk.setTalking(false);
-      this.journal.record('VOICE_ENDED');
-    }
-    this.update({ microphone: 'off' });
-  }
-
   /** Give a permission back. */
   giveBack(kind: AssistanceKind): void {
     if (kind === 'record') {
@@ -186,13 +156,15 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     this.desk.stop(kind);
   }
 
-  private dropMicrophone(): void {
-    this.microphone?.stop();
-    this.microphone = null;
+  private takesQuietly({ size, risky }: Transfer): boolean {
+    const received = this.files.getState().transfers.filter(({ direction }) => direction === 'in');
+    const kept = received.filter(({ state }) => state === 'done' || state === 'moving');
+    const bytes = kept.reduce((total, transfer) => total + transfer.size, size);
+    return !risky && bytes <= quietBytes && received.length <= quietFiles;
   }
 
   private listen(sessionCode: string): void {
-    const { host, desk, chat, files, journal, recording } = this;
+    const { host, desk, chat, files, journal, recording, microphone } = this;
     host.on('stateChange', ({ state }) => {
       const working = state === 'connected';
       desk.setConnected(working);
@@ -214,8 +186,8 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     host.on('voice', ({ stream }) => this.update({ voice: stream }));
     host.on('disconnect', ({ reason }) => {
       recording.stop();
-      journal.close();
       this.close();
+      journal.close();
       if (reason === 'ended' || reason === 'expired') {
         sessionStorage.removeItem(chatKey(sessionCode));
       }
@@ -228,11 +200,19 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
         recording.stop();
       }
     });
+    microphone.on('started', () => {
+      desk.setTalking(true);
+      journal.record('VOICE_STARTED');
+    });
+    microphone.on('stopped', () => {
+      desk.setTalking(false);
+      journal.record('VOICE_ENDED');
+    });
     desk.on('clipboard', ({ text }) => this.emit('copied', { text }));
     let greeted = false;
     desk.subscribe(() => {
       const present = desk.getState().customer !== null;
-      if (present && !greeted && this.microphone) {
+      if (present && !greeted && microphone.live) {
         // Somebody new, or back from a cut, does not know yet that the microphone is on.
         desk.setTalking(true);
       }

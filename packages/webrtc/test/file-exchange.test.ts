@@ -192,6 +192,43 @@ it('marks what a cut left halfway, and sends it again when asked', async () => {
   expect(Buffer.compare(new Uint8Array(await got[0]!.arrayBuffer()), content)).toBe(0);
 });
 
+it('offers a file again only to the person it was meant for', async () => {
+  const technician = new FileExchange({ openSink: async () => browserSink(() => undefined) });
+  const connect = (visit: string | null) => {
+    const [mine] = channelPair();
+    technician.attach({ channel: mine, visit });
+    return mine;
+  };
+  const offers = (channel: FakeChannel) =>
+    channel.ofType<{ name: string }>('file-offer').map(({ name }) => name);
+  const states = () => technician.getState().transfers.map(({ state }) => state);
+  // Prepared before anybody comes: it is for the first who does.
+  technician.offer([new File(['a'], 'contrato.pdf'), new File(['b'], 'plano.pdf')]);
+  const ana = connect('ana');
+  expect(offers(ana)).toEqual(['contrato.pdf']);
+
+  // The same person after a cut.
+  ana.close();
+  const again = connect('ana');
+  expect(offers(again)).toEqual(['contrato.pdf']);
+
+  // Somebody else, with one offered and one still waiting.
+  again.close();
+  technician.offer([new File(['c'], 'claves.txt')]);
+  const luis = connect('luis');
+  await tick();
+  expect(offers(luis)).toEqual([]);
+  expect(states()).toEqual(['failed', 'failed', 'failed']);
+  technician.retry(technician.getState().transfers[1]!.id);
+  expect(offers(luis)).toEqual(['plano.pdf']);
+
+  // An older service does not say who arrived.
+  luis.close();
+  const nobodyKnows = connect(null);
+  await tick();
+  expect(offers(nobodyKnows)).toEqual([]);
+});
+
 it('refuses more bytes than were announced', async () => {
   const { customer, a, b, received } = setUp();
   const id = crypto.randomUUID();

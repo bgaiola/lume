@@ -1,5 +1,5 @@
 import { clipboardTextLimit, typedTextLimit, type HostTokenResponse } from '@lume/protocol';
-import { ChatPanel, formatClock, saveFile, t, useObservable } from '@lume/ui';
+import { ChatPanel, formatClock, saveFile, t, useObservable, VoiceOutput } from '@lume/ui';
 import { type Transfer } from '@lume/webrtc';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
@@ -80,9 +80,9 @@ function LiveRoom({
   access: RoomAccess;
 }) {
   const { code } = entry.session;
-  const { link, presence, ended, picture, voice, microphone, since, lostAt, stats } =
-    useObservable(room);
-  const { desk, chat, files, recording } = room;
+  const { link, presence, ended, picture, voice, since, lostAt, stats } = useObservable(room);
+  const { desk, chat, files, recording, microphone } = room;
+  const { status: talking } = useObservable(microphone);
   const { customer, share, frame, permissions, customerTalks } = useObservable(desk);
   const { entries } = useObservable(chat);
   const { transfers } = useObservable(files);
@@ -262,6 +262,14 @@ function LiveRoom({
     ];
     return () => undo.forEach((stop) => stop());
   }, [chat, code, desk, files, keep, recording, room, startRecording, takeCapture, tell]);
+
+  useEffect(() => {
+    if (talking === 'blocked') {
+      tell(t('El navegador no deja usar el micrófono. Revisa su permiso junto a la dirección.'), {
+        bad: true,
+      });
+    }
+  }, [talking, tell]);
 
   /* ---- Unread messages, also in the title of the tab ---- */
   const chatOpen = panel === 'chat';
@@ -499,7 +507,7 @@ function LiveRoom({
             onSelect: () => desk.askForDisplay(id),
           }))}
           keys={keys}
-          microphone={microphone}
+          microphone={talking}
           talks={understands('voice')}
           clipboard={understands('clipboard')}
           view={view}
@@ -518,7 +526,7 @@ function LiveRoom({
           onRecord={(on) => (on ? desk.ask('record') : room.giveBack('record'))}
           onPause={(on) => (on ? recording.pause() : recording.resume())}
           onClipboard={(on) => (on ? desk.ask('clipboard') : room.giveBack('clipboard'))}
-          onMicrophone={(on) => (on ? void room.talk() : room.hush())}
+          onMicrophone={(on) => (on ? void microphone.talk() : microphone.hush())}
           onView={setView}
           onFullscreen={() => void toggleFullscreen()}
         />
@@ -695,7 +703,7 @@ function LiveRoom({
         {panel === 'notes' && <NotesPanel notes={notes} />}
         {panel === 'info' && <InfoPanel room={room} detail={detail} />}
       </aside>
-      {voice && customerTalks && <Voice stream={voice} />}
+      {voice && customerTalks && <VoiceOutput stream={voice} />}
 
       <Dialog open={asking} onOpenChange={setAsking}>
         <DialogContent>
@@ -786,30 +794,5 @@ function Elapsed({ since }: { since: number }) {
     <span className="tabular-nums" aria-label={t('Tiempo de sesión')}>
       {formatClock((now - since) / 1000)}
     </span>
-  );
-}
-
-function Voice({ stream }: { stream: MediaStream }) {
-  const audio = useRef<HTMLAudioElement>(null);
-  const [blocked, setBlocked] = useState(false);
-  useEffect(() => {
-    if (audio.current) {
-      audio.current.srcObject = stream;
-      void audio.current.play().catch(() => setBlocked(true));
-    }
-  }, [stream]);
-  return (
-    <>
-      <audio ref={audio} />
-      {blocked && (
-        <button
-          type="button"
-          className="action-primary fixed bottom-4 left-4 z-10"
-          onClick={() => void audio.current?.play().then(() => setBlocked(false))}
-        >
-          {t('Activar el sonido')}
-        </button>
-      )}
-    </>
   );
 }

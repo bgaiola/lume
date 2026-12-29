@@ -1,6 +1,7 @@
+import { isDesktop } from './desktop-share';
+
 interface AppEnv {
   apiUrl: string;
-  signalingUrl: string;
 }
 
 function readVar(key: string, fallback: string): string {
@@ -10,5 +11,10 @@ function readVar(key: string, fallback: string): string {
 
 export const env: AppEnv = {
   apiUrl: readVar('VITE_CLIENT_API_URL', 'http://localhost:3000'),
-  signalingUrl: readVar('VITE_CLIENT_SIGNALING_URL', 'http://localhost:3001'),
 };
+
+/** Where a code is written. */
+export const homePath = isDesktop ? window.location.pathname : '/';
+/** Where a session is opened. */
+export const sessionPath = (code: string): string =>
+  isDesktop ? `?code=${code}` : `/${code}`;

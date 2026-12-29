@@ -1,9 +1,10 @@
 import { macosArm64ReleaseVersion } from '@lume/protocol';
+import { LumeMark } from '@lume/ui';
 import { ArrowRight, Camera, Download, Monitor, MousePointer2 } from 'lucide-react';
 
 import { CodeEntry } from './code-entry';
 import { LEGAL_LINKS } from './legal';
-import { LumeMark } from './lume-mark';
+
 
 import { COMPANY, formattedAddress } from '@/lib/company';
 import { env } from '@/lib/env';

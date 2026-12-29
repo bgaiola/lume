@@ -1,7 +1,8 @@
+import { LumeMark } from '@lume/ui';
 import { ArrowLeft } from 'lucide-react';
 import { Fragment, useEffect, type ReactNode } from 'react';
 
-import { LumeMark } from '../lume-mark';
+
 
 import { COMPANY } from '@/lib/company';
 

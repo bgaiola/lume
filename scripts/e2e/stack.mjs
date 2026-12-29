@@ -23,6 +23,8 @@ import { promisify } from 'node:util';
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 const buildDir = path.join(root, 'node_modules/.cache/lume-e2e');
 const run = promisify(execFile);
+/** Another copy of the API can stand in for this one, to test two branches together. */
+const apiDir = process.env.LUME_E2E_API_DIR ?? path.join(root, 'apps/api');
 
 // Built once with these names. The static server swaps in the real ports.
 const placeholder = {
@@ -45,7 +47,10 @@ export async function buildApps() {
     VITE_CLIENT_API_URL: placeholder.api,
     VITE_CLIENT_SIGNALING_URL: placeholder.signaling,
   };
-  await run('pnpm', ['--filter', '@lume/api...', '--filter', '@lume/signaling...', '--filter', '@lume/webrtc...', 'run', 'build'], { cwd: root });
+  const services = ['@lume/signaling...', '@lume/webrtc...'];
+  if (!process.env.LUME_E2E_API_DIR) services.push('@lume/api...');
+  const filters = services.flatMap((name) => ['--filter', name]);
+  await run('pnpm', [...filters, 'run', 'build'], { cwd: root });
   await Promise.all(
     [
       ['apps/web', 'panel'],
@@ -224,25 +229,25 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     ...turn,
     ...extraEnv,
   };
-  await run('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
-    cwd: path.join(root, 'apps/api'),
-    env: shared,
+  await run('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], { cwd: apiDir, env: shared });
+  cleanups.push(async () => {
+    const dropping = run('pnpm', ['exec', 'prisma', 'db', 'execute', '--url', adminUrl, '--stdin'], {
+      cwd: apiDir,
+    });
+    dropping.child.stdin.end(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+    await dropping;
   });
-  cleanups.push(() =>
-    run('pnpm', ['exec', 'prisma', 'db', 'execute', '--url', adminUrl, '--stdin'], {
-      cwd: path.join(root, 'apps/api'),
-    }).child?.stdin?.end(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`),
-  );
   const logs = { api: [], signaling: [] };
   function start(name, script) {
-    const child = spawn(process.execPath, [script], { cwd: root, env: shared });
+    const child = spawn(process.execPath, [script], { cwd: path.dirname(script), env: shared });
     for (const pipe of [child.stdout, child.stderr]) {
       pipe.on('data', (data) => logs[name].push(String(data)));
     }
     return child;
   }
-  const api = start('api', 'apps/api/dist/main.js');
-  let signaling = start('signaling', 'services/signaling/dist/main.js');
+  const signalingScript = path.join(root, 'services/signaling/dist/main.js');
+  const api = start('api', path.join(apiDir, 'dist/main.js'));
+  let signaling = start('signaling', signalingScript);
   cleanups.push(() => api.kill('SIGKILL'));
   cleanups.push(() => signaling.kill('SIGKILL'));
   const proxy = await cuttableProxy(sigPort, sigInner);
@@ -275,7 +280,7 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     async restartSignaling() {
       signaling.kill('SIGKILL');
       await once(signaling, 'exit');
-      signaling = start('signaling', 'services/signaling/dist/main.js');
+      signaling = start('signaling', signalingScript);
       await waitForHealth(`http://127.0.0.1:${sigInner}/health`, signaling, logs.signaling);
     },
     cutMedia: () => execFileSync('docker', ['pause', relayName], { stdio: 'ignore' }),

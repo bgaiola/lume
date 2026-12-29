@@ -1,100 +1,116 @@
 import {
   type ApiError,
+  type DesktopVersionsResponse,
   type JoinSessionRequest,
   type JoinSessionResponse,
+  type RateSessionRequest,
   type SessionInfoResponse,
 } from '@lume/protocol';
+import { t } from '@lume/ui';
+import { type ReportEvents } from '@lume/webrtc';
 
 import { env } from './env';
 
-const API_BASE = `${env.apiUrl.replace(/\/$/, '')}/v1`;
+export const API_BASE = `${env.apiUrl.replace(/\/$/, '')}/v1`;
 
-/**
- * What the customer is shown for each way a session can be unavailable.
- *
- * The API answers in English, for engineers. Raw strings like "Session is no
- * longer accepting clients" were reaching the customer's screen, and the
- * customer is a non-technical Spanish speaker who did nothing wrong. Each case
- * also says what to do next, because "ha caducado" without "pide otro enlace"
- * just turns into a phone call.
- */
-const STATUS_COPY: Record<number, string> = {
-  404: 'Este enlace no existe. Comprueba con tu técnico que el código es correcto.',
-  409: 'Esta sesión ya ha terminado. Pídele a tu técnico que te envíe un enlace nuevo.',
-  410: 'Este enlace ha caducado. Pídele a tu técnico que te envíe uno nuevo.',
-  429: 'Demasiados intentos seguidos. Espera un minuto y vuelve a probar.',
-  500: 'Ha habido un problema por nuestra parte. Vuelve a intentarlo en un momento.',
-  502: 'No hemos podido conectar con el servidor. Vuelve a intentarlo en un momento.',
-  503: 'El servicio no está disponible ahora mismo. Vuelve a intentarlo en unos minutos.',
-};
-
-const FALLBACK_COPY = 'No se ha podido conectar. Comprueba tu conexión y vuelve a intentarlo.';
+/** What to tell the customer for each way the service can say no, and what to do next. */
+function explain(status: number): string {
+  switch (status) {
+    case 404:
+      return t('Este código no existe. Compruébalo con tu técnico.');
+    case 409:
+    case 410:
+      return t('Esta sesión ya ha terminado. Pide un código nuevo a tu técnico.');
+    case 429:
+      return t('Demasiados intentos seguidos. Espera un minuto y vuelve a probar.');
+    default:
+      return status >= 500
+        ? t('El servicio no responde ahora mismo. Vuelve a intentarlo en un momento.')
+        : t('No se ha podido entrar. Vuelve a intentarlo.');
+  }
+}
 
 export class ApiClientError extends Error {
-  readonly statusCode: number;
-  readonly errorCode: string;
-
-  constructor(envelope: ApiError) {
-    super(STATUS_COPY[envelope.statusCode] ?? FALLBACK_COPY);
+  constructor(readonly statusCode: number) {
+    super(explain(statusCode));
     this.name = 'ApiClientError';
-    this.statusCode = envelope.statusCode;
-    this.errorCode = envelope.error;
+  }
+
+  /** Trying again later could work. */
+  get passing(): boolean {
+    return this.statusCode === 0 || this.statusCode === 429 || this.statusCode >= 500;
   }
 }
 
-/** True when retrying could plausibly work, which drives the retry button. */
-export function isRetryable(err: unknown): boolean {
-  if (err instanceof ApiClientError) {
-    return err.statusCode >= 500 || err.statusCode === 429;
+/** The service could not even be reached. */
+export class OfflineError extends Error {
+  constructor() {
+    super(t('No hay conexión con Lume. Comprueba tu conexión a internet.'));
+    this.name = 'OfflineError';
   }
-  return true;
 }
+
+export const canRetry = (error: unknown): boolean =>
+  !(error instanceof ApiClientError) || error.passing;
 
 async function apiRequest<T>(
   path: string,
-  init: RequestInit & { json?: unknown } = {},
+  { json, token, keepalive }: { json?: unknown; token?: string; keepalive?: boolean } = {},
 ): Promise<T> {
-  const { json, ...rest } = init;
-  const headers = new Headers(rest.headers);
-  headers.set('content-type', 'application/json');
-
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      signal: AbortSignal.timeout(75_000),
-      ...rest,
-      headers,
-      body: json === undefined ? rest.body : JSON.stringify(json),
+      signal: AbortSignal.timeout(20_000),
+      method: json === undefined ? 'GET' : 'POST',
+      keepalive,
+      headers: {
+        ...(json === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: json === undefined ? undefined : JSON.stringify(json),
     });
   } catch {
-    // The server is unreachable: offline, DNS, or the API is down. Without
-    // this the customer saw the browser's raw "Failed to fetch".
-    throw new Error('No hemos podido contactar con el servidor. Comprueba tu conexión a internet.');
+    throw new OfflineError();
   }
-  const isJson = response.headers.get('content-type')?.includes('application/json');
-  const payload: unknown = isJson ? await response.json() : null;
   if (!response.ok) {
-    if (isJson && payload && typeof payload === 'object' && 'statusCode' in payload) {
-      throw new ApiClientError(payload as ApiError);
-    }
-    throw new Error(STATUS_COPY[response.status] ?? FALLBACK_COPY);
+    const envelope = (await response.json().catch(() => null)) as Partial<ApiError> | null;
+    throw new ApiClientError(envelope?.statusCode ?? response.status);
   }
-  return payload as T;
+  return (await response.json().catch(() => null)) as T;
 }
 
-const pendingInfo = new Map<string, Promise<SessionInfoResponse>>();
-export function fetchSessionInfo(code: string): Promise<SessionInfoResponse> {
-  const existing = pendingInfo.get(code);
-  if (existing) { return existing; }
-  const request = apiRequest<SessionInfoResponse>(`/sessions/${encodeURIComponent(code)}/info`)
-    .finally(() => pendingInfo.delete(code));
-  pendingInfo.set(code, request);
-  return request;
-}
+const path = (code: string) => `/sessions/${encodeURIComponent(code)}`;
 
-export function joinSession(code: string, body: JoinSessionRequest): Promise<JoinSessionResponse> {
-  return apiRequest<JoinSessionResponse>(`/sessions/${encodeURIComponent(code)}/join`, {
-    method: 'POST',
-    json: body,
-  });
-}
+export const fetchSessionInfo = (code: string): Promise<SessionInfoResponse> =>
+  apiRequest(`${path(code)}/info`);
+
+export const joinSession = (
+  code: string,
+  request: JoinSessionRequest,
+): Promise<JoinSessionResponse> => apiRequest(`${path(code)}/join`, { json: request });
+
+export const rateSession = (
+  code: string,
+  feedbackToken: string,
+  rating: RateSessionRequest,
+): Promise<unknown> =>
+  apiRequest(`${path(code)}/rating`, { json: rating, token: feedbackToken });
+
+export const fetchVersions = (): Promise<DesktopVersionsResponse> =>
+  apiRequest('/downloads/desktop/versions');
+
+/** The record of what was allowed. It is this device that knows. */
+export const reportAs =
+  (code: string, joinToken: string): ReportEvents =>
+  async (events, { closing }) => {
+    try {
+      await apiRequest(`${path(code)}/events`, {
+        json: { events },
+        token: joinToken,
+        keepalive: closing,
+      });
+      return 'saved';
+    } catch (error) {
+      return canRetry(error) ? 'retry' : 'refused';
+    }
+  };

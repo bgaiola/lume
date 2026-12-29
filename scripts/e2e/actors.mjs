@@ -116,6 +116,25 @@ export async function openSession(panel, stack, clientName) {
   return body;
 }
 
+/** The customer opens the link, says they know who is helping, and shows their screen. */
+export async function enterSharing(client, joinUrl) {
+  await client.goto(joinUrl);
+  await client.getByLabel('He pedido yo esta ayuda').check();
+  await client.getByRole('button', { name: 'Entrar y compartir pantalla' }).click();
+  await client.getByText('Conectado con', { exact: false }).waitFor();
+}
+
+/** One of the two writes, the other reads it. */
+export async function say(from, to, text) {
+  for (const page of [from, to]) {
+    const chat = page.getByRole('button', { name: /^Chat/ });
+    if ((await chat.getAttribute('aria-pressed')) === 'false') await chat.click();
+  }
+  await from.getByLabel('Mensaje', { exact: true }).fill(text);
+  await from.getByRole('button', { name: 'Enviar mensaje' }).click();
+  await to.getByRole('log').getByText(text, { exact: true }).waitFor();
+}
+
 /** Seconds of new picture the technician has received since `mark`. */
 export const pictureClock = (panel) =>
   panel.evaluate(() => {

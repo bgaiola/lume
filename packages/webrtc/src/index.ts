@@ -30,6 +30,7 @@ export {
   type CustomerTools,
   type Question,
 } from './customer-desk';
+export { Microphone, type MicrophoneOptions, type MicrophoneState } from './microphone';
 export { EventJournal, type ReportEvents, type ReportResult } from './event-journal';
 export { emptyStats, StatsReader, type ConnectionStats } from './connection-stats';
 export {
