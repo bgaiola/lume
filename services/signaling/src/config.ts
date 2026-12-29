@@ -17,9 +17,7 @@ const envSchema = z.object({
   // Same as the API: the platform tells us where to listen via PORT.
   PORT: z.coerce.number().int().min(1).max(65535).optional(),
   SIGNALING_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
-  SIGNALING_CORS_ORIGINS: z
-    .string()
-    .default('http://localhost:5173,http://localhost:5174'),
+  SIGNALING_CORS_ORIGINS: z.string().default('http://localhost:5173,http://localhost:5174'),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 chars'),
   // Where to report that a room emptied, so the API can close the session.
   LUME_API_PUBLIC_URL: z.string().url().default('http://localhost:3000'),
@@ -57,7 +55,8 @@ export function loadConfig(): SignalingConfig {
     // Anybody can read the example values in this repository. A service that
     // started with them would accept tokens signed by anybody.
     const unset = (['JWT_SECRET', 'SIGNALING_WEBHOOK_SECRET'] as const).filter(
-      (name) => env[name] === developmentSecret || /(replace|change)[_-]?me|^dev[_-]/i.test(env[name]),
+      (name) =>
+        env[name] === developmentSecret || /(replace|change)[_-]?me|^dev[_-]/i.test(env[name]),
     );
     if (unset.length > 0) {
       throw new Error(

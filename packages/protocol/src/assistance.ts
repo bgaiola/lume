@@ -155,7 +155,10 @@ export const assistanceMessage = z.discriminatedUnion('type', [
     type: z.literal('ready'),
     control: z.boolean(),
     features,
-    platform: z.enum(['windows', 'macos', 'linux', 'browser', 'mobile']).optional().catch(undefined),
+    platform: z
+      .enum(['windows', 'macos', 'linux', 'browser', 'mobile'])
+      .optional()
+      .catch(undefined),
     version: z.string().max(24).optional(),
   }),
   z.object({ type: z.literal('frame'), state: captureFrameState }),

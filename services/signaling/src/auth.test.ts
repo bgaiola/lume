@@ -84,7 +84,13 @@ describe('authenticatePeer, host role', () => {
 
   it('rejects a token signed with the wrong secret', () => {
     const forged = jwt.sign(
-      { sub: USER_ID, type: 'session-host', sessionCode: CODE, sessionId: SESSION_ID, organizationId: null },
+      {
+        sub: USER_ID,
+        type: 'session-host',
+        sessionCode: CODE,
+        sessionId: SESSION_ID,
+        organizationId: null,
+      },
       'a-different-secret-that-is-long-enough!!',
     );
     expect(() =>
@@ -94,7 +100,13 @@ describe('authenticatePeer, host role', () => {
 
   it('rejects an expired host token', () => {
     const expired = jwt.sign(
-      { sub: USER_ID, type: 'session-host', sessionCode: CODE, sessionId: SESSION_ID, organizationId: null },
+      {
+        sub: USER_ID,
+        type: 'session-host',
+        sessionCode: CODE,
+        sessionId: SESSION_ID,
+        organizationId: null,
+      },
       SECRET,
       { expiresIn: -10 },
     );
@@ -126,7 +138,8 @@ describe('authenticatePeer, client role', () => {
 
   it('tells two visits apart when the token does not name them', () => {
     const owner = (extra: Record<string, unknown>) =>
-      authenticatePeer({ role: 'client', token: joinToken(extra), sessionCode: CODE }, SECRET).owner;
+      authenticatePeer({ role: 'client', token: joinToken(extra), sessionCode: CODE }, SECRET)
+        .owner;
     expect(owner({ jti: 'a' })).toBe(owner({ jti: 'a' }));
     expect(owner({ jti: 'a' })).not.toBe(owner({ jti: 'b' }));
   });

@@ -48,10 +48,7 @@ export class SignalingAuthError extends Error {
  * sharing their screen, now to the intruder. Hosts therefore present a
  * dedicated `session-host` token minted by POST /v1/sessions.
  */
-export function authenticatePeer(
-  rawAuth: unknown,
-  jwtSecret: string,
-): AuthenticatedPeer {
+export function authenticatePeer(rawAuth: unknown, jwtSecret: string): AuthenticatedPeer {
   const parsedAuth = signalingAuthSchema.safeParse(rawAuth);
   if (!parsedAuth.success) {
     throw new SignalingAuthError(
@@ -74,10 +71,7 @@ export function authenticatePeer(
   if (auth.role === 'host') {
     const parsed = sessionHostTokenPayloadSchema.safeParse(raw);
     if (!parsed.success || parsed.data.type !== 'session-host') {
-      throw new SignalingAuthError(
-        'expected a session-host token for host role',
-        'INVALID_TOKEN',
-      );
+      throw new SignalingAuthError('expected a session-host token for host role', 'INVALID_TOKEN');
     }
     const payload: SessionHostTokenPayload = parsed.data;
     if (payload.sessionCode !== auth.sessionCode) {
@@ -97,10 +91,7 @@ export function authenticatePeer(
 
   const parsed = joinTokenPayloadSchema.safeParse(raw);
   if (!parsed.success || parsed.data.type !== 'session-join') {
-    throw new SignalingAuthError(
-      'expected a session-join token for client role',
-      'INVALID_TOKEN',
-    );
+    throw new SignalingAuthError('expected a session-join token for client role', 'INVALID_TOKEN');
   }
   const payload: JoinTokenPayload = parsed.data;
   if (payload.sessionCode !== auth.sessionCode) {

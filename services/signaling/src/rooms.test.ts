@@ -51,7 +51,9 @@ describe('the technician’s seat', () => {
 describe('the customer’s seat', () => {
   it('holds one customer', () => {
     rooms.take(customer);
-    expect(rooms.take({ ...customer, owner: 'visit-b', socketId: 'sock-8' })).toEqual({ ok: false });
+    expect(rooms.take({ ...customer, owner: 'visit-b', socketId: 'sock-8' })).toEqual({
+      ok: false,
+    });
   });
 
   it('comes back to the same customer at any time', () => {
