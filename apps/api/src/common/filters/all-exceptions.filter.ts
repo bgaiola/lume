@@ -10,6 +10,8 @@ import {
 import { type Request, type Response } from 'express';
 import { ZodError } from 'zod';
 
+import { loggableUrl } from '../http/loggable-url';
+
 /**
  * Catches every uncaught error and serializes it into the canonical
  * {@link ApiError} envelope. Keeping the response shape identical for
@@ -28,7 +30,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (statusCode >= 500) {
       this.logger.error(
-        { err: exception, path: request.url, method: request.method },
+        { err: exception, path: loggableUrl(request.url), method: request.method },
         'unhandled exception',
       );
     }
@@ -82,6 +84,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
       };
     }
 
+    if (isBadRequestFromExpress(exception)) {
+      return {
+        statusCode: exception.statusCode,
+        error: exception.name,
+        message: exception.message,
+      };
+    }
+
     if (exception instanceof Error) {
       return {
         statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -96,4 +106,16 @@ export class AllExceptionsFilter implements ExceptionFilter {
       message: 'An unexpected error occurred',
     };
   }
+}
+
+/** A body that is too large or badly encoded is the caller's mistake, not a failure of ours. */
+function isBadRequestFromExpress(value: unknown): value is Error & { statusCode: number } {
+  return (
+    value instanceof Error &&
+    'expose' in value &&
+    value.expose === true &&
+    'statusCode' in value &&
+    typeof value.statusCode === 'number' &&
+    value.statusCode < 500
+  );
 }
