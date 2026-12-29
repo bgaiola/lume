@@ -1,27 +1,19 @@
 {
   "name": "@lume/desktop",
-  "version": "0.3.5",
   "private": true,
-  "description": "Lume desktop technician panel (Tauri 2 shell around apps/web).",
+  "description": "The application for the customer. Its version is the one in src-tauri/Cargo.toml.",
   "type": "module",
   "scripts": {
-    "_comment": "Cargo must be on PATH. macOS dev: ensure ~/.cargo/bin is in PATH (rustup default). CI: dtolnay/rust-toolchain adds it automatically.",
     "dev": "tauri dev",
-    "build": "cargo build --manifest-path src-tauri/Cargo.toml",
     "bundle": "tauri build",
-    "bundle:debug": "tauri build --debug",
     "tauri": "tauri",
-    "lint": "echo 'apps/desktop has no JS sources to lint (Rust handled by cargo)' && exit 0",
-    "typecheck": "echo 'apps/desktop has no JS sources to typecheck (Rust handled by cargo check)' && exit 0",
     "test": "node --test 'linux/*.test.cjs'",
-    "clean": "rm -rf src-tauri/target src-tauri/gen .turbo"
-  },
-  "dependencies": {
-    "@lume/web": "workspace:*"
+    "clean": "rm -rf dist src-tauri/target src-tauri/gen .turbo"
   },
   "devDependencies": {
     "@electron/asar": "^4.3.4",
     "@electron/fuses": "^2.1.3",
-    "@tauri-apps/cli": "^2.1.0"
+    "@lume/client-web": "workspace:*",
+    "@tauri-apps/cli": "2.13.1"
   }
 }

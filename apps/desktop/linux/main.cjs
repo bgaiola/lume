@@ -4,24 +4,11 @@ const { app, BrowserWindow, ipcMain, net, protocol, screen, session, shell } = r
 const { join, resolve, sep } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Helper } = require('./helper.cjs');
-const connections = require('./origins.json');
+const { isStart, policy, start } = require('./page.cjs');
+const { servers } = require('./package.json');
 
-const start = 'lume://app/support/index.html';
 const web = join(__dirname, 'web');
-const policy = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "media-src 'self' blob:",
-  `connect-src 'self' ${connections.join(' ')}`,
-  "worker-src 'none'",
-  "object-src 'none'",
-  "frame-src 'none'",
-  "base-uri 'self'",
-  "form-action 'none'",
-].join('; ');
+const rules = policy(servers);
 
 const size = { width: 900, height: 720 };
 const smallest = { width: 480, height: 440 };
@@ -57,18 +44,21 @@ protocol.registerSchemesAsPrivileged([
 
 async function serve({ method, url }) {
   const { hostname, pathname } = new URL(url);
-  const path = resolve(web, `.${decodeURIComponent(pathname)}`);
+  const name = pathname === '/' ? '/index.html' : decodeURIComponent(pathname);
+  const path = resolve(web, `.${name}`);
   if (method !== 'GET' || hostname !== 'app' || !path.startsWith(web + sep)) {
     return new Response(null, { status: 404 });
   }
   const file = await net.fetch(pathToFileURL(path).href);
   const type = file.headers.get('content-type') ?? 'application/octet-stream';
   return new Response(file.body, {
-    headers: { 'Content-Type': type, 'Content-Security-Policy': policy },
+    headers: {
+      'Content-Type': type,
+      'Content-Security-Policy': rules,
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 }
-
-const isStart = (url) => url.split(/[?#]/)[0] === start;
 
 /** In the pixels of the screen, like the helper. */
 function area({ nativeOrigin, bounds, scaleFactor }) {

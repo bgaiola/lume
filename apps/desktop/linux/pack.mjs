@@ -3,10 +3,13 @@ import { createPackage } from '@electron/asar';
 import { FuseV1Options as Fuse, FuseVersion, flipFuses } from '@electron/fuses';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { argv, env } from 'node:process';
 
-const [code, app, version] = process.argv.slice(2);
+const [code, app, version] = argv.slice(2);
 const manifest = join(code, 'package.json');
-await writeFile(manifest, JSON.stringify({ ...JSON.parse(await readFile(manifest)), version }));
+const servers = env.LUME_LOCAL_BUILD === '1' ? 'local' : 'public';
+const about = { ...JSON.parse(await readFile(manifest)), version, servers };
+await writeFile(manifest, JSON.stringify(about));
 await createPackage(code, join(app, 'resources', 'app.asar'));
 
 // Electron leaves these doors open for developers. Through them, another program could run its own code
