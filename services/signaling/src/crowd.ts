@@ -1,4 +1,5 @@
 import { type IncomingMessage } from 'node:http';
+import { isIPv6 } from 'node:net';
 
 /**
  * How many connections each address has. The ones that have not shown a token
@@ -41,9 +42,21 @@ export function addressOf({ headers, socket }: IncomingMessage): string {
     .split(',')
     .at(-1)
     ?.trim();
-  const address = seen || (socket.remoteAddress ?? '');
-  // One home or office gets a whole block of version 6 addresses.
-  return address.includes(':') && !address.includes('.')
-    ? address.split(':').slice(0, 4).join(':')
-    : address;
+  const address = (seen || (socket.remoteAddress ?? '')).replace(/^::ffff:(?=\d+\.)/i, '');
+  return isIPv6(address) ? block(address) : address;
+}
+
+/**
+ * One home or office gets a whole block of version 6 addresses: whatever starts
+ * with the same four groups. `::` stands for as many zeros as are missing.
+ */
+function block(address: string): string {
+  const [head = [], tail = []] = address
+    .split('::')
+    .map((half) => half.split(':').filter((group) => group !== ''));
+  const zeros = Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0');
+  return [...head, ...zeros, ...tail]
+    .slice(0, 4)
+    .map((group) => Number.parseInt(group, 16).toString(16))
+    .join(':');
 }

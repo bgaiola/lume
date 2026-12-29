@@ -271,7 +271,8 @@ it('lets go of whoever sends without end, also when they come back at once', asy
       customer.socket.emit(SIGNALING_EVENTS.sdp, {
         to: '',
         from: '',
-        description: { type: 'offer', sdp: 'v'.repeat(60_000) },
+        // Three bytes each.
+        description: { type: 'offer', sdp: '€'.repeat(20_000) },
       });
     }
   };

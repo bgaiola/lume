@@ -215,7 +215,7 @@ export class SessionPresence {
           this.error(socket.id, 'PEER_NOT_FOUND', 'the other participant is not connected');
           return;
         }
-        if (affords({ bytes: JSON.stringify(message).length })) {
+        if (affords({ bytes: Buffer.byteLength(JSON.stringify(message)) })) {
           this.io
             .to(other.socketId)
             .emit(event, { ...message, to: other.socketId, from: socket.id });
