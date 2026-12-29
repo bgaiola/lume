@@ -22,6 +22,9 @@ x11rb::atom_manager! {
         _NET_ACTIVE_WINDOW,
         _NET_CLIENT_LIST,
         _NET_CLIENT_LIST_STACKING,
+        _NET_CURRENT_DESKTOP,
+        _NET_SUPPORTING_WM_CHECK,
+        _NET_WM_DESKTOP,
         _NET_WM_NAME,
         _NET_WM_PID,
         _NET_WM_STATE,
@@ -198,18 +201,19 @@ impl Link {
         true
     }
 
-    /// The window under a point, skipping those that let clicks through. The bare desktop is none, and
-    /// a point outside of it is nothing at all.
-    pub fn window_at(&self, (x, y): (i32, i32)) -> Option<Option<Window>> {
+    /// The window under a point, skipping those that let clicks through. The bare desktop is none. A point
+    /// outside of the monitors is nothing at all: the pointer never leaves them, so what is aimed there
+    /// would land somewhere else.
+    pub fn window_at(&self, point: (i32, i32)) -> Option<Option<Window>> {
         let root = self.root();
-        let size = self.x.get_geometry(root).ok()?;
-        let (x, y) = (i16::try_from(x).ok()?, i16::try_from(y).ok()?);
+        let (x, y) = (i16::try_from(point.0).ok()?, i16::try_from(point.1).ok()?);
+        let mut screens = self.screens().ok()?.into_iter();
+        if !screens.any(|(screen, _)| screen.bounds.contains(point)) {
+            return None;
+        }
         let found = self.x.translate_coordinates(root, root, x, y).ok()?;
-        let size = size.reply().ok()?;
-        let inside = (0..i32::from(size.width)).contains(&x.into())
-            && (0..i32::from(size.height)).contains(&y.into());
         let child = found.reply().ok()?.child;
-        inside.then_some((child != x11rb::NONE).then_some(child))
+        Some((child != x11rb::NONE).then_some(child))
     }
 
     /// The window that receives the keyboard, or the one under the pointer when it goes there.
@@ -225,15 +229,55 @@ impl Link {
             .and_then(|focus| self.top(focus))
     }
 
-    /// The window the person is using. Desktops say it, and without one it is where the keyboard goes.
+    /// Whether it is the window the person is using, and they can see it. Desktops say which one it is, and
+    /// without one it is where the keyboard goes.
     pub fn in_front(&self, window: Window) -> bool {
-        match self.numbers(self.root(), self.atoms._NET_ACTIVE_WINDOW)[..] {
+        let first = match self.numbers(self.root(), self.atoms._NET_ACTIVE_WINDOW)[..] {
             [active, ..] => active == window,
             _ => self.focused().is_some() && self.focused() == self.top(window),
+        };
+        first && self.is_seen(window, None)
+    }
+    /// Whether some of a window is seen in a monitor. Without one, in any of them. A window can have the
+    /// keyboard and be minimised, in another desktop or out of all of them.
+    fn is_seen(&self, window: Window, monitor: Option<u32>) -> bool {
+        if self.is_minimised(window) || self.is_in_another_desktop(window) {
+            return false;
         }
+        let Some((place, _)) = self.bounds(window) else {
+            return false;
+        };
+        let mut screens = self.screens().unwrap_or_default().into_iter();
+        screens.any(|(screen, _)| {
+            monitor.is_none_or(|monitor| monitor == screen.id) && place.touches(&screen.bounds)
+        })
+    }
+    fn is_in_another_desktop(&self, window: Window) -> bool {
+        const EVERY_ONE: u32 = u32::MAX;
+        let number = |window, property| self.numbers(window, property).first().copied();
+        let current = number(self.root(), self.atoms._NET_CURRENT_DESKTOP);
+        let own = number(window, self.atoms._NET_WM_DESKTOP);
+        own.zip(current)
+            .is_some_and(|(own, current)| own != EVERY_ONE && own != current)
     }
 
-    pub fn is_minimised(&self, window: Window) -> bool {
+    /// Whether who looks at a monitor sees where the keys go, which is the child of the root that
+    /// `focused` gives.
+    pub fn is_written_in(&self, top: Window, monitor: u32) -> bool {
+        self.is_seen(self.client(top), Some(monitor)) || self.is_nobody(top)
+    }
+    /// While no program has the keyboard, a window of the window manager that nobody sees keeps it. Only
+    /// the keys of the desktop itself answer then.
+    fn is_nobody(&self, top: Window) -> bool {
+        let of_programs = !self.x.setup().resource_id_mask;
+        let manager = self.numbers(self.root(), self.atoms._NET_SUPPORTING_WM_CHECK);
+        let of_the_manager = |own: &Window| own & of_programs == top & of_programs;
+        manager.first().is_some_and(of_the_manager)
+            && !self.is_seen(top, None)
+            && self.children(top).is_ok_and(|inside| inside.is_empty())
+    }
+
+    fn is_minimised(&self, window: Window) -> bool {
         let shown = quiet(self.x.get_window_attributes(window))
             .and_then(|cookie| quiet(cookie.reply()))
             .is_some_and(|attributes| attributes.map_state == MapState::VIEWABLE);

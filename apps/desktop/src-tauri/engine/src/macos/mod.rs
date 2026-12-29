@@ -61,7 +61,7 @@ impl Desktop for System {
     fn target(&self, point: Option<(i32, i32)>) -> Option<Target> {
         autoreleasepool(|_| match point {
             Some(point) => screen::window_at(point).map(|window| Target(window.into())),
-            None => screen::in_front().map(|front| front.target()),
+            None => screen::in_front(&screen::screens()).map(|front| front.target()),
         })
     }
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal> {

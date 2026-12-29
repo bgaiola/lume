@@ -116,10 +116,24 @@ impl Computer {
         };
         let manager = run(&mut Command::new("openbox")).expect("openbox is not installed");
         computer.running.push(manager);
-        let check = computer.atom("_NET_SUPPORTING_WM_CHECK");
+        // It says that it is there before it listens: this is a question that it has to answer.
+        let (ask, answer) = (
+            computer.atom("_NET_REQUEST_FRAME_EXTENTS"),
+            computer.atom("_NET_FRAME_EXTENTS"),
+        );
+        let window = computer.x.generate_id().unwrap();
+        let (kind, nothing) = (WindowClass::INPUT_OUTPUT, CreateWindowAux::new());
+        computer
+            .x
+            .create_window(24, window, root, 0, 0, 1, 1, 0, kind, 0, &nothing)
+            .unwrap();
         until("a window manager", || {
-            !computer.property(root, check).is_empty()
+            let ask = ClientMessageEvent::new(32, window, ask, [0; 5]);
+            let to = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+            computer.x.send_event(false, root, to, ask).unwrap();
+            !computer.property(window, answer).is_empty()
         });
+        computer.x.destroy_window(window).unwrap();
         Some(computer)
     }
     fn with_two_monitors() -> Option<Self> {
@@ -891,6 +905,113 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
         let answer = computer.engine.share_frame(SESSION, 0);
         answer.is_err_and(|why| why == "Session ended: Window closed")
     });
+}
+
+/// A window that has the keyboard can be out of sight, and then neither the technician nor the person in
+/// front would know where the letters go.
+#[test]
+fn what_nobody_sees_receives_no_keys() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    let (x, root) = (&computer.x, computer.root);
+    let now = || computer.property(root, computer.atom("_NET_CURRENT_DESKTOP"))[0];
+
+    // While there is nothing open, the keys of the desktop itself answer.
+    let changes = [Modifier::Control, Modifier::Alt];
+    technician.presses("ArrowRight", &changes);
+    until("another desktop", || now() == 1);
+    technician.presses("ArrowLeft", &changes);
+    until("the first desktop", || now() == 0);
+
+    let place = |x, y| Rect {
+        x,
+        y,
+        width: 300,
+        height: 80,
+    };
+    let window = computer.notice(place(100, 300));
+    let set = |property: &str, value: &[u32]| {
+        let (change, property) = (PropMode::REPLACE, computer.atom(property));
+        x.change_property32(change, window, property, AtomEnum::CARDINAL, value)
+            .unwrap();
+        x.sync().unwrap();
+    };
+    let writes = |at: (i32, i32), expected: usize| {
+        let place = ConfigureWindowAux::new().x(at.0).y(at.1);
+        x.configure_window(window, &place).unwrap();
+        x.set_input_focus(InputFocus::PARENT, window, CURRENT_TIME)
+            .unwrap();
+        computer.received();
+        technician.types("a");
+        technician.presses("Enter", &[]);
+        assert_eq!(computer.received(), vec!["key"; expected], "{at:?}");
+    };
+    writes((100, 300), 2);
+    // Half in each monitor, in the other one, and in none.
+    writes((1200, 300), 2);
+    writes((1400, 300), 0);
+    writes((1400, 10), 0);
+    writes((100, -200), 0);
+
+    set("_NET_WM_STATE", &[computer.atom("_NET_WM_STATE_HIDDEN")]);
+    writes((100, 300), 0);
+    set("_NET_WM_STATE", &[]);
+    set("_NET_WM_DESKTOP", &[1]);
+    writes((100, 300), 0);
+    set("_NET_WM_DESKTOP", &[u32::MAX]);
+    writes((100, 300), 2);
+}
+
+#[test]
+fn what_no_monitor_shows_of_a_window_is_not_touched() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    // The first rows are above the monitor, where the pointer of a real computer cannot go.
+    let place = Rect {
+        x: 1400,
+        y: 40,
+        width: 400,
+        height: 300,
+    };
+    let window = computer.window("Otro", place, |window| computer.belongs_to_another(window));
+    let engine = computer.engine.clone();
+    engine.begin_share(true, SESSION, window).unwrap();
+    let technician = computer.control();
+    let area = engine.shared_area().unwrap();
+    assert!(area.y < RIGHT.y - 20, "{area:?}");
+    computer.move_pointer((30, 30));
+    computer.received();
+    let hidden = (1500, RIGHT.y - 10);
+    technician.does(click(area, hidden));
+    technician.does(go(area, hidden));
+    technician.does(wheel(area, hidden, 0, 1));
+    assert_eq!(computer.pointer().0, (30, 30));
+    assert_eq!(computer.received(), Vec::<&str>::new());
+    technician.does(click(area, (1500, RIGHT.y + 10)));
+    technician.types("a");
+    assert_eq!(computer.received(), ["move", "button", "key"]);
+
+    // The window manager would bring it back.
+    computer.running[1].kill().unwrap();
+    until("nobody who arranges the windows", || {
+        let tree = computer.x.query_tree(window).unwrap().reply();
+        tree.unwrap().parent == computer.root
+    });
+    let away = ConfigureWindowAux::new().x(1400).y(900);
+    computer.x.configure_window(window, &away).unwrap();
+    computer
+        .x
+        .set_input_focus(InputFocus::PARENT, window, CURRENT_TIME)
+        .unwrap();
+    computer.x.sync().unwrap();
+    until("a pause", || computer.frame(0).kind == 0);
+    computer.received();
+    technician.types("a");
+    assert_eq!(computer.received(), Vec::<&str>::new());
 }
 
 #[test]

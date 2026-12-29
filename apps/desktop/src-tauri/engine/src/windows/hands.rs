@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     action::{keystrokes, together, touched, Button, Held, Key, ManualInput, Modifier, Step},
-    desktop::{Aim, Goal, Refusal, Source, Target},
+    desktop::{Aim, Goal, Rect, Refusal, Source, Target},
     share::Permit,
 };
 use std::{
@@ -79,10 +79,7 @@ impl Hands {
         }
         if let Some(fraction) = action.point() {
             let bounds = match aim.source {
-                Source::Display { id } => {
-                    let mut screens = self.screens.lock().unwrap_or_else(PoisonError::into_inner);
-                    screens.find(id)?.map(|(_, bounds)| bounds)
-                }
+                Source::Display { id } => self.monitor(id),
                 Source::Window { id, .. } => {
                     screen::frame(screen::window(id)).map(|(_, seen)| seen)
                 }
@@ -114,6 +111,13 @@ impl Hands {
         })
     }
 
+    /// Nothing when it was unplugged, or while the arrangement of the monitors changes.
+    fn monitor(&self, id: u32) -> Option<Rect> {
+        let mut screens = self.screens.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = screens.find(id).ok().flatten();
+        found.map(|(_, bounds)| bounds)
+    }
+
     /// The window that would receive the action, when it is allowed there.
     fn may_touch(&self, source: Source, point: (i32, i32), dragging: bool) -> Option<HWND> {
         let under = screen::window_at(point)?;
@@ -131,14 +135,15 @@ impl Hands {
     /// The window that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source) -> Result<HWND, Refusal> {
         let front = screen::in_front().ok_or(Refusal::Ignored)?;
-        let shared = match source {
-            Source::Display { .. } => true,
-            Source::Window { id, .. } => {
-                let window = screen::window(id);
-                front == window && screen::is_in_front(window)
+        // What is written has to be seen by who writes it.
+        let seen = match source {
+            Source::Display { id } => {
+                let monitor = self.monitor(id).ok_or(Refusal::Ignored)?;
+                screen::is_seen(front, Some(&monitor))
             }
+            Source::Window { id, .. } => front == screen::window(id) && screen::is_in_front(front),
         };
-        if !shared || screen::is_lume(front, self.owner) {
+        if !seen || screen::is_lume(front, self.owner) {
             return Err(Refusal::Ignored);
         }
         if self.is_above(front) {

@@ -59,6 +59,8 @@ fn try_all(arguments: &[String]) -> bool {
             signs_are_where_this_keyboard_has_them,
             what_was_copied_goes_both_ways,
             a_shared_window_is_only_seen_and_touched_in_front,
+            what_nobody_sees_receives_no_keys,
+            what_no_monitor_shows_of_a_window_is_not_touched,
             a_window_that_is_only_for_the_person_can_be_seen,
             dialogs_and_menus_answer_too,
             the_dock_and_the_desktop_answer_too,
@@ -653,6 +655,98 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
         let answer = mac.engine.share_frame(SESSION, 0);
         answer.is_err_and(|why| why.starts_with("Session ended"))
     });
+}
+
+/// A window that has the keyboard can be out of sight, and then neither the technician nor the person in
+/// front would know where the letters go.
+fn what_nobody_sees_receives_no_keys() {
+    let mac = Mac::start(NOBODY);
+    let board = &mac.board;
+    let settles = || {
+        thread::sleep(Duration::from_millis(300));
+        lock(&board.heard).clear();
+    };
+    let writes = |technician: &Technician, heard: &[&str]| {
+        settles();
+        technician.types("a");
+        technician.presses("k", &[Modifier::Meta]);
+        match heard {
+            [] => board.hears_nothing(),
+            heard => board.hears(heard),
+        }
+    };
+    const BOTH: [&str; 2] = ["0 a", "Meta+40 k"];
+
+    mac.share_monitor("Pantalla 1");
+    let technician = mac.control();
+    board.tell("aside 0 700 300");
+    writes(&technician, &BOTH);
+    board.tell("aside 0 -3000 300");
+    thread::sleep(Duration::from_millis(300));
+    system::describe();
+    writes(&technician, &[]);
+    // Nothing else of that program is left.
+    board.tell("hide");
+    writes(&technician, &[]);
+    // At another height, like a panel with tools, only the program knows that it has the keyboard.
+    board.tell("front");
+    board.tell("aside 3 -3000 300");
+    writes(&technician, &[]);
+    board.tell("aside 3 700 300");
+    writes(&technician, &BOTH);
+    board.tell("alone");
+    board.tell("front");
+    writes(&technician, &BOTH);
+
+    let windows = mac.engine.share_windows().unwrap();
+    let shared = windows.iter().find(|window| window.title == "Tablero");
+    let shared = shared.unwrap_or_else(|| panic!("{windows:?}")).id;
+    mac.engine.begin_share(true, SESSION, shared).unwrap();
+    let technician = mac.control();
+    writes(&technician, &BOTH);
+    board.tell("aside 0 -3000 300");
+    until("a pause", || mac.frame(0).kind == 0);
+    writes(&technician, &[]);
+    board.tell("aside 3 700 300");
+    until("the picture again", || mac.frame(0).kind == 1);
+    writes(&technician, &[]);
+    // It is still there, but the keyboard is not.
+    board.tell("front");
+    writes(&technician, &BOTH);
+    board.tell("alone");
+    board.tell(&format!("move -3000 60 {} {}", PLACE.width, PLACE.height));
+    until("a pause", || mac.frame(0).kind == 0);
+    writes(&technician, &[]);
+}
+
+/// The system leaves the pointer at the edge when it is sent out of the monitors, and there it could be
+/// over any other window.
+fn what_no_monitor_shows_of_a_window_is_not_touched() {
+    let mac = Mac::start(NOBODY);
+    let (board, edge) = (&mac.board, mac.screen.width as i32);
+    let place = Rect {
+        x: edge - 200,
+        ..PLACE
+    };
+    board.tell(&format!(
+        "move {} {} {} {}",
+        place.x, place.y, place.width, place.height
+    ));
+    let windows = mac.engine.share_windows().unwrap();
+    let shared = windows.iter().find(|window| window.title == "Tablero");
+    let shared = shared.unwrap_or_else(|| panic!("{windows:?}")).id;
+    mac.engine.begin_share(true, SESSION, shared).unwrap();
+    let technician = mac.control();
+    let area = mac.engine.shared_area().unwrap();
+    assert_eq!(area, place);
+    let (seen, hidden) = ((edge - 100, 200), (edge + 60, 200));
+    technician.clicks(area, seen);
+    board.hears(&["down", "up"]);
+    let before = system::pointer();
+    technician.clicks(area, hidden);
+    technician.does(go(area, hidden));
+    board.hears_nothing();
+    assert_eq!(system::pointer(), before);
 }
 
 /// The permissions, the passwords and whatever is another Lume: they can be shown, but not used.

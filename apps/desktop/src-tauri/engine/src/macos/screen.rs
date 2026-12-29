@@ -30,6 +30,10 @@ type Entry = CFDictionary<CFString, CFType>;
 const ORDINARY: i32 = 0;
 const DIALOG: i32 = 8;
 const MENU_BAR: i32 = 24;
+/// The highest title of a window, with its buttons.
+const TITLE: i64 = 80;
+/// What a camera takes at the top of the screen, where no window goes.
+const CAMERA: i64 = 48;
 const WINDOW_SERVER: &str = "Window Server";
 
 /// Where permissions, passwords and accounts are. Whatever begins like one of these.
@@ -99,22 +103,26 @@ fn displays() -> Vec<u32> {
     }
     found[..count as usize].to_vec()
 }
+/// Where each monitor is.
+pub(super) fn screens() -> Vec<(u32, Rect)> {
+    let place = |id| (id, rect(CGDisplayBounds(id)));
+    displays().into_iter().map(place).collect()
+}
 pub(super) fn monitors() -> Vec<Monitor> {
     let names = on_main(names).unwrap_or_default();
     let main = CGMainDisplayID();
-    displays()
-        .into_iter()
-        .map(|id| Monitor {
-            id,
-            name: names.get(&id).cloned().unwrap_or_default(),
-            bounds: rect(CGDisplayBounds(id)),
-            primary: id == main,
-        })
-        .collect()
+    let monitor = |(id, bounds)| Monitor {
+        id,
+        name: names.get(&id).cloned().unwrap_or_default(),
+        bounds,
+        primary: id == main,
+    };
+    screens().into_iter().map(monitor).collect()
 }
 /// Nothing when it was unplugged.
 pub(super) fn display(id: u32) -> Option<Rect> {
-    displays().contains(&id).then(|| rect(CGDisplayBounds(id)))
+    let screen = screens().into_iter().find(|(screen, _)| *screen == id);
+    screen.map(|(_, bounds)| bounds)
 }
 /// How many pixels something takes, which are more than its points in most Macs.
 pub(super) fn pixels(source: Source, bounds: &Rect) -> (usize, usize) {
@@ -289,7 +297,8 @@ pub(super) fn windows(owner: i32) -> Vec<OpenWindow> {
         .collect()
 }
 
-/// The program the person is using, and its first window, if it has any.
+/// The program the person is using, and the first of its windows, if it has any.
+#[derive(Debug)]
 pub(super) struct Front {
     pub pid: i32,
     pub window: Option<Row>,
@@ -299,25 +308,96 @@ impl Front {
         let window = self.window.as_ref().map_or(0, |window| window.number);
         Target(u64::from(self.pid as u32) << 32 | u64::from(window))
     }
+    /// Whether what is written in it is seen by who looks at `source`.
+    pub fn is_seen(&self, source: Source, screens: &[(u32, Rect)]) -> bool {
+        match (source, &self.window) {
+            (Source::Window { id, pid }, Some(window)) => {
+                (window.number, self.pid) == (id, pid as i32)
+                    && is_shown_in(source, &window.bounds, screens)
+            }
+            (Source::Window { .. }, None) => false,
+            (_, Some(window)) => is_shown_in(source, &window.bounds, screens),
+            // Only its menus, or the desktop, can receive it.
+            (Source::Display { id }, None) => screens.iter().any(|(screen, _)| *screen == id),
+        }
+    }
+    /// The same when the program itself says where the window that has the keyboard is. It can be a panel
+    /// that floats above the first one.
+    pub fn is_seen_at(&self, place: &Rect, source: Source, screens: &[(u32, Rect)]) -> bool {
+        let near = |one: i64, other: i64| (one - other).abs() <= 1;
+        match (source, &self.window) {
+            (Source::Window { .. }, Some(Row { bounds, .. })) => {
+                near(place.x.into(), bounds.x.into())
+                    && near(place.y.into(), bounds.y.into())
+                    && near(place.width.into(), bounds.width.into())
+                    && near(place.height.into(), bounds.height.into())
+            }
+            _ => is_shown_in(source, place, screens),
+        }
+    }
 }
-pub(super) fn in_front() -> Option<Front> {
-    let pid = program_in_front()?;
-    let screens: Vec<Rect> = displays()
-        .into_iter()
-        .map(|id| rect(CGDisplayBounds(id)))
-        .collect();
-    let rows = shown().into_iter();
-    let window = rows
-        .filter(|row| row.pid == pid && !row.transparent)
-        // The title of a window that takes the whole screen waits above it until somebody looks for it.
-        .filter(|row| screens.iter().any(|screen| screen.touches(&row.bounds)))
-        // Menus and tools float above it, and are part of what is being done in it.
-        .find(|row| matches!(row.layer, ORDINARY | DIALOG));
+/// Whether some of a place is in the monitor that is shared or, when it is a window, in any of them.
+fn is_shown_in(source: Source, place: &Rect, screens: &[(u32, Rect)]) -> bool {
+    screens.iter().any(|(screen, bounds)| {
+        let looks = match source {
+            Source::Display { id } => *screen == id,
+            Source::Window { .. } => true,
+        };
+        looks && bounds.touches(place)
+    })
+}
+/// Nothing when it cannot be known.
+pub(super) fn in_front(screens: &[(u32, Rect)]) -> Option<Front> {
+    front(program_in_front()?, shown(), screens)
+}
+/// Chooses it among everything that is shown, from front to back. A window that nobody sees can have the
+/// keyboard too, so it is never passed over in favour of the one behind.
+fn front(pid: i32, mut rows: Vec<Row>, screens: &[(u32, Rect)]) -> Option<Front> {
+    if rows.is_empty() || screens.is_empty() {
+        return None;
+    }
+    // Menus and tools float above it, and are part of what is being done in it.
+    rows.retain(|row| row.pid == pid && matches!(row.layer, ORDINARY | DIALOG));
+    let counts = |(at, row): &(usize, &Row)| {
+        !row.transparent && !is_put_away(&row.bounds, &rows[at + 1..], screens)
+    };
+    let first = rows.iter().enumerate().find(counts).map(|(at, _)| at);
+    if first.is_none() && !rows.is_empty() {
+        return None;
+    }
+    let window = first.map(|first| rows.swap_remove(first));
     Some(Front { pid, window })
 }
+/// A window that takes the whole screen keeps its title above it, out of sight, until somebody looks for
+/// it, and with the title goes the button that says that it is being captured.
+fn is_put_away(row: &Rect, behind: &[Row], screens: &[(u32, Rect)]) -> bool {
+    let right = |area: &Rect| i64::from(area.x) + i64::from(area.width);
+    let bottom = |area: &Rect| i64::from(area.y) + i64::from(area.height);
+    let near = |from: i64, to: i64, most: i64| (0..=most).contains(&(to - from));
+    let takes_one = |window: &Rect| {
+        screens.iter().any(|(_, screen)| {
+            (window.x, right(window), bottom(window)) == (screen.x, right(screen), bottom(screen))
+                && near(screen.y.into(), window.y.into(), CAMERA)
+        })
+    };
+    let is_above = |window: &Rect| {
+        row.x >= window.x
+            && right(row) <= right(window)
+            && near(bottom(row), window.y.into(), TITLE)
+            && i64::from(row.height) <= TITLE
+    };
+    let mut behind = behind.iter().map(|row| &row.bounds);
+    !screens.iter().any(|(_, screen)| screen.touches(row))
+        && behind.any(|window| takes_one(window) && is_above(window))
+}
+/// Whether it is the one the person is using, and they can see it.
 pub(super) fn is_in_front(window: &Row) -> bool {
-    let first = in_front().and_then(|front| front.window);
-    first.is_some_and(|first| first.number == window.number)
+    let (screens, pid) = (screens(), window.pid as u32);
+    let source = Source::Window {
+        id: window.number,
+        pid,
+    };
+    in_front(&screens).is_some_and(|front| front.is_seen(source, &screens))
 }
 
 /// Any function of the system that newer versions could no longer have.
@@ -353,8 +433,12 @@ fn program_in_front() -> Option<i32> {
     front.map(|front| front.processIdentifier())
 }
 
-/// The window that a click would reach, of whoever it is. Those that let clicks through do not count.
+/// The window that a click would reach, of whoever it is. Those that let clicks through do not count, and
+/// the pointer never leaves the monitors: what is aimed outside would land somewhere else.
 pub(super) fn window_at((x, y): (i32, i32)) -> Option<u32> {
+    if !screens().iter().any(|(_, screen)| screen.contains((x, y))) {
+        return None;
+    }
     // AppKit counts from the bottom of the main monitor.
     let bottom = CGDisplayBounds(CGMainDisplayID()).size.height;
     let place = CGPoint::new(x.into(), bottom - f64::from(y));
@@ -476,12 +560,6 @@ mod tests {
 
     #[test]
     fn the_button_that_says_a_window_is_captured_does_not_cover_it() {
-        let area = |x, y, width, height| Rect {
-            x,
-            y,
-            width,
-            height,
-        };
         let window = area(60, 60, 600, 400);
         assert!(is_badge(&area(68, 64, 52, 20), &window));
         assert!(is_badge(&area(66, 66, 66, 20), &window));
@@ -490,6 +568,154 @@ mod tests {
         assert!(!is_badge(&area(60, 60, 600, 32), &window));
         assert!(!is_badge(&area(66, 200, 66, 20), &window));
         assert!(!is_badge(&area(40, 66, 66, 20), &window));
+    }
+
+    fn area(x: i32, y: i32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+    const SHARED: u32 = 7;
+    const PROGRAM: i32 = 40;
+    fn window(number: u32, bounds: Rect) -> Row {
+        Row {
+            number,
+            pid: PROGRAM,
+            layer: ORDINARY,
+            bounds,
+            shown: true,
+            transparent: false,
+            title: String::new(),
+            app: String::new(),
+        }
+    }
+    /// Which window receives the keys with a window shared, and with the first monitor.
+    fn receives(rows: Vec<Row>, screens: &[Rect]) -> [Option<u32>; 2] {
+        let screens: Vec<_> = (1..).zip(screens.iter().copied()).collect();
+        let one = Source::Window {
+            id: SHARED,
+            pid: PROGRAM as u32,
+        };
+        let copy = |row: &Row| Row {
+            title: String::new(),
+            app: String::new(),
+            ..*row
+        };
+        [one, Source::Display { id: 1 }].map(|source| {
+            let front = front(PROGRAM, rows.iter().map(copy).collect(), &screens)?;
+            let number = front.window.as_ref().map_or(0, |window| window.number);
+            front.is_seen(source, &screens).then_some(number)
+        })
+    }
+
+    #[test]
+    fn what_nobody_sees_receives_no_keys() {
+        let (left, right) = (area(0, 0, 1440, 900), area(1440, 0, 1920, 1080));
+        let both = [left, right];
+        let place = area(100, 100, 600, 400);
+        let shared = || window(SHARED, place);
+        let bar = || Row {
+            layer: MENU_BAR,
+            pid: 1,
+            ..window(1, area(0, 0, 1440, 24))
+        };
+        assert_eq!(receives(vec![bar(), shared()], &both), [Some(SHARED); 2]);
+
+        // It is in front of the shared one, wherever it is.
+        for far in [
+            area(-3000, 100, 600, 400),
+            area(100, -500, 600, 400),
+            area(100, -40, 300, 30),
+        ] {
+            let alone = || vec![bar(), window(8, far)];
+            assert_eq!(receives(alone(), &both), [None; 2], "{far:?}");
+            let before = alone().into_iter().chain([shared()]).collect();
+            assert_eq!(receives(before, &both), [None; 2], "{far:?}");
+        }
+        // In the other monitor it can only be seen by who looks at it.
+        let beside = window(SHARED, area(1500, 100, 600, 400));
+        assert_eq!(receives(vec![bar(), beside], &both), [Some(SHARED), None]);
+        let across = window(SHARED, area(1400, 100, 600, 400));
+        assert_eq!(receives(vec![bar(), across], &both), [Some(SHARED); 2]);
+
+        // Without monitors, or without a list of what there is, nothing is known.
+        assert_eq!(receives(vec![bar(), shared()], &[]), [None; 2]);
+        assert_eq!(receives(Vec::new(), &both), [None; 2]);
+        // A program without windows is its menus and the desktop.
+        assert_eq!(receives(vec![bar()], &both), [None, Some(0)]);
+        // One that cannot be seen is not the same as none.
+        let glass = || Row {
+            transparent: true,
+            ..window(9, place)
+        };
+        assert_eq!(receives(vec![bar(), glass()], &both), [None; 2]);
+        assert_eq!(
+            receives(vec![bar(), glass(), shared()], &both),
+            [Some(SHARED); 2]
+        );
+    }
+
+    #[test]
+    fn a_window_that_takes_the_whole_screen_is_in_front_of_its_title() {
+        let screen = area(0, 0, 1024, 768);
+        let title = || Row {
+            transparent: true,
+            ..window(8, area(0, -44, 1024, 44))
+        };
+        let button = || window(9, area(8, -68, 52, 20));
+        let whole = || window(SHARED, screen);
+        assert_eq!(
+            receives(vec![button(), title(), whole()], &[screen]),
+            [Some(SHARED); 2]
+        );
+        // With a camera at the top.
+        let below = window(SHARED, area(0, 32, 1024, 736));
+        assert_eq!(
+            receives(vec![window(9, area(8, -36, 52, 20)), below], &[screen]),
+            [Some(SHARED); 2]
+        );
+
+        // Without a window like that behind, or anywhere else, it is one more window.
+        for rows in [
+            vec![button()],
+            vec![button(), title(), window(SHARED, area(0, 30, 1000, 700))],
+            vec![window(9, area(8, -300, 52, 20)), title(), whole()],
+            vec![window(9, area(8, -200, 400, 200)), title(), whole()],
+            vec![window(9, area(-60, -68, 52, 20)), title(), whole()],
+        ] {
+            assert_eq!(receives(rows, &[screen]), [None; 2]);
+        }
+        // Another monitor above shows it.
+        let above = area(0, -768, 1024, 768);
+        let rows = vec![button(), title(), whole()];
+        assert_eq!(receives(rows, &[screen, above]), [None; 2]);
+    }
+
+    #[test]
+    fn the_program_says_which_of_its_windows_has_the_keyboard() {
+        let screens = [(1, area(0, 0, 1440, 900)), (2, area(1440, 0, 1920, 1080))];
+        let shared = area(100, 100, 600, 400);
+        let front = Front {
+            pid: PROGRAM,
+            window: Some(window(SHARED, shared)),
+        };
+        let one = Source::Window {
+            id: SHARED,
+            pid: PROGRAM as u32,
+        };
+        let monitor = Source::Display { id: 1 };
+        assert!(front.is_seen_at(&shared, one, &screens));
+        assert!(front.is_seen_at(&shared, monitor, &screens));
+        let panel = area(200, 200, 300, 200);
+        assert!(!front.is_seen_at(&panel, one, &screens));
+        assert!(front.is_seen_at(&panel, monitor, &screens));
+        for far in [area(1500, 200, 300, 200), area(-900, 200, 300, 200)] {
+            assert!(!front.is_seen_at(&far, one, &screens));
+            assert!(!front.is_seen_at(&far, monitor, &screens));
+        }
     }
 
     #[test]

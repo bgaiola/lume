@@ -1,17 +1,20 @@
 //! What this Mac lets Lume do. The person can say yes to one thing and no to another, so each one has an
 //! answer of its own, and only a click of theirs makes the system ask.
-use crate::desktop::Refusal;
+use super::screen::{self, Front};
+use crate::desktop::{Rect, Refusal, Source};
 use objc2::available;
 use objc2_application_services::{
     kAXTrustedCheckOptionPrompt, AXError, AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
-    AXUIElement,
+    AXUIElement, AXValue, AXValueType,
 };
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
+use objc2_core_foundation::{
+    CFBoolean, CFDictionary, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize,
+};
 use objc2_core_graphics::{
     CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess, CGRequestPostEventAccess,
     CGRequestScreenCaptureAccess,
 };
-use std::ptr::NonNull;
+use std::{ffi::c_void, ptr::NonNull};
 
 /// How long a program can take to say what is in one of its windows.
 const PATIENCE: f32 = 0.15;
@@ -100,17 +103,44 @@ fn is_password(element: &AXUIElement) -> bool {
     })
 }
 
+fn place_of(window: &AXUIElement) -> Option<Rect> {
+    let (mut start, mut size) = (CGPoint::ZERO, CGSize::ZERO);
+    let read = |what, kind, into: *mut c_void| {
+        let value = ask(window, what).ok()?;
+        let value = value.downcast_ref::<AXValue>()?;
+        // SAFETY: each kind goes with the type of its place.
+        unsafe { value.value(kind, NonNull::new(into)?) }.then_some(())
+    };
+    read("AXPosition", AXValueType::CGPoint, (&raw mut start).cast())?;
+    read("AXSize", AXValueType::CGSize, (&raw mut size).cast())?;
+    Some(screen::rect(CGRect::new(start, size)))
+}
+
 /// Whether the keys can go to the program in front. The keyboard can belong to a panel that is above it,
-/// and what is written in the box of a password belongs to the person.
-pub(super) fn may_type(program: i32) -> Result<(), Refusal> {
-    if let Ok(front) = ask(&everything(), "AXFocusedApplication") {
-        let pid = front.downcast_ref::<AXUIElement>().and_then(process_of);
-        if pid.is_some_and(|pid| pid != program) {
+/// of another program or of the same one, and what is written in the box of a password belongs to the
+/// person.
+pub(super) fn may_type(
+    front: &Front,
+    source: Source,
+    screens: &[(u32, Rect)],
+) -> Result<(), Refusal> {
+    if let Ok(focused) = ask(&everything(), "AXFocusedApplication") {
+        let pid = focused.downcast_ref::<AXUIElement>().and_then(process_of);
+        if pid.is_some_and(|pid| pid != front.pid) {
             return Err(Refusal::Ignored);
         }
     }
     // SAFETY: only makes something to ask with.
-    let program = unsafe { AXUIElement::new_application(program) };
+    let program = unsafe { AXUIElement::new_application(front.pid) };
+    let window = match ask(&program, "AXFocusedWindow") {
+        // It would take as long to answer the rest.
+        Err(AXError::CannotComplete) => return Ok(()),
+        window => window.ok().and_then(|window| window.downcast().ok()),
+    };
+    let place = window.and_then(|window: CFRetained<AXUIElement>| place_of(&window));
+    if place.is_some_and(|place| !front.is_seen_at(&place, source, screens)) {
+        return Err(Refusal::Ignored);
+    }
     let focused = ask(&program, "AXFocusedUIElement");
     judge(focused.map(|focused| focused.downcast::<AXUIElement>().ok()))
 }

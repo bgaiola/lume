@@ -128,6 +128,25 @@ define_class!(
     }
 );
 
+define_class!(
+    // SAFETY: NSWindow lets others decide these two things, and there is no `Drop`.
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    /// Without a title it could not have the keyboard, and the system would keep it in sight.
+    struct Aside;
+
+    impl Aside {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_have_the_keyboard(&self) -> bool {
+            true
+        }
+        #[unsafe(method(constrainFrameRect:toScreen:))]
+        fn stay(&self, place: NSRect, _: Option<&NSScreen>) -> NSRect {
+            place
+        }
+    }
+);
+
 /// What the canvas shows: a colour, and letters on it when it is not the page 0.
 struct Look {
     colour: Cell<u32>,
@@ -138,6 +157,8 @@ struct Parts {
     canvas: Retained<Canvas>,
     text: Retained<NSTextView>,
     secret: Retained<NSSecureTextField>,
+    /// Another window of the same program.
+    aside: OnceCell<Retained<Aside>>,
 }
 thread_local! {
     static PARTS: OnceCell<Parts> = const { OnceCell::new() };
@@ -157,6 +178,29 @@ fn turn(main: MainThreadMarker, from: NSRect) -> NSRect {
         .height;
     let y = high - from.origin.y - from.size.height;
     area(from.origin.x, y, from.size.width, from.size.height)
+}
+
+fn canvas(main: MainThreadMarker) -> Retained<Canvas> {
+    let canvas = Canvas::alloc(main).set_ivars(Look {
+        colour: Cell::new(RED),
+        page: Cell::new(0),
+    });
+    // SAFETY: how every view begins.
+    unsafe { msg_send![super(canvas), initWithFrame: NSRect::ZERO] }
+}
+fn aside(main: MainThreadMarker) -> Retained<Aside> {
+    let (style, kind) = (NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered);
+    let window = Aside::alloc(main).set_ivars(());
+    // SAFETY: how every window begins. It is not freed when it is closed, because its owner keeps it.
+    let window: Retained<Aside> = unsafe {
+        msg_send![super(window), initWithContentRect: NSRect::ZERO, styleMask: style, backing: kind, defer: false]
+    };
+    // SAFETY: see above.
+    unsafe { window.setReleasedWhenClosed(false) };
+    let canvas = canvas(main);
+    window.setContentView(Some(&canvas));
+    window.makeFirstResponder(Some(&canvas));
+    window
 }
 
 /// Opens the window, once in each program, and says where its inside is.
@@ -186,12 +230,7 @@ pub fn open(main: MainThreadMarker, title: &str, place: Rect, hear: fn(&str)) ->
     };
     window.setTitle(&NSString::from_str(title));
     window.setFrame_display(turn(main, place), true);
-    let canvas = Canvas::alloc(main).set_ivars(Look {
-        colour: Cell::new(RED),
-        page: Cell::new(0),
-    });
-    // SAFETY: how every view begins.
-    let canvas: Retained<Canvas> = unsafe { msg_send![super(canvas), initWithFrame: NSRect::ZERO] };
+    let canvas = canvas(main);
     window.setContentView(Some(&canvas));
     let NSSize { width, .. } = canvas.bounds().size;
     let half = width / 2.0;
@@ -223,6 +262,7 @@ pub fn open(main: MainThreadMarker, title: &str, place: Rect, hear: fn(&str)) ->
             canvas,
             text,
             secret,
+            aside: OnceCell::new(),
         });
     });
     Rect {
@@ -366,6 +406,20 @@ fn obey(main: MainThreadMarker, parts: &Parts, order: &str) {
                 true,
             );
         }
+        // Another window at some height, that takes the keyboard.
+        "aside" => {
+            let place: Vec<i32> = detail
+                .split(' ')
+                .map(|part| part.parse().unwrap())
+                .collect();
+            let aside = parts.aside.get_or_init(|| aside(main));
+            aside.setLevel(place[0] as isize);
+            let place = area(place[1].into(), place[2].into(), 200.0, 100.0);
+            aside.setFrame_display(turn(main, place), true);
+            aside.makeKeyAndOrderFront(None);
+        }
+        "alone" => parts.aside.get().unwrap().orderOut(None),
+        "conceal" => NSApplication::sharedApplication(main).hide(None),
         "ask" => {
             let alert = NSAlert::new(main);
             alert.setMessageText(&NSString::from_str("¿Guardar los cambios?"));

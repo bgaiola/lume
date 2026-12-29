@@ -159,22 +159,14 @@ impl Hands {
 
     /// The program that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source) -> Result<Front, Refusal> {
-        let front = screen::in_front().ok_or(Refusal::Ignored)?;
-        let window = front.window.as_ref();
-        let shared = match source {
-            Source::Display { id } => {
-                let seen = screen::display(id);
-                let beside =
-                    |window: &screen::Row| seen.is_none_or(|seen| !window.bounds.touches(&seen));
-                // What is written has to be seen by who writes it.
-                !window.is_some_and(beside)
-            }
-            Source::Window { id, .. } => window.is_some_and(|window| window.number == id),
-        };
-        if !shared || !screen::may_be_used(front.pid, self.owner) {
+        let screens = screen::screens();
+        // What is written has to be seen by who writes it.
+        let front = screen::in_front(&screens).filter(|front| front.is_seen(source, &screens));
+        let front = front.ok_or(Refusal::Ignored)?;
+        if !screen::may_be_used(front.pid, self.owner) {
             return Err(Refusal::Ignored);
         }
-        access::may_type(front.pid)?;
+        access::may_type(&front, source, &screens)?;
         Ok(front)
     }
 

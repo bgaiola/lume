@@ -23,7 +23,8 @@ use windows::{
         Graphics::{
             Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS},
             Gdi::{
-                EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+                EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromRect, HDC,
+                HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONULL,
             },
         },
         Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
@@ -274,19 +275,39 @@ fn is_cloaked(window: HWND) -> bool {
     };
     known.is_ok() && cloaked != 0
 }
+/// Not minimised, nor hidden, nor in another desktop.
 fn is_shown(window: HWND) -> bool {
     // SAFETY: only questions.
     let open = unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() };
     open && !is_cloaked(window)
 }
-/// The window the person is using. There is none for an instant when it changes.
+/// Whether some of a window can be seen in a monitor. Without one, in any of them.
+pub(super) fn is_seen(window: HWND, monitor: Option<&Rect>) -> bool {
+    let place = frame(window).filter(|_| is_shown(window));
+    place.is_some_and(|(_, seen)| match monitor {
+        Some(monitor) => seen.touches(monitor),
+        None => {
+            let area = RECT {
+                left: seen.x,
+                top: seen.y,
+                right: seen.x.saturating_add_unsigned(seen.width),
+                bottom: seen.y.saturating_add_unsigned(seen.height),
+            };
+            // SAFETY: only a question.
+            !unsafe { MonitorFromRect(&area, MONITOR_DEFAULTTONULL) }.is_invalid()
+        }
+    })
+}
+/// The window the person is using, which can be one that nobody sees. There is none for an instant when it
+/// changes.
 pub(super) fn in_front() -> Option<HWND> {
     // SAFETY: only a question.
     let window = unsafe { GetForegroundWindow() };
     (!window.is_invalid()).then_some(window)
 }
+/// Whether it is that one, and they can see it.
 pub(super) fn is_in_front(window: HWND) -> bool {
-    in_front() == Some(window) && is_shown(window)
+    in_front() == Some(window) && is_seen(window, None)
 }
 /// Everything the window takes, and what is seen of it. Around there is an edge that nobody sees.
 pub(super) fn frame(window: HWND) -> Option<(Rect, Rect)> {
@@ -309,11 +330,18 @@ pub(super) fn frame(window: HWND) -> Option<(Rect, Rect)> {
     Some((all, if inside { seen } else { all }))
 }
 
-/// The window under a point, with everything around it.
+/// The window under a point. The pointer never leaves the monitors: what is aimed outside would land
+/// somewhere else.
 pub(super) fn window_at((x, y): (i32, i32)) -> Option<HWND> {
-    // SAFETY: only a question.
-    let window = unsafe { WindowFromPoint(POINT { x, y }) };
-    (!window.is_invalid()).then_some(window)
+    let point = POINT { x, y };
+    // SAFETY: only questions.
+    let (monitor, window) = unsafe {
+        (
+            MonitorFromPoint(point, MONITOR_DEFAULTTONULL),
+            WindowFromPoint(point),
+        )
+    };
+    (!monitor.is_invalid() && !window.is_invalid()).then_some(window)
 }
 pub(super) fn root(window: HWND) -> HWND {
     // SAFETY: only a question.

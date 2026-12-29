@@ -116,7 +116,7 @@ impl Eye {
         if !self.link.exists(id) || self.link.pid(id) != pid {
             return Err(Lost::Ended("Window closed".into()));
         }
-        if self.link.is_minimised(id) || !self.link.in_front(id) {
+        if !self.link.in_front(id) {
             return Ok(false);
         }
         let Some((bounds, shadow)) = self.link.bounds(id) else {

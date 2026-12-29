@@ -182,13 +182,14 @@ impl Hands {
     /// The window that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source) -> Option<Target> {
         let focused = self.link.focused()?;
-        let shared = match source {
-            Source::Display { .. } => true,
+        // What is written has to be seen by who writes it.
+        let seen = match source {
+            Source::Display { id } => self.link.is_written_in(focused, id),
             Source::Window { id, .. } => {
                 self.link.in_front(id) && self.link.top(id) == Some(focused)
             }
         };
-        (shared && !self.link.is_lume(focused)).then_some(target(focused))
+        (seen && !self.link.is_lume(focused)).then_some(target(focused))
     }
 
     fn write(&self, aim: Aim, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {

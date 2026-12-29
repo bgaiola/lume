@@ -746,6 +746,99 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
     });
 }
 
+/// Leaves a window in front wherever it is told, also where nobody sees it.
+fn move_to(window: HWND, x: i32, y: i32) {
+    let how = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    // SAFETY: a window of this program.
+    unsafe { SetWindowPos(window, None, x, y, 0, 0, how) }.unwrap();
+    bring(window);
+}
+
+/// A window that has the keyboard can be out of sight, and then neither the technician nor the person in
+/// front would know where the letters go.
+#[test]
+fn what_nobody_sees_receives_no_keys() {
+    let computer = Computer::start(NOBODY);
+    let board = &computer.board;
+    let window = board.window();
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    let writes = |expected: &[&str]| {
+        board.received();
+        technician.types("a");
+        technician.presses("s", &[Modifier::Control]);
+        assert_eq!(board.received(), expected);
+    };
+    let letter = "E7";
+    writes(&[letter, "Control+53"]);
+    move_to(window, -5_000, 40);
+    writes(&[]);
+    move_to(window, 60, computer.screen.height as i32 + 200);
+    writes(&[]);
+    move_to(window, 60, 40);
+    writes(&[letter, "Control+53"]);
+    // SAFETY: a window of this program.
+    unsafe {
+        let _ = ShowWindow(window, SW_SHOWMINIMIZED);
+        let in_front = GetForegroundWindow() == window;
+        println!("A window that is minimised like this is in front: {in_front}");
+        assert!(IsIconic(window).as_bool());
+        writes(&[]);
+        let _ = ShowWindow(window, SW_RESTORE);
+    }
+    bring(window);
+
+    let shared = window.0 as usize as u32;
+    computer.engine.begin_share(true, SESSION, shared).unwrap();
+    let technician = computer.control();
+    let writes = |expected: &[&str]| {
+        board.received();
+        technician.presses("s", &[Modifier::Control]);
+        assert_eq!(board.received(), expected);
+    };
+    writes(&["Control+53"]);
+    move_to(window, -5_000, 40);
+    until("a pause", || computer.frame(0).kind == 0);
+    writes(&[]);
+}
+
+/// The system leaves the pointer at the edge when it is sent out of the monitors, and there it could be
+/// over any other window.
+#[test]
+fn what_no_monitor_shows_of_a_window_is_not_touched() {
+    let computer = Computer::start(NOBODY);
+    let board = &computer.board;
+    let edge = computer.screen.width as i32;
+    let at_the_edge = Rect {
+        x: edge - 80,
+        y: 40,
+        width: 80,
+        height: 400,
+    };
+    let other = Board::open("Otra", at_the_edge);
+    // SAFETY: a window of this program.
+    unsafe {
+        let how = SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE;
+        SetWindowPos(other.window(), Some(HWND_TOPMOST), 0, 0, 0, 0, how).unwrap();
+    }
+    // It comes to the front by itself, and takes a moment.
+    board.received();
+    move_to(board.window(), edge - 200, 40);
+    let shared = board.window().0 as usize as u32;
+    computer.engine.begin_share(true, SESSION, shared).unwrap();
+    let technician = computer.control();
+    let area = computer.engine.shared_area().unwrap();
+    let (seen, hidden) = (board.place(60, 60), board.place(300, 60));
+    assert!(hidden.0 > edge);
+    technician.does(click(area, seen));
+    assert_eq!(board.received(), ["down", "up"]);
+    let before = pointer();
+    technician.does(click(area, hidden));
+    technician.does(go(area, hidden));
+    assert_eq!(board.received(), [""; 0]);
+    assert_eq!(pointer(), before);
+}
+
 struct OtherDesktop {
     own: HDESK,
     other: HDESK,
