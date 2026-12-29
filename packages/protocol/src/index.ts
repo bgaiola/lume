@@ -5,3 +5,5 @@ export * from './organizations';
 export * from './sessions';
 export * from './signaling';
 export * from './assistance';
+export * from './files';
+export * from './connect';

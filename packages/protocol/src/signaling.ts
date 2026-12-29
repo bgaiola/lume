@@ -5,9 +5,10 @@ import { cuidSchema, sessionCodeSchema } from './common';
 /**
  * Wire-level contracts for the Socket.io signaling service.
  *
- * Block 3 implements the signaling service. The schemas live here so both
- * the server (services/signaling) and the browser SDK (packages/webrtc)
- * can validate every payload against the same source of truth.
+ * The schemas live here so both the server (services/signaling) and the
+ * browser SDK (packages/webrtc) validate every payload against the same source
+ * of truth. Installed applications carry an older copy: new events are ignored
+ * by them, and new fields have to be optional.
  */
 
 /* -------------------------------------------------------------------------- */
@@ -25,6 +26,13 @@ export const signalingAuthSchema = z.object({
   role: signalingRoleSchema,
   token: z.string().min(10),
   sessionCode: sessionCodeSchema,
+  /**
+   * Random name of this running copy of the SDK. It stays the same while a
+   * page reconnects and changes when it is reloaded, which tells the other end
+   * whether the existing peer connection is still worth keeping. Applications
+   * from before it existed do not send it, and cannot resume.
+   */
+  instance: z.string().min(8).max(64).optional(),
 });
 export type SignalingAuth = z.infer<typeof signalingAuthSchema>;
 
@@ -36,6 +44,8 @@ export const peerJoinedEventSchema = z.object({
   role: signalingRoleSchema,
   socketId: z.string(),
   sessionId: cuidSchema,
+  /** The other end's running copy. Absent when it is an older application. */
+  instance: z.string().optional(),
 });
 export type PeerJoinedEvent = z.infer<typeof peerJoinedEventSchema>;
 
@@ -45,8 +55,35 @@ export const peerLeftEventSchema = z.object({
 });
 export type PeerLeftEvent = z.infer<typeof peerLeftEventSchema>;
 
+/**
+ * The other end lost its connection to the service. Its seat is kept for
+ * `graceSeconds`. The picture may well keep moving: media does not pass
+ * through here.
+ */
+export const peerAwayEventSchema = z.object({
+  role: signalingRoleSchema,
+  socketId: z.string(),
+  graceSeconds: z.number().int().positive(),
+});
+export type PeerAwayEvent = z.infer<typeof peerAwayEventSchema>;
+
+/** The session is over for everyone in it. */
+export const sessionEndedEventSchema = z.object({
+  reason: z.enum(['technician', 'expired']),
+});
+export type SessionEndedEvent = z.infer<typeof sessionEndedEventSchema>;
+
 export const signalingErrorEventSchema = z.object({
-  code: z.enum(['INVALID_TOKEN', 'INVALID_SESSION', 'SESSION_FULL', 'PEER_NOT_FOUND', 'INTERNAL']),
+  code: z.enum([
+    'INVALID_TOKEN',
+    'INVALID_SESSION',
+    'SESSION_FULL',
+    'SESSION_ENDED',
+    'REPLACED',
+    'PEER_NOT_FOUND',
+    'MALFORMED',
+    'INTERNAL',
+  ]),
   message: z.string(),
 });
 export type SignalingErrorEvent = z.infer<typeof signalingErrorEventSchema>;
@@ -65,6 +102,8 @@ export const sdpMessageSchema = z.object({
   to: z.string(),
   from: z.string(),
   description: sdpDescriptionSchema,
+  /** Pairs an answer with its offer, so a late answer to a dropped offer is ignored. */
+  negotiation: z.string().max(64).optional(),
 });
 export type SdpMessage = z.infer<typeof sdpMessageSchema>;
 
@@ -84,42 +123,18 @@ export const iceCandidateMessageSchema = z.object({
 export type IceCandidateMessage = z.infer<typeof iceCandidateMessageSchema>;
 
 /* -------------------------------------------------------------------------- */
-/*  Control channel (mouse, keyboard) — wire stubs for Block 3                 */
-/* -------------------------------------------------------------------------- */
-
-export const controlEventSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('cursor-move'),
-    x: z.number(),
-    y: z.number(),
-    timestamp: z.number().int(),
-  }),
-  z.object({
-    kind: z.literal('cursor-click'),
-    x: z.number(),
-    y: z.number(),
-    button: z.enum(['left', 'middle', 'right']),
-    timestamp: z.number().int(),
-  }),
-  z.object({
-    kind: z.literal('key'),
-    code: z.string(),
-    pressed: z.boolean(),
-    timestamp: z.number().int(),
-  }),
-]);
-export type ControlEvent = z.infer<typeof controlEventSchema>;
-
-/* -------------------------------------------------------------------------- */
 /*  Event name catalog                                                         */
 /* -------------------------------------------------------------------------- */
 
 export const SIGNALING_EVENTS = {
   peerJoined: 'peer:joined',
   peerLeft: 'peer:left',
+  peerAway: 'peer:away',
+  sessionEnded: 'session:ended',
+  /** Sent by whoever leaves on purpose, so the other end is told at once. */
+  leave: 'session:leave',
   sdp: 'webrtc:sdp',
   ice: 'webrtc:ice',
-  control: 'control:event',
   error: 'lume:error',
 } as const;
 export type SignalingEventName = (typeof SIGNALING_EVENTS)[keyof typeof SIGNALING_EVENTS];

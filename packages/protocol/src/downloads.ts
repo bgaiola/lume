@@ -32,3 +32,9 @@ export const desktopNotifyResponseSchema = z.object({
   ok: z.literal(true),
 });
 export type DesktopNotifyResponse = z.infer<typeof desktopNotifyResponseSchema>;
+
+/** Current version for each system, so an installed app can say a newer one exists. */
+export const desktopVersionsResponseSchema = z.object({
+  versions: z.partialRecord(desktopPlatformSchema, z.string()),
+});
+export type DesktopVersionsResponse = z.infer<typeof desktopVersionsResponseSchema>;

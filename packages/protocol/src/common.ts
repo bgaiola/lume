@@ -48,3 +48,10 @@ export type ApiError = z.infer<typeof apiErrorSchema>;
 /** Subscription plan. Mirrors the Prisma enum, kept in sync manually. */
 export const planSchema = z.enum(['FREE', 'PRO', 'TEAM', 'ENTERPRISE']);
 export type Plan = z.infer<typeof planSchema>;
+
+/**
+ * What a person may do inside their company. Owners and administrators manage
+ * people, integrations and everybody's sessions; technicians, their own.
+ */
+export const organizationRoleSchema = z.enum(['OWNER', 'ADMIN', 'TECHNICIAN']);
+export type OrganizationRole = z.infer<typeof organizationRoleSchema>;

@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
-import { cuidSchema, isoDateStringSchema, planSchema, slugSchema } from './common';
+import {
+  cuidSchema,
+  emailSchema,
+  isoDateStringSchema,
+  organizationRoleSchema,
+  planSchema,
+  slugSchema,
+} from './common';
 
 export const organizationSchema = z.object({
   id: cuidSchema,
@@ -22,3 +29,76 @@ export const updateOrganizationRequestSchema = z.object({
   slug: slugSchema.optional(),
 });
 export type UpdateOrganizationRequest = z.infer<typeof updateOrganizationRequestSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*  People                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export const memberSchema = z.object({
+  id: cuidSchema,
+  email: emailSchema,
+  name: z.string().nullable(),
+  role: organizationRoleSchema,
+  createdAt: isoDateStringSchema,
+  lastSeenAt: isoDateStringSchema.nullable(),
+});
+export type Member = z.infer<typeof memberSchema>;
+export const membersResponseSchema = z.object({ members: z.array(memberSchema) });
+export type MembersResponse = z.infer<typeof membersResponseSchema>;
+
+export const updateMemberRequestSchema = z.object({ role: organizationRoleSchema });
+export type UpdateMemberRequest = z.infer<typeof updateMemberRequestSchema>;
+
+export const invitationSchema = z.object({
+  id: cuidSchema,
+  email: emailSchema,
+  role: organizationRoleSchema,
+  invitedBy: z.string(),
+  createdAt: isoDateStringSchema,
+  expiresAt: isoDateStringSchema,
+});
+export type Invitation = z.infer<typeof invitationSchema>;
+export const invitationsResponseSchema = z.object({ invitations: z.array(invitationSchema) });
+export type InvitationsResponse = z.infer<typeof invitationsResponseSchema>;
+
+export const createInvitationRequestSchema = z.object({
+  email: emailSchema,
+  /** The owner is whoever created the company. Nobody is invited as one. */
+  role: z.enum(['ADMIN', 'TECHNICIAN']).default('TECHNICIAN'),
+});
+export type CreateInvitationRequest = z.infer<typeof createInvitationRequestSchema>;
+
+/** What the page behind an invitation link shows before accepting. */
+export const invitationPreviewSchema = z.object({
+  organizationName: z.string(),
+  invitedBy: z.string(),
+  email: emailSchema,
+  role: organizationRoleSchema,
+});
+export type InvitationPreview = z.infer<typeof invitationPreviewSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*  Keys for other programs                                                    */
+/* -------------------------------------------------------------------------- */
+
+export const apiKeySchema = z.object({
+  id: cuidSchema,
+  name: z.string(),
+  /** First characters, enough to tell two keys apart. */
+  prefix: z.string(),
+  createdBy: z.string(),
+  createdAt: isoDateStringSchema,
+  lastUsedAt: isoDateStringSchema.nullable(),
+});
+export type ApiKey = z.infer<typeof apiKeySchema>;
+export const apiKeysResponseSchema = z.object({ apiKeys: z.array(apiKeySchema) });
+export type ApiKeysResponse = z.infer<typeof apiKeysResponseSchema>;
+
+export const createApiKeyRequestSchema = z.object({ name: z.string().trim().min(1).max(60) });
+export type CreateApiKeyRequest = z.infer<typeof createApiKeyRequestSchema>;
+export const createApiKeyResponseSchema = z.object({
+  apiKey: apiKeySchema,
+  /** Shown once. Only its fingerprint is stored. */
+  secret: z.string(),
+});
+export type CreateApiKeyResponse = z.infer<typeof createApiKeyResponseSchema>;
