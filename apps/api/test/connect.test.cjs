@@ -195,8 +195,8 @@ test('a program ends a session and signaling is told', async () => {
       schema: connectSessionResponseSchema,
     });
   const ended = await end();
-  assert.equal(ended.session.status, 'ENDED');
-  assert.equal(ended.session.durationSeconds, null, 'nobody ever joined');
+  assert.equal(ended.session.status, 'CANCELLED', 'nobody ever joined');
+  assert.equal(ended.session.durationSeconds, null);
   assert.deepEqual(
     api.signaling.ends(session.id).map(({ reason }) => reason),
     ['technician'],

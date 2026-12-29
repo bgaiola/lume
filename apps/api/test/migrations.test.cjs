@@ -50,9 +50,11 @@ test('existing data survives the new migrations, and the old version keeps writi
     ('b-twin-1', 'twin1@example.invalid', '2026-06-03', now(), 'org-b'),
     ('alone', 'alone@example.invalid', '2026-05-01', now(), NULL)`;
   await db.$executeRaw`INSERT INTO "Session"
-    ("id", "code", "status", "hostUserId", "organizationId", "clientName", "expiresAt", "updatedAt") VALUES
-    ('s-1', 'AAAAA', 'ENDED', 'alone', NULL, 'Cliente de antes', now(), now()),
-    ('s-2', 'BBBBB', 'ACTIVE', 'z-first', 'org-a', NULL, now() + interval '1 hour', now())`;
+    ("id", "code", "status", "hostUserId", "organizationId", "clientName", "startedAt", "expiresAt", "updatedAt") VALUES
+    ('s-1', 'AAAAA', 'ENDED', 'alone', NULL, 'Cliente de antes', now(), now(), now()),
+    ('s-2', 'BBBBB', 'ACTIVE', 'z-first', 'org-a', NULL, now(), now() + interval '1 hour', now()),
+    ('s-0', 'DDDDD', 'ENDED', 'alone', NULL, NULL, NULL, now(), now()),
+    ('s-9', 'EEEEE', 'PENDING', 'alone', NULL, NULL, NULL, now(), now())`;
 
   await prisma(database.url, 'migrate', 'deploy');
 
@@ -76,7 +78,7 @@ test('existing data survives the new migrations, and the old version keeps writi
   const sessions = await db.session.findMany({ orderBy: { id: 'asc' } });
   assert.deepEqual(
     sessions.map(({ hostUserId }) => hostUserId),
-    [alone, first],
+    [alone, alone, first, alone],
   );
   assert.deepEqual(
     sessions.map(({ id, code, clientName, status, source, outcome, rating, hostName }) => [
@@ -90,8 +92,10 @@ test('existing data survives the new migrations, and the old version keeps writi
       hostName,
     ]),
     [
+      ['s-0', 'DDDDD', null, 'CANCELLED', 'PANEL', null, null, null],
       ['s-1', 'AAAAA', 'Cliente de antes', 'ENDED', 'PANEL', null, null, null],
       ['s-2', 'BBBBB', null, 'ACTIVE', 'PANEL', null, null, null],
+      ['s-9', 'EEEEE', null, 'PENDING', 'PANEL', null, null, null],
     ],
   );
 

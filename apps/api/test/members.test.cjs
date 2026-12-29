@@ -193,7 +193,7 @@ test('somebody removed is out at once, and their sessions stay with the company'
     });
   const kept = await detail(owner);
   assert.equal(kept.session.hostUserId, technician.user.id);
-  assert.equal(kept.session.status, 'ENDED', 'nobody works for a company they have left');
+  assert.equal(kept.session.status, 'CANCELLED', 'nobody works for a company they have left');
   assert.deepEqual(
     api.signaling.ends(session.id).map(({ reason }) => reason),
     ['technician'],

@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
 const { after, before, beforeEach, test } = require('node:test');
-const { sessionSchema } = require('@lume/protocol');
+const {
+  listSessionsResponseSchema,
+  sessionSchema,
+  sessionStatsResponseSchema,
+} = require('@lume/protocol');
 const { z } = require('zod');
 
 const { eventually, startApi } = require('./support/api.cjs');
@@ -60,6 +64,50 @@ test('ending a session tells signaling at once', async () => {
   assert.equal((await endings(session.id)).length, 1);
 });
 
+test('a code that nobody used is not a session that happened', async () => {
+  const host = await api.signIn();
+  const open = async () => (await api.openSession(host)).session.id;
+  const [ended, empty, expired] = [await open(), await open(), await open()];
+
+  assert.equal((await end(host, ended)).body.session.status, 'CANCELLED');
+  await roomEmptied(empty);
+  await api.prisma.session.update({ where: { id: expired }, data: { expiresAt: new Date() } });
+  await sweeper.runOnce();
+  for (const id of [ended, empty, expired]) {
+    const { status, startedAt, endedAt } = await stored(id);
+    assert.deepEqual([status, startedAt], ['CANCELLED', null]);
+    assert.ok(endedAt);
+    assert.equal((await endings(id)).length, 1);
+  }
+
+  // Signaling is told of these ends as well, however late it hears of them.
+  api.signaling.mode = 'broken';
+  const untold = await open();
+  await end(host, untold);
+  assert.equal((await stored(untold)).endUntold, true);
+  api.signaling.mode = 'up';
+  await sweeper.runOnce();
+  assert.equal((await stored(untold)).endUntold, false);
+
+  const { session } = await api.openSession(host);
+  await api.join(session.code);
+  assert.equal((await end(host, session.id)).body.session.status, 'ENDED');
+  const list = async (status) => {
+    const { sessions } = await api.get(`/sessions?status=${status}`, {
+      token: host.token,
+      schema: listSessionsResponseSchema,
+    });
+    return sessions.map(({ id }) => id);
+  };
+  assert.deepEqual(await list('ENDED'), [session.id]);
+  assert.deepEqual((await list('CANCELLED')).sort(), [ended, empty, expired, untold].sort());
+  const figures = await api.get('/sessions/stats', {
+    token: host.token,
+    schema: sessionStatsResponseSchema,
+  });
+  assert.equal(figures.sessions, 1);
+});
+
 test('the host, or whoever runs the company, can end it', async () => {
   const owner = await api.company();
   const [admin, host, colleague] = [
@@ -77,7 +125,7 @@ test('the host, or whoever runs the company, can end it', async () => {
   for (const person of [host, admin, owner]) {
     const session = await open();
     await end(person, session);
-    assert.equal((await stored(session)).status, 'ENDED');
+    assert.equal((await stored(session)).status, 'CANCELLED');
   }
 });
 
@@ -90,7 +138,7 @@ test('signaling being down is not a reason to keep a session open', async () => 
     await end(host, session.id);
     const took = Date.now() - started;
     assert.ok(took < 2_800, `${mode}: the technician waited ${took} ms`);
-    assert.equal((await stored(session.id)).status, 'ENDED');
+    assert.ok((await stored(session.id)).endedAt);
     assert.equal(api.signaling.ends(session.id).length, 2, `${mode}: it is tried twice`);
   }
 });
@@ -180,9 +228,12 @@ test('the sweep ends what ran out of time, when it ran out', async () => {
     data: { expiresAt: anHourAgo },
   });
   assert.equal(await sweeper.runOnce(), 2);
-  for (const { id } of [waiting, live]) {
+  for (const [{ id }, last] of [
+    [waiting, 'CANCELLED'],
+    [live, 'ENDED'],
+  ]) {
     const { status, endedAt } = await stored(id);
-    assert.deepEqual([status, endedAt], ['ENDED', anHourAgo]);
+    assert.deepEqual([status, endedAt], [last, anHourAgo]);
     const [event] = await endings(id);
     assert.deepEqual([event.actor, event.detail], ['SYSTEM', { reason: 'expired' }]);
     assert.deepEqual(
@@ -247,5 +298,5 @@ test('the sweep starts with the API', async (t) => {
   });
   const second = await startApi({ database: api.database });
   t.after(() => second.stop());
-  await eventually(async () => (await stored(session.id)).status === 'ENDED');
+  await eventually(async () => (await stored(session.id)).status === 'CANCELLED');
 });

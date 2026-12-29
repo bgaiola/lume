@@ -251,7 +251,7 @@ test('once they have been in the company, their links go when they do', async ()
     await api.patch(`/sessions/${id}`, { token, body: { notes: 'x' }, status: 401 });
     await api.post(`/sessions/${id}/host-token`, { token, status: 401 });
   }
-  assert.equal((await detail(company.token, open.session.id)).session.status, 'ENDED');
+  assert.equal((await detail(company.token, open.session.id)).session.status, 'CANCELLED');
 
   // What another company asked of her has nothing to do with it.
   const still = await detail(passOf(outside), outside.session.id);
@@ -346,6 +346,7 @@ test('whoever erases their account leaves its sessions there, without any name',
   const ask = () =>
     api.openFrom(company, { technician: { email: person.email, name: 'Rosa Díaz' } });
   const [over, open] = [await ask(), await ask()];
+  await api.join(over.session.code);
   await api.post(`/sessions/${over.session.id}/end`, { token: passOf(over), schema: null });
   await api.join(open.session.code);
   api.signaling.calls.length = 0;

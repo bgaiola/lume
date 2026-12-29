@@ -192,6 +192,7 @@ export class SessionHistoryService {
         round(avg(s."rating"), 1)::float8 AS "averageRating"
       FROM "Session" AS s
       WHERE (${join(visibleTo(user).map(inScope), ' OR ')})
+        AND s."startedAt" IS NOT NULL
         AND s."createdAt" > now() AT TIME ZONE 'UTC' - interval '30 days'`;
     return figures;
   }

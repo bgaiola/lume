@@ -55,6 +55,8 @@ The technician does not need an account. If there is none with that email it is 
 | `POST /v1/connect/sessions/:id/technician-link` | another link for the technician, if the first one expired                                        |
 | `POST /v1/connect/sessions/:id/end`             | ends it for both                                                                                 |
 
+`status` is `PENDING` while the customer has not entered, `ACTIVE` from then on, `ENDED` when it is over and `CANCELLED` when it ended without anybody having used its code.
+
 There are no calls back. Ask for the session when its page is opened, or every minute while it is active.
 
 If the technician belongs to the company, they or whoever runs it can hand the open session over to a colleague in Lume. From then on `technicianName` is the colleague's, the first link stops working and asking for another one answers 409: the colleague goes on from their own panel.

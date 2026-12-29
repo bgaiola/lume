@@ -94,7 +94,7 @@ test('anybody leaves their company when they want, and stays signed in', async (
     await detail(person, session.id, { status: 404 });
     const kept = await detail(owner, session.id);
     assert.equal(kept.session.hostUserId, person.user.id);
-    assert.equal(kept.session.status, 'ENDED');
+    assert.equal(kept.session.status, 'CANCELLED');
     assert.deepEqual(kept.events.at(-1).detail, { reason: 'departure' });
     assert.deepEqual(
       api.signaling.ends(session.id).map(({ reason }) => reason),

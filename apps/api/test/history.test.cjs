@@ -233,11 +233,12 @@ test('the front page counts the last thirty days', async () => {
   await past(technician, { outcome: 'UNRESOLVED', rating: 4 });
   await past(technician, { rating: 4 });
   await past(owner, { status: 'ACTIVE', endedAt: null });
-  await past(owner, { startedAt: null });
+  await past(owner, { startedAt: null, status: 'CANCELLED' });
+  await past(owner, { startedAt: null, status: 'PENDING', endedAt: null });
   await past(owner, { outcome: 'RESOLVED', createdAt: new Date(Date.now() - 31 * day) });
   await past(await api.company(), { outcome: 'RESOLVED', rating: 1 });
   assert.deepEqual(await stats(technician), {
-    sessions: 5,
+    sessions: 4,
     minutes: 15,
     resolved: 1,
     withOutcome: 2,

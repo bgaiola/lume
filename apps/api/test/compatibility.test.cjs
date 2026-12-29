@@ -82,7 +82,7 @@ test('the technician application signs in and works with its token alone', async
   const list = await ask('/sessions?limit=20', { token: accessToken });
   assert.equal((await list.json()).sessions[0].id, session.id);
   const ended = await ask(`/sessions/${session.id}/end`, { method: 'POST', token: accessToken });
-  assert.equal((await ended.json()).session.status, 'ENDED');
+  assert.equal((await ended.json()).session.status, 'CANCELLED', 'nobody used its code');
 });
 
 test('the browser is told that it may ask', async () => {

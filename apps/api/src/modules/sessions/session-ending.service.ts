@@ -87,7 +87,11 @@ export class SessionEndingService {
    */
   async insist(): Promise<void> {
     const untold = await this.prisma.session.findMany({
-      where: { status: 'ENDED', endUntold: true, createdAt: { gt: new Date(Date.now() - dayMs) } },
+      where: {
+        status: { in: ['ENDED', 'CANCELLED'] },
+        endUntold: true,
+        createdAt: { gt: new Date(Date.now() - dayMs) },
+      },
       orderBy: { createdAt: 'desc' },
       take: sweepSize,
       select: { id: true, endedAt: true, expiresAt: true },
@@ -133,7 +137,9 @@ export class SessionEndingService {
           LIMIT ${sweepSize} FOR UPDATE SKIP LOCKED
         ), ended AS (
           UPDATE "Session" AS s
-          SET "status" = 'ENDED', "endedAt" = s."expiresAt", "endUntold" = true,
+          SET "status" =
+                (CASE WHEN s."startedAt" IS NULL THEN 'CANCELLED' ELSE 'ENDED' END)::"SessionStatus",
+              "endedAt" = s."expiresAt", "endUntold" = true,
               "updatedAt" = now() AT TIME ZONE 'UTC'
           FROM expired WHERE s."id" = expired."id"
           RETURNING s."id", s."endedAt"
@@ -159,6 +165,11 @@ export class SessionEndingService {
       data: { status: 'ENDED', endedAt: at, endUntold },
     });
     if (count) {
+      // Nobody ever used its code: it is not one of the sessions that happened.
+      await tx.session.updateMany({
+        where: { id: sessionId, startedAt: null },
+        data: { status: 'CANCELLED' },
+      });
       await tx.sessionEvent.create({
         data: { sessionId, id: randomUUID(), at, actor, kind: 'SESSION_ENDED', detail: { reason } },
       });
