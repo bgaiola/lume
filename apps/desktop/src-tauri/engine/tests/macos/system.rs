@@ -186,6 +186,11 @@ pub fn focused(program: i32) -> Option<(String, String)> {
     let focused = focused.downcast_ref::<AXUIElement>()?;
     Some((text(focused, "AXRole"), text(focused, "AXValue")))
 }
+/// Whether the keyboard is in the box of a password, which its program tells to the system.
+pub fn is_private() -> bool {
+    // SAFETY: that is how the system declares it.
+    unsafe { IsSecureEventInputEnabled() != 0 }
+}
 /// Which window of a program has the keyboard, and where it is.
 pub fn keyboard_of(program: i32) -> String {
     let window = ask(&application(program), "AXFocusedWindow");
@@ -245,6 +250,7 @@ extern "C" {
     fn TISGetInputSourceProperty(source: *const c_void, what: *const CFString) -> *const CFString;
     fn TISEnableInputSource(source: *const c_void) -> i32;
     fn TISSelectInputSource(source: *const c_void) -> i32;
+    fn IsSecureEventInputEnabled() -> u8;
     static kTISPropertyInputSourceID: *const CFString;
 }
 /// Changes the language of the keyboard, and gives the one there was.

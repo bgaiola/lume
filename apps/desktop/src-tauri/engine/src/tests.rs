@@ -196,9 +196,12 @@ fn a_system_that_cannot_tell_is_not_asked_all_the_time() {
     let first = until(&engine, 1, 0).number;
     thread::sleep(Duration::from_millis(800));
     fake.world.lock().unwrap().grabs = 0;
+    let began = Instant::now();
     thread::sleep(Duration::from_millis(1_000));
     let grabs = fake.world.lock().unwrap().grabs;
-    assert!((3..=9).contains(&grabs), "{grabs}");
+    // A computer that is busy sleeps for longer.
+    let most = began.elapsed().as_millis() as usize / 120 + 1;
+    assert!((3..=most).contains(&grabs), "{grabs}, {most}");
     let changed = Instant::now();
     fake.world.lock().unwrap().colour = 90;
     until(&engine, 1, first);

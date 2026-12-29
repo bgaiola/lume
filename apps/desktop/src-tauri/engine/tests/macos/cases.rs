@@ -64,6 +64,7 @@ fn try_all(arguments: &[String]) -> bool {
             who_is_busy_receives_nothing,
             browsers_are_controlled_too,
             a_window_that_is_only_for_the_person_can_be_seen,
+            about_programs_and_windows,
             dialogs_and_menus_answer_too,
             the_dock_and_the_desktop_answer_too,
             stopping_lets_go_at_once,
@@ -662,15 +663,21 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
     board.tell("whole");
     thread::sleep(Duration::from_secs(2));
 
-    let ends = || {
-        until("the end", || {
+    let ends = |how: &str| {
+        let (began, mut last) = (Instant::now(), String::new());
+        until(how, || {
             let answer = mac.engine.share_frame(SESSION, 0);
-            answer.is_err_and(|why| why.starts_with("Session ended"))
+            let now = answer.map_or_else(|why| why, |frame| format!("kind {}", frame[0]));
+            if now != last {
+                println!("{how} after {:.1} s: {now}", began.elapsed().as_secs_f64());
+                last = now;
+            }
+            last.starts_with("Session ended")
         });
     };
     // Its program keeps it, so for the system it still exists.
     board.tell("close");
-    ends();
+    ends("the end");
     other.front();
     mac.share_window("Otra");
     until("the other one", || mac.frame(0).kind == 1);
@@ -678,7 +685,39 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
     thread::sleep(Duration::from_secs(4));
     assert_eq!(mac.frame(0).kind, 0);
     other.tell("close");
-    ends();
+    ends("the end of a minimised one");
+}
+
+/// Only prints what the system knows.
+fn about_programs_and_windows() {
+    let mac = Mac::start(NOBODY);
+    let number = |title: &str| {
+        let windows = mac.engine.share_windows().unwrap();
+        let window = windows.into_iter().find(|window| window.title == title);
+        window.unwrap().id
+    };
+    let other = Board::open("Otra", PLACE);
+    thread::sleep(Duration::from_secs(1));
+    println!("One that is closed while it is in front");
+    probe::watch(number("Otra"));
+    thread::sleep(Duration::from_secs(2));
+    println!("  closed");
+    other.tell("close");
+    thread::sleep(Duration::from_secs(3));
+    println!("One that is closed while it is minimised");
+    mac.board.front();
+    probe::watch(number("Tablero"));
+    thread::sleep(Duration::from_secs(2));
+    println!("  minimised");
+    mac.board.tell("minimise");
+    thread::sleep(Duration::from_secs(4));
+    println!("  closed");
+    mac.board.tell("close");
+    thread::sleep(Duration::from_secs(8));
+    println!("  and its program too");
+    drop((mac, other));
+    thread::sleep(Duration::from_secs(1));
+    probe::programs();
 }
 
 /// A window that has the keyboard can be out of sight, and then neither the technician nor the person in
@@ -775,6 +814,7 @@ fn browsers_are_controlled_too() {
         // What is written there is only for the person.
         let written = browser.title(&viewer);
         technician.clicks(area, secret);
+        until("the password", system::is_private);
         technician.types("secreto");
         thread::sleep(Duration::from_millis(500));
         assert_eq!(browser.title(&viewer), written);

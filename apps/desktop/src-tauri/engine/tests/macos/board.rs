@@ -132,10 +132,10 @@ define_class!(
     // SAFETY: NSWindow lets others decide these two things, and there is no `Drop`.
     #[unsafe(super(NSWindow))]
     #[thread_kind = MainThreadOnly]
-    /// Without a title it could not have the keyboard, and the system would keep it in sight.
-    struct Aside;
+    /// Without a title it could not have the keyboard, and with one the system would keep it in sight.
+    struct Loose;
 
-    impl Aside {
+    impl Loose {
         #[unsafe(method(canBecomeKeyWindow))]
         fn can_have_the_keyboard(&self) -> bool {
             true
@@ -153,12 +153,12 @@ struct Look {
     page: Cell<u64>,
 }
 struct Parts {
-    window: Retained<NSWindow>,
+    window: Retained<Loose>,
     canvas: Retained<Canvas>,
     text: Retained<NSTextView>,
     secret: Retained<NSSecureTextField>,
     /// Another window of the same program.
-    aside: OnceCell<Retained<Aside>>,
+    aside: OnceCell<Retained<Loose>>,
 }
 thread_local! {
     static PARTS: OnceCell<Parts> = const { OnceCell::new() };
@@ -188,15 +188,18 @@ fn canvas(main: MainThreadMarker) -> Retained<Canvas> {
     // SAFETY: how every view begins.
     unsafe { msg_send![super(canvas), initWithFrame: NSRect::ZERO] }
 }
-fn aside(main: MainThreadMarker) -> Retained<Aside> {
-    let (style, kind) = (NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered);
-    let window = Aside::alloc(main).set_ivars(());
+fn window(main: MainThreadMarker, place: NSRect, style: NSWindowStyleMask) -> Retained<Loose> {
+    let window = Loose::alloc(main).set_ivars(());
+    let kind = NSBackingStoreType::Buffered;
     // SAFETY: how every window begins. It is not freed when it is closed, because its owner keeps it.
-    let window: Retained<Aside> = unsafe {
-        msg_send![super(window), initWithContentRect: NSRect::ZERO, styleMask: style, backing: kind, defer: false]
-    };
-    // SAFETY: see above.
-    unsafe { window.setReleasedWhenClosed(false) };
+    unsafe {
+        let window: Retained<Loose> = msg_send![super(window), initWithContentRect: place, styleMask: style, backing: kind, defer: false];
+        window.setReleasedWhenClosed(false);
+        window
+    }
+}
+fn aside(main: MainThreadMarker) -> Retained<Loose> {
+    let window = window(main, NSRect::ZERO, NSWindowStyleMask::Borderless);
     let canvas = canvas(main);
     window.setContentView(Some(&canvas));
     window.makeFirstResponder(Some(&canvas));
@@ -216,18 +219,7 @@ pub fn open(main: MainThreadMarker, title: &str, place: Rect, hear: fn(&str)) ->
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
-    // SAFETY: the window is not freed when it is closed, because this keeps it.
-    let window = unsafe {
-        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(main),
-            place,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        );
-        window.setReleasedWhenClosed(false);
-        window
-    };
+    let window = window(main, place, style);
     window.setTitle(&NSString::from_str(title));
     window.setFrame_display(turn(main, place), true);
     let canvas = canvas(main);

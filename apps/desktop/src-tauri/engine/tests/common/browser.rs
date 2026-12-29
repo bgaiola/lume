@@ -152,6 +152,7 @@ pub fn try_all(viewer: &Viewer, then: impl Fn(&Browser, &Technician, Rect, (i32,
 
         viewer.share_monitor("Pantalla 1");
         let technician = viewer.control();
+        technician.does(click(viewer.engine.shared_area().unwrap(), down(40)));
         technician.types(" Bien.");
         browser.has(viewer, "Escrito [Hola, ñandú/¿Qué tal? Bien.] 0");
     }
