@@ -966,6 +966,14 @@ fn what_nobody_sees_receives_no_keys() {
 }
 
 #[test]
+fn browsers_are_controlled_too() {
+    let Some(computer) = Computer::start("1280x1024x24") else {
+        return;
+    };
+    browser::try_all(&computer, |_, _, _, _| {});
+}
+
+#[test]
 fn what_no_monitor_shows_of_a_window_is_not_touched() {
     let Some(mut computer) = Computer::with_two_monitors() else {
         return;

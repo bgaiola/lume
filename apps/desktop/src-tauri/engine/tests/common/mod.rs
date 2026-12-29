@@ -1,4 +1,6 @@
 //! What the tests of every system share: somebody who looks at the pictures and acts on them.
+pub mod browser;
+
 use lume_engine::{Button, Engine, ManualInput, Modifier, Rect};
 use std::{
     sync::Arc,

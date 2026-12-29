@@ -10,8 +10,8 @@ use objc2::{
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
 use objc2_core_foundation::{
-    kCFBooleanTrue, CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
-    CGPoint, CGRect, CGSize,
+    kCFBooleanTrue, CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
+    CGSize,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventSource, CGEventSourceStateID, CGMouseButton,
@@ -87,11 +87,8 @@ pub fn describe() {
         );
     }
 }
-pub fn plain(value: &CFType) -> String {
+fn plain(value: &CFType) -> String {
     let mut area = CGRect::ZERO;
-    if let Some(yes) = value.downcast_ref::<CFBoolean>() {
-        return yes.as_bool().to_string();
-    }
     if let Some(number) = value.downcast_ref::<CFNumber>() {
         return number.as_f64().unwrap_or_default().to_string();
     }
@@ -189,22 +186,15 @@ pub fn focused(program: i32) -> Option<(String, String)> {
     let focused = focused.downcast_ref::<AXUIElement>()?;
     Some((text(focused, "AXRole"), text(focused, "AXValue")))
 }
-/// The windows a program says it has, and which ones are minimised.
-pub fn windows_of(program: i32) -> Vec<(String, Option<bool>)> {
-    let Some(windows) = ask(&application(program), "AXWindows") else {
-        return Vec::new();
-    };
-    let Some(windows) = windows.downcast_ref::<CFArray>() else {
-        return Vec::new();
-    };
-    // SAFETY: that is what this attribute has.
-    let windows = unsafe { &*std::ptr::from_ref(windows).cast::<CFArray<AXUIElement>>() };
-    let about = |window: CFRetained<AXUIElement>| {
-        let small = ask(&window, "AXMinimized");
-        let small = small.and_then(|small| Some(small.downcast_ref::<CFBoolean>()?.as_bool()));
-        (text(&window, "AXTitle"), small)
-    };
-    windows.iter().map(about).collect()
+/// Which window of a program has the keyboard, and where it is.
+pub fn keyboard_of(program: i32) -> String {
+    let window = ask(&application(program), "AXFocusedWindow");
+    let window = window
+        .as_ref()
+        .and_then(|window| window.downcast_ref::<AXUIElement>());
+    window.map_or("none".into(), |window| {
+        format!("{:?} at {:?}", text(window, "AXTitle"), place(window))
+    })
 }
 /// Asks the system to put a program in front, as a click in the Dock would.
 pub fn bring(program: i32) {

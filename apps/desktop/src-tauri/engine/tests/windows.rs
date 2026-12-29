@@ -802,6 +802,12 @@ fn what_nobody_sees_receives_no_keys() {
     writes(&[]);
 }
 
+#[test]
+fn browsers_are_controlled_too() {
+    let computer = Computer::start(NOBODY);
+    browser::try_all(&computer, |_, _, _, _| {});
+}
+
 /// The system leaves the pointer at the edge when it is sent out of the monitors, and there it could be
 /// over any other window.
 #[test]

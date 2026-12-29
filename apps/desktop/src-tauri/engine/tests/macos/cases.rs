@@ -59,9 +59,10 @@ fn try_all(arguments: &[String]) -> bool {
             signs_are_where_this_keyboard_has_them,
             what_was_copied_goes_both_ways,
             a_shared_window_is_only_seen_and_touched_in_front,
-            about_windows_that_are_gone,
             what_nobody_sees_receives_no_keys,
             what_no_monitor_shows_of_a_window_is_not_touched,
+            who_is_busy_receives_nothing,
+            browsers_are_controlled_too,
             a_window_that_is_only_for_the_person_can_be_seen,
             dialogs_and_menus_answer_too,
             the_dock_and_the_desktop_answer_too,
@@ -371,6 +372,20 @@ impl Mac {
             },
         }
     }
+    /// Waits until the system has it in its list, which can take a moment.
+    fn share_window(&self, title: &str) {
+        let mut found = None;
+        until("the window in the list", || {
+            let windows = self.engine.share_windows().unwrap();
+            found = windows.into_iter().find(|window| window.title == title);
+            found.is_some()
+        });
+        let found = found.unwrap();
+        if title == "Tablero" {
+            assert_eq!(found.app, title);
+        }
+        self.engine.begin_share(true, SESSION, found.id).unwrap();
+    }
     /// Whether the picture has that colour at a point of the screen.
     fn shows(&self, area: Rect, place: (i32, i32), colour: u32) -> bool {
         let picture = self.picture(0);
@@ -588,11 +603,7 @@ fn what_was_copied_goes_both_ways() {
 fn a_shared_window_is_only_seen_and_touched_in_front() {
     let mac = Mac::start(NOBODY);
     let board = &mac.board;
-    let windows = mac.engine.share_windows().unwrap();
-    let shared = windows.iter().find(|window| window.title == "Tablero");
-    let shared = shared.unwrap_or_else(|| panic!("{windows:?}"));
-    assert_eq!(shared.app, "Tablero");
-    mac.engine.begin_share(true, SESSION, shared.id).unwrap();
+    mac.share_window("Tablero");
     let technician = mac.control();
     let area = mac.engine.shared_area().unwrap();
     assert_eq!(area, PLACE);
@@ -651,51 +662,23 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
     board.tell("whole");
     thread::sleep(Duration::from_secs(2));
 
-    board.tell("close");
-    until("the end", || {
-        let answer = mac.engine.share_frame(SESSION, 0);
-        answer.is_err_and(|why| why.starts_with("Session ended"))
-    });
-}
-
-/// Only prints what the system knows of each one.
-fn about_windows_that_are_gone() {
-    let mac = Mac::start(NOBODY);
-    let board = &mac.board;
-    let program = board.pid();
-    let windows = mac.engine.share_windows().unwrap();
-    let shared = windows.iter().find(|window| window.title == "Tablero");
-    let number = shared.unwrap_or_else(|| panic!("{windows:?}")).id;
-    probe::watch(number);
-    let look = |what: &str| {
-        thread::sleep(Duration::from_secs(2));
-        probe::describe(what, number, program);
+    let ends = || {
+        until("the end", || {
+            let answer = mac.engine.share_frame(SESSION, 0);
+            answer.is_err_and(|why| why.starts_with("Session ended"))
+        });
     };
-    look("in front");
-    board.tell("minimise");
-    look("minimised");
-    board.tell("restore");
-    look("restored");
-    board.tell("conceal");
-    look("hidden with its program");
-    system::bring(program);
-    board.tell("front");
-    look("in front again");
-    board.tell("hide");
-    look("hidden by its program");
-    board.tell("front");
-    look("in front once more");
-    let other = Board::open("Otra", PLACE);
-    other.tell("whole");
-    look("in another space");
-    drop(other);
-    thread::sleep(Duration::from_secs(1));
-    board.front();
-    look("back in its space");
+    // Its program keeps it, so for the system it still exists.
     board.tell("close");
-    look("closed and kept");
-    drop(mac);
-    look("without its program");
+    ends();
+    other.front();
+    mac.share_window("Otra");
+    until("the other one", || mac.frame(0).kind == 1);
+    other.tell("minimise");
+    thread::sleep(Duration::from_secs(4));
+    assert_eq!(mac.frame(0).kind, 0);
+    other.tell("close");
+    ends();
 }
 
 /// A window that has the keyboard can be out of sight, and then neither the technician nor the person in
@@ -703,61 +686,99 @@ fn about_windows_that_are_gone() {
 fn what_nobody_sees_receives_no_keys() {
     let mac = Mac::start(NOBODY);
     let board = &mac.board;
-    let settles = || {
+    let writes = |technician: &Technician, when: &str, heard: bool| {
         thread::sleep(Duration::from_millis(300));
         lock(&board.heard).clear();
-    };
-    let writes = |technician: &Technician, heard: &[&str]| {
-        settles();
         technician.types("a");
         technician.presses("k", &[Modifier::Meta]);
-        match heard {
-            [] => board.hears_nothing(),
-            heard => board.hears(heard),
+        let expected: &[&str] = if heard { &["0 a", "Meta+40 k"] } else { &[] };
+        println!("{when}: {}", system::keyboard_of(board.pid()));
+        if heard {
+            board.hears(expected);
+        } else {
+            board.hears_nothing();
         }
     };
-    const BOTH: [&str; 2] = ["0 a", "Meta+40 k"];
 
     mac.share_monitor("Pantalla 1");
     let technician = mac.control();
     board.tell("aside 0 700 300");
-    writes(&technician, &BOTH);
+    writes(&technician, "another window", true);
     board.tell("aside 0 -3000 300");
-    thread::sleep(Duration::from_millis(300));
-    system::describe();
-    writes(&technician, &[]);
-    // Nothing else of that program is left.
+    writes(&technician, "out of the screen", false);
     board.tell("hide");
-    writes(&technician, &[]);
+    writes(&technician, "and nothing else left", false);
     // At another height, like a panel with tools, only the program knows that it has the keyboard.
     board.tell("front");
     board.tell("aside 3 -3000 300");
-    writes(&technician, &[]);
+    writes(&technician, "a panel out of the screen", false);
     board.tell("aside 3 700 300");
-    writes(&technician, &BOTH);
+    writes(&technician, "a panel in sight", true);
     board.tell("alone");
     board.tell("front");
-    writes(&technician, &BOTH);
+    writes(&technician, "the first one again", true);
 
-    let windows = mac.engine.share_windows().unwrap();
-    let shared = windows.iter().find(|window| window.title == "Tablero");
-    let shared = shared.unwrap_or_else(|| panic!("{windows:?}")).id;
-    mac.engine.begin_share(true, SESSION, shared).unwrap();
+    mac.share_window("Tablero");
     let technician = mac.control();
-    writes(&technician, &BOTH);
+    writes(&technician, "the shared window", true);
     board.tell("aside 0 -3000 300");
     until("a pause", || mac.frame(0).kind == 0);
-    writes(&technician, &[]);
+    writes(&technician, "another one out of the screen", false);
     board.tell("aside 3 700 300");
     until("the picture again", || mac.frame(0).kind == 1);
-    writes(&technician, &[]);
-    // It is still there, but the keyboard is not.
+    let technician = mac.technician();
+    writes(&technician, "a panel that was not shared", false);
     board.tell("front");
-    writes(&technician, &BOTH);
+    writes(&technician, "the shared window, beside the panel", true);
     board.tell("alone");
     board.tell(&format!("move -3000 60 {} {}", PLACE.width, PLACE.height));
     until("a pause", || mac.frame(0).kind == 0);
-    writes(&technician, &[]);
+    writes(&technician, "the shared window out of the screen", false);
+}
+
+/// Only the program knows which of its windows has the keyboard, and while it is busy it does not say.
+fn who_is_busy_receives_nothing() {
+    let mac = Mac::start(NOBODY);
+    let (board, screen) = (&mac.board, mac.screen);
+    mac.share_monitor("Pantalla 1");
+    let technician = mac.control();
+    // A panel that nobody sees has it.
+    board.tell("aside 3 -3000 300");
+    thread::sleep(Duration::from_millis(300));
+    lock(&board.heard).clear();
+    board.tell("busy 2500");
+    thread::sleep(Duration::from_millis(200));
+    let began = Instant::now();
+    technician.types("a");
+    technician.presses("k", &[Modifier::Meta]);
+    technician.clicks(screen, board.place(100, 100));
+    let took = began.elapsed();
+    println!("Not answering took {took:?}");
+    thread::sleep(Duration::from_millis(2_500));
+    board.hears_nothing();
+    assert!(took < Duration::from_millis(1_800));
+
+    board.tell("alone");
+    board.tell("front");
+    thread::sleep(Duration::from_millis(300));
+    lock(&board.heard).clear();
+    technician.types("a");
+    technician.clicks(screen, board.place(100, 100));
+    board.hears(&["0 a", "down", "up"]);
+}
+
+fn browsers_are_controlled_too() {
+    let viewer = Viewer::new(NOBODY);
+    browser::try_all(&viewer, |browser, technician, area, secret| {
+        let program = browser.child.id() as i32;
+        probe::questions(program, secret);
+        // What is written there is only for the person.
+        let written = browser.title(&viewer);
+        technician.clicks(area, secret);
+        technician.types("secreto");
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(browser.title(&viewer), written);
+    });
 }
 
 /// The system leaves the pointer at the edge when it is sent out of the monitors, and there it could be
@@ -773,10 +794,7 @@ fn what_no_monitor_shows_of_a_window_is_not_touched() {
         "move {} {} {} {}",
         place.x, place.y, place.width, place.height
     ));
-    let windows = mac.engine.share_windows().unwrap();
-    let shared = windows.iter().find(|window| window.title == "Tablero");
-    let shared = shared.unwrap_or_else(|| panic!("{windows:?}")).id;
-    mac.engine.begin_share(true, SESSION, shared).unwrap();
+    mac.share_window("Tablero");
     let technician = mac.control();
     let area = mac.engine.shared_area().unwrap();
     assert_eq!(area, place);
@@ -794,10 +812,7 @@ fn what_no_monitor_shows_of_a_window_is_not_touched() {
 fn a_window_that_is_only_for_the_person_can_be_seen() {
     let mac = Mac::start(NOBODY);
     let share = |title: &str| {
-        let windows = mac.engine.share_windows().unwrap();
-        let window = windows.iter().find(|window| window.title == title);
-        let id = window.unwrap_or_else(|| panic!("{title}: {windows:?}")).id;
-        mac.engine.begin_share(true, SESSION, id).unwrap();
+        mac.share_window(title);
         (mac.control(), mac.engine.shared_area().unwrap())
     };
 
