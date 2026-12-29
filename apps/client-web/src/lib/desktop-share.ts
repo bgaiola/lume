@@ -6,6 +6,21 @@ const host = window as Window & { lumeDesktop?: Bridge; __TAURI_INTERNALS__?: Br
 const bridge = host.lumeDesktop ?? host.__TAURI_INTERNALS__;
 export const isDesktop = Boolean(bridge);
 
+/**
+ * Errors keep these messages, whatever comes before or after them:
+ *
+ *  - `Local approval required`: the person has to be using Lume's window.
+ *  - `Session ended`, `Permission ended`.
+ *  - `Screen recording permission required`: macOS.
+ *  - `Accessibility permission required`: macOS before 27.3.
+ *  - `App control permission required`: macOS 27.3 and later, "System & App Protection Override".
+ *  - `Input permission required`: macOS allows the previous one but not the mouse and keyboard.
+ *  - `Application not allowed`: macOS lets Lume control some applications and this is not one.
+ *  - `Elevated window`: Windows, a program opened as administrator.
+ *  - `No text in clipboard`, `File too large`, `Disk error`.
+ *
+ * `Application not allowed` and `Elevated window` refuse one action. The grant survives.
+ */
 async function call<T>(command: string, args?: unknown, options?: Options): Promise<T> {
   try {
     return await bridge!.invoke<T>(command, args, options);
@@ -73,16 +88,19 @@ export interface NativeShare {
   stop(): void;
 }
 
+/** What a person did, and on which picture. */
+type Action = { id: string; generation: number; event: ManualInput };
+
 const answerLimitMs = 1_500;
 const recoveryLimitMs = 12_000;
 const retryMs = 350;
 /** A still picture is painted again this often, so whoever connects later receives one. */
 const repaintMs = 1_000;
 
-const headerBytes = 13;
+const headerBytes = 17;
 const kinds = ['paused', 'picture', 'same', 'secure'] as const;
 
-/** Kind, sequence, pointer as a fraction of the picture and, for a picture, its JPEG. */
+/** Kind, sequence, pointer as a fraction of the picture, generation and, for a picture, its JPEG. */
 function readFrame(raw: ArrayBuffer | number[]) {
   // Tauri's custom protocol returns ArrayBuffer. Its macOS postMessage fallback returns numbers.
   const bytes = Array.isArray(raw) ? Uint8Array.from(raw) : new Uint8Array(raw);
@@ -96,6 +114,7 @@ function readFrame(raw: ArrayBuffer | number[]) {
     sequence: view.getUint32(1, true),
     x: view.getFloat32(5, true),
     y: view.getFloat32(9, true),
+    generation: view.getUint32(13, true),
     jpeg: bytes.subarray(headerBytes),
   };
 }
@@ -146,9 +165,14 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
   let pointer = { x: -1, y: -1 };
   let sequence = 0;
   let paintedAt = 0;
-  /** Grows with each change of monitor. An answer about the previous one is discarded. */
+  /** What is painted belongs to this one. The native side refuses actions aimed at another. */
+  let generation = 0;
+  /** An answer asked for in an earlier epoch may show the previous monitor and is discarded. */
   let epoch = 0;
-  let switching = false;
+  let switches = 0;
+  let lastSwitch: Promise<void> = Promise.resolve();
+  let lastInput: Promise<void> = Promise.resolve();
+  let waitingMove: { action: Action; done: Promise<void> } | undefined;
   const listeners = new Set<(state: FrameState) => void>();
   const endings = new Set<() => void>();
   function publish(state: FrameState) {
@@ -205,6 +229,13 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
       deadline = window.setTimeout(failed, recoveryLimitMs);
     }
   }
+  /** Only a picture asked for from now on can be seen, and only then are actions accepted. */
+  function lookAway() {
+    epoch += 1;
+    sequence = 0;
+    forget();
+    recovering();
+  }
   /** The native side waits for something new, up to a quarter of a second, and sets the pace. */
   async function next() {
     const asked = epoch;
@@ -230,9 +261,12 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
       }
       forget();
       picture = bitmap;
-      switching = false;
+      generation = frame.generation;
     }
-    if (!picture) {
+    if (!picture || generation !== frame.generation) {
+      // Also when the monitor changed its size or place: ask for the whole picture again.
+      forget();
+      sequence = 0;
       recovering();
       return;
     }
@@ -256,6 +290,10 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
   }
   async function run() {
     while (!stopped) {
+      if (switches) {
+        await lastSwitch;
+        continue;
+      }
       // Hide stale content even if a native call or image decoder never returns. One call in flight.
       slowFrame = window.setTimeout(recovering, answerLimitMs);
       try {
@@ -277,6 +315,26 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
       }
     }
   }
+  /** One by one and in the order they were made: calls can overtake each other on the way. */
+  function deliver(action: Action): Promise<void> {
+    if (action.event.kind === 'move' && waitingMove) {
+      // While an earlier action is being carried out, only the last position matters.
+      waitingMove.action = action;
+      return waitingMove.done;
+    }
+    const entry = { action, done: lastInput };
+    waitingMove = action.event.kind === 'move' ? entry : undefined;
+    entry.done = lastInput.then(async () => {
+      if (waitingMove === entry) {
+        waitingMove = undefined;
+      }
+      if (!stopped) {
+        await invoke('manual_input', entry.action);
+      }
+    });
+    lastInput = entry.done.catch(() => undefined);
+    return entry.done;
+  }
   if (source.kind === 'display') {
     await invoke('begin_display_share', { displayId: source.id });
   } else {
@@ -286,7 +344,7 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
     window.addEventListener('pagehide', stop);
     canvas.width = 480;
     canvas.height = 270;
-    mask('recovering');
+    recovering();
     stream = canvas.captureStream(30);
     const [track] = stream.getVideoTracks();
     if (track) {
@@ -322,30 +380,30 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
           endings.delete(listener);
         };
       },
-      async switchDisplay(id) {
-        // Until the new monitor is on screen, an action would land where nobody aimed.
-        switching = true;
-        try {
-          await invoke('switch_display', { displayId: id });
-        } catch (error) {
-          switching = false;
-          throw error;
-        }
-        current = { kind: 'display', id };
-        epoch += 1;
-        sequence = 0;
-        forget();
+      switchDisplay(id) {
+        // One at a time. Nothing is on screen until the last one finishes, well or badly.
+        switches += 1;
+        lookAway();
+        const change = lastSwitch
+          .then(() => invoke<void>('switch_display', { displayId: id }))
+          .then(() => {
+            current = { kind: 'display', id };
+          })
+          .finally(() => {
+            switches -= 1;
+            lookAway();
+          });
+        lastSwitch = change.catch(() => undefined);
+        return change;
       },
       stop,
       allowControl: (id) => invoke('grant_control', { id }),
       revokeControl: () => invoke('revoke_control'),
-      input(id, event) {
-        const seen = frameState === 'visible' && !switching;
-        // Letting go of a button is always delivered. The rest needs a technician who can see.
-        return !stopped && (seen || event.kind === 'up')
-          ? invoke('manual_input', { id, event })
-          : Promise.resolve();
-      },
+      // Letting go of a button is always delivered. The rest needs a picture on screen.
+      input: (id, event) =>
+        !stopped && (frameState === 'visible' || event.kind === 'up')
+          ? deliver({ id, generation, event })
+          : Promise.resolve(),
       allowClipboard: (id) => invoke('grant_clipboard', { id }),
       revokeClipboard: () => invoke('revoke_clipboard'),
       readClipboard: (id) => invoke('clipboard_read', { id }),
