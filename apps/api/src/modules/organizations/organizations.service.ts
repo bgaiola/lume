@@ -1,90 +1,201 @@
+import { randomInt } from 'node:crypto';
+import { type Readable } from 'node:stream';
+
 import {
+  type AuthenticatedUser,
   type CreateOrganizationRequest,
   type Organization,
   type UpdateOrganizationRequest,
 } from '@lume/protocol';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { type Prisma, type Organization as OrganizationRow } from '@prisma/client';
 
-import { PrismaService } from '../../common/prisma/prisma.service';
+import { isUniqueViolation, PrismaService } from '../../common/prisma/prisma.service';
+import { SessionHistoryService } from '../sessions/session-history.service';
+import { nameOf, toAuthenticatedUser } from '../users/person';
+
+import { TeamService } from './team.service';
+
+const longestSlug = 40;
+const suffixLength = 6;
+/** Its whole history changes hands in one transaction. */
+const closingLimitMs = 60_000;
 
 @Injectable()
 export class OrganizationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly team: TeamService,
+    private readonly history: SessionHistoryService,
+  ) {}
 
   async findById(id: string): Promise<Organization> {
     const org = await this.prisma.organization.findUnique({ where: { id } });
     if (!org) {
-      throw new NotFoundException(`Organization ${id} not found`);
+      throw notFound();
     }
-    return this.toDto(org);
+    return toOrganization(org);
+  }
+
+  /** All that belongs to a company, to take it somewhere else. Not what opens a door here. */
+  async export(user: AuthenticatedUser): Promise<Readable> {
+    const id = this.team.companyRunBy(user);
+    const company = await this.prisma.organization.findUnique({
+      where: { id },
+      include: {
+        users: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+        invitations: { where: { expiresAt: { gt: new Date() } }, orderBy: { createdAt: 'asc' } },
+        apiKeys: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!company) {
+      throw notFound();
+    }
+    const head = {
+      exportedAt: new Date().toISOString(),
+      organization: toOrganization(company),
+      members: company.users.map(({ name, email, role, joinedAt, createdAt }) => ({
+        name,
+        email,
+        role,
+        since: joinedAt ?? createdAt,
+      })),
+      invitations: company.invitations.map(({ email, role, expiresAt }) => ({
+        email,
+        role,
+        expiresAt,
+      })),
+      apiKeys: company.apiKeys.map(({ name, prefix, createdAt, lastUsedAt }) => ({
+        name,
+        prefix,
+        createdAt,
+        lastUsedAt,
+      })),
+    };
+    return this.history.export(head, [{ organizationId: id }]);
+  }
+
+  /** Opens a company for somebody without one, who owns it from then on. */
+  async createFor(userId: string, input: CreateOrganizationRequest): Promise<Organization> {
+    const { name, slug: chosen } = input;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const slug = chosen ?? slugFor(name, attempt > 0);
+      try {
+        return toOrganization(await this.open(userId, name, slug));
+      } catch (error) {
+        if (!isUniqueViolation(error)) {
+          throw error;
+        }
+        if (chosen) {
+          throw slugTaken();
+        }
+      }
+    }
+    throw new ServiceUnavailableException('Could not allocate a unique slug');
+  }
+
+  async update(
+    user: AuthenticatedUser,
+    { name, slug }: UpdateOrganizationRequest,
+  ): Promise<Organization> {
+    try {
+      return toOrganization(
+        await this.team.change(user, (tx, id) =>
+          tx.organization.update({ where: { id }, data: { name, slug } }),
+        ),
+      );
+    } catch (error) {
+      throw isUniqueViolation(error) ? slugTaken() : error;
+    }
   }
 
   /**
-   * Create a new organization and atomically attach the creating user to it.
-   * Phase 1 assumption: a user belongs to at most one organization.
+   * Undoes the company of somebody who is alone in it, and may have to join
+   * another one. Its history stays with them. Its invitations and keys go.
    */
-  async createForUser(userId: string, input: CreateOrganizationRequest): Promise<Organization> {
-    const slug = (input.slug ?? slugify(input.name)).slice(0, 40);
+  close(user: AuthenticatedUser): Promise<AuthenticatedUser> {
+    return this.team.inside(
+      user,
+      async (tx, organizationId, { id }) => {
+        if (await tx.user.count({ where: { organizationId, id: { not: id } } })) {
+          throw new ConflictException(
+            'No se puede deshacer una empresa en la que hay más personas. Si quieres irte, puedes salir de ella.',
+          );
+        }
+        await this.inherit(tx, organizationId, id);
+        // The database lets go of its person and its sessions, and deletes the rest.
+        await tx.organization.delete({ where: { id: organizationId } });
+        return toAuthenticatedUser(await tx.user.findUniqueOrThrow({ where: { id } }));
+      },
+      closingLimitMs,
+    );
+  }
 
-    try {
-      const org = await this.prisma.$transaction(async (tx) => {
-        const created = await tx.organization.create({
-          data: { name: input.name, slug },
-        });
-        await tx.user.update({
-          where: { id: userId },
-          data: { organizationId: created.id },
-        });
-        return created;
-      });
-      return this.toDto(org);
-    } catch (e) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-        throw new ConflictException(`Organization slug "${slug}" is already taken`);
-      }
-      throw e;
+  /**
+   * What people who are no longer here gave for the company must not go back to
+   * them when it is undone. It passes to its last person, and the notes keep
+   * who gave it.
+   */
+  private async inherit(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    heirId: string,
+  ): Promise<void> {
+    const former = await tx.user.findMany({
+      where: { id: { not: heirId }, sessions: { some: { organizationId } } },
+    });
+    for (const host of former) {
+      await tx.$executeRaw`
+        UPDATE "Session" SET
+          "hostUserId" = ${heirId},
+          "notes" = concat_ws(chr(10) || chr(10), "notes", ${`Atendida por: ${nameOf(host)}`}::text),
+          "updatedAt" = now() AT TIME ZONE 'UTC'
+        WHERE "organizationId" = ${organizationId} AND "hostUserId" = ${host.id}`;
     }
   }
 
-  async update(id: string, input: UpdateOrganizationRequest): Promise<Organization> {
-    try {
-      const org = await this.prisma.organization.update({
-        where: { id },
-        data: { name: input.name, slug: input.slug },
+  private open(userId: string, name: string, slug: string): Promise<OrganizationRow> {
+    return this.prisma.$transaction(async (tx) => {
+      const organization = await tx.organization.create({ data: { name, slug } });
+      // The condition decides when the button is pressed twice, and undoes the second company.
+      const { count } = await tx.user.updateMany({
+        where: { id: userId, organizationId: null },
+        data: { organizationId: organization.id, role: 'OWNER' },
       });
-      return this.toDto(org);
-    } catch (e) {
-      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-        throw new ConflictException(`Organization slug is already taken`);
+      if (!count) {
+        throw new ConflictException('Ya perteneces a una empresa.');
       }
-      throw e;
-    }
-  }
-
-  private toDto(org: {
-    id: string;
-    name: string;
-    slug: string;
-    plan: 'FREE' | 'PRO' | 'TEAM' | 'ENTERPRISE';
-    createdAt: Date;
-  }): Organization {
-    return {
-      id: org.id as Organization['id'],
-      name: org.name,
-      slug: org.slug as Organization['slug'],
-      plan: org.plan,
-      createdAt: org.createdAt.toISOString() as Organization['createdAt'],
-    };
+      return organization;
+    });
   }
 }
 
-function slugify(input: string): string {
-  return input
+const notFound = (): Error => new NotFoundException('Organization not found');
+
+const slugTaken = (): Error =>
+  new ConflictException('Esa dirección ya la usa otra empresa. Elige una distinta.');
+
+function toOrganization({ id, name, slug, plan, createdAt }: OrganizationRow): Organization {
+  return { id, name, slug, plan, createdAt: createdAt.toISOString() };
+}
+
+/** The name as part of an address, with something added when that one is taken. */
+function slugFor(name: string, taken: boolean): string {
+  const words = name
     .normalize('NFKD')
     .replace(/\p{Diacritic}/gu, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
+    .slice(0, longestSlug - suffixLength - 1)
+    .replace(/^-+|-+$/g, '');
+  const slug = words.length < 2 ? 'empresa' : words;
+  const suffix = randomInt(36 ** suffixLength)
+    .toString(36)
+    .padStart(suffixLength, '0');
+  return taken ? `${slug}-${suffix}` : slug;
 }
