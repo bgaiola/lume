@@ -8,7 +8,7 @@ const {
 } = require('@lume/protocol');
 const { Logger } = require('@nestjs/common');
 
-const { newEmail, startApi } = require('./support/api.cjs');
+const { eventually, newEmail, startApi } = require('./support/api.cjs');
 
 let api;
 before(async () => {
@@ -102,6 +102,39 @@ test('each message in the language of whoever asks for it', async () => {
     body: { email: newEmail(), language: 'constructor' },
     status: 400,
   });
+});
+
+test('a change in how somebody gets in is told to them, in the language of the page', async () => {
+  const { noticeMessage } = require('../dist/common/email/messages');
+  const { EmailService } = require('../dist/common/email/email.service');
+  const email = api.app.get(EmailService);
+  const facts = [
+    { what: 'on' },
+    { what: 'off' },
+    { what: 'recovered', left: 7 },
+    { what: 'reset', who: 'Ruiz &\r\n<b>Hijos</b>' },
+  ];
+  for (const language of Object.keys(noticeMessage)) {
+    const to = newEmail();
+    for (const fact of facts) {
+      email.notify({ to, language, ...fact });
+    }
+    await eventually(() => api.mail.to(to).length === facts.length);
+    const messages = api.mail.to(to);
+    for (const message of messages) {
+      review(message, to, language);
+      assert.match(message.text, /http:\/\/panel\.lume\.test\/ajustes/);
+      assert.match(message.subject, /Lume$|Lume /);
+    }
+    assert.equal(new Set(messages.map(({ subject }) => subject)).size, facts.length);
+    assert.ok(messages.some(({ text }) => /\b7\b/.test(text)));
+    assert.ok(messages.some(({ subject }) => subject.startsWith('Ruiz & <b>Hijos</b> ')));
+    if (language !== 'es') {
+      for (const { text } of messages) {
+        assert.doesNotMatch(text, /\b(correo|desactivado|recuperación|ajustes para|teléfono)\b/);
+      }
+    }
+  }
 });
 
 test('a message that cannot leave is said so, and nobody reads the address in the log', async (t) => {

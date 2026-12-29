@@ -79,6 +79,12 @@ export const privacidad: LegalDocument = {
               '12 meses.',
             ],
             [
+              'La verificación en dos pasos, si la activas',
+              'La clave que comparte tu teléfono, cifrada, y la huella de tus códigos de recuperación.',
+              'Contrato, art. 6.1.b.',
+              'Hasta que la desactivas.',
+            ],
+            [
               'Entrar e invitar',
               'Correo al que se envía el código, el enlace o la invitación.',
               'Contrato, art. 6.1.b.',

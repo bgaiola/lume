@@ -42,8 +42,17 @@ export const memberSchema = z.object({
   role: organizationRoleSchema,
   createdAt: isoDateStringSchema,
   lastSeenAt: isoDateStringSchema.nullable(),
+  /** Whether they also need a code from their phone to sign in. */
+  secondStep: z.boolean(),
 });
 export type Member = z.infer<typeof memberSchema>;
+
+/** Whoever runs the company turns it off for somebody who has lost their phone. */
+export const resetSecondStepRequestSchema = z.object({
+  /** For the message that tells them. */
+  language: languageSchema.default('es'),
+});
+export type ResetSecondStepRequest = z.input<typeof resetSecondStepRequestSchema>;
 export const membersResponseSchema = z.object({ members: z.array(memberSchema) });
 export type MembersResponse = z.infer<typeof membersResponseSchema>;
 

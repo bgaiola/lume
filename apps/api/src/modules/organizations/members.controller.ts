@@ -1,4 +1,5 @@
 import {
+  resetSecondStepRequestSchema,
   updateMemberRequestSchema,
   type AuthenticatedUser,
   type Member,
@@ -14,8 +15,10 @@ import {
   HttpStatus,
   Param,
   Patch,
+  Post,
   UseGuards,
 } from '@nestjs/common';
+import { type z } from 'zod';
 
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AuthGuard } from '../auth/auth.guard';
@@ -40,6 +43,18 @@ export class MembersController {
     @Body(new ZodValidationPipe(updateMemberRequestSchema)) { role }: UpdateMemberRequest,
   ): Promise<Member> {
     return this.members.setRole(user, memberId, role);
+  }
+
+  /** For somebody who has lost their phone and their recovery codes. */
+  @Post(':userId/second-step/off')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  resetSecondStep(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('userId') memberId: string,
+    @Body(new ZodValidationPipe(resetSecondStepRequestSchema))
+    { language }: z.infer<typeof resetSecondStepRequestSchema>,
+  ): Promise<void> {
+    return this.members.resetSecondStep(user, memberId, language);
   }
 
   @Delete(':userId')

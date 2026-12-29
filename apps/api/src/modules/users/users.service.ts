@@ -5,6 +5,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import { type Prisma, type User } from '@prisma/client';
 
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { SecondStepService } from '../auth/second-step.service';
 import { SignInsService } from '../auth/sign-ins.service';
 import { holdTeam } from '../organizations/team-lock';
 import { visibleTo } from '../sessions/session-access.service';
@@ -21,6 +22,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly signIns: SignInsService,
+    private readonly secondStep: SecondStepService,
     private readonly history: SessionHistoryService,
     private readonly ending: SessionEndingService,
   ) {}
@@ -37,9 +39,12 @@ export class UsersService {
           select: { name: true },
         })
       : null;
-    const devices = await this.signIns.devices(user.id, signInId);
+    const [devices, secondStep] = await Promise.all([
+      this.signIns.devices(user.id, signInId),
+      this.secondStep.state(user.id),
+    ]);
     return this.history.export(
-      { exportedAt: new Date().toISOString(), user, organization, devices },
+      { exportedAt: new Date().toISOString(), user, organization, devices, secondStep },
       visibleTo(user).map((scope) => ({ ...scope, hostUserId: user.id })),
     );
   }

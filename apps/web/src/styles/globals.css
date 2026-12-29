@@ -295,6 +295,58 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 0.35rem 1.5rem;
+}
+.recovery-codes code,
+.steps-key {
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+}
+/* What to do, in order. */
+.steps {
+  max-width: 44rem;
+  border-top: 1px solid hsl(var(--border));
+  counter-reset: step;
+}
+.steps > li {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  border-bottom: 1px solid hsl(var(--border));
+  padding-block: 1rem;
+  padding-left: 2.25rem;
+  counter-increment: step;
+}
+.steps > li::before {
+  position: absolute;
+  top: 1rem;
+  left: 0;
+  color: hsl(var(--primary));
+  font-weight: 650;
+  content: counter(step);
+}
+.steps-drawing {
+  width: 184px;
+  height: 184px;
+}
+.steps-key {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+/* On a computer it would open nothing. */
+.steps-here {
+  display: none;
+}
+@media (pointer: coarse) {
+  .steps-here {
+    display: inline-flex;
+    min-height: 2.75rem;
+  }
+}
 .login {
   padding-block: clamp(2.5rem, 9vh, 7rem);
 }

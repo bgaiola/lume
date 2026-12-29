@@ -2,7 +2,16 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { after, before, test } from 'node:test';
-import { customer, launch, meet, openSession, pictureMoves, say, technician } from './actors.mjs';
+import {
+  customer,
+  launch,
+  meet,
+  openSession,
+  phoneCode,
+  pictureMoves,
+  say,
+  technician,
+} from './actors.mjs';
 import { startStack } from './stack.mjs';
 
 // Every main screen as somebody who does not see well, or does not use a mouse, meets it.
@@ -99,6 +108,48 @@ test('the panel reads well', async () => {
   await page.getByRole('heading', { name: 'Nuria, compras' }).waitFor();
   await look(page, 'one session');
   await context.close();
+  done();
+});
+
+test('the second step reads well, from turning it on to signing in with it', async () => {
+  const { look, done } = inspector();
+  const email = 'dos.pasos@example.invalid';
+  const { page, context } = await technician(browser, stack, {
+    session: await stack.signIn(email),
+  });
+  await page.goto(`${stack.urls.panel}/ajustes`);
+  await page.getByRole('button', { name: 'Activar' }).click();
+  await page.getByRole('img', { name: 'Código QR para la aplicación' }).waitFor();
+  const secret = (await page.locator('.steps-key').innerText()).replaceAll(' ', '');
+  const six = page.getByLabel('Escribe las 6 cifras que enseña para Lume.');
+  await six.fill(phoneCode(secret, 40));
+  await page.getByRole('alert').waitFor();
+  await look(page, 'turning it on, with a mistake');
+  await six.fill(phoneCode(secret));
+  const kept = page.getByRole('heading', { name: 'Guarda tus códigos de recuperación' });
+  await kept.waitFor();
+  // Whoever does not see the page hears what comes next.
+  assert.ok(await kept.evaluate((title) => title === document.activeElement));
+  await look(page, 'recovery codes');
+  await page.getByRole('button', { name: 'Desactivar' }).click();
+  await page.getByRole('dialog').waitFor();
+  await look(page, 'turning it off');
+  await context.close();
+
+  const visitor = await browser.newContext({ locale: 'es-ES' });
+  const login = await visitor.newPage();
+  await login.goto(`${stack.urls.panel}/login`);
+  await login.getByLabel('Tu correo').fill(email);
+  const before = stack.logs.api.length;
+  await login.keyboard.press('Enter');
+  await login.getByLabel('Código de 6 cifras').waitFor();
+  await login.keyboard.type((await stack.mail(email, 'callback?token=', before)).code);
+  await login.getByLabel('Código de la aplicación').waitFor();
+  await look(login, 'code of the phone');
+  await login.getByRole('button', { name: 'No tengo el teléfono' }).click();
+  await login.keyboard.press('Tab');
+  await look(login, 'recovery code');
+  await visitor.close();
   done();
 });
 

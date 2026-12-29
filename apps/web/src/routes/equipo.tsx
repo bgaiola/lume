@@ -6,6 +6,7 @@ import {
   type InvitationsResponse,
   type Member,
   type OrganizationRole,
+  type ResetSecondStepRequest,
 } from '@lume/protocol';
 import { formatDate, language, rich, t } from '@lume/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -211,6 +212,38 @@ function Person({
             ? t('Última vez: {when}', { when: formatDate(member.lastSeenAt) })
             : t('Todavía no ha entrado')}
         </p>
+        {member.secondStep && (
+          <p className="flex flex-wrap items-center gap-x-3 text-sm text-ink-secondary">
+            {t('Usa la verificación en dos pasos.')}
+            {!isMe && !fixed && (
+              <Ask
+                className="text-link min-h-11"
+                label={t('Ha perdido el teléfono')}
+                title={t('¿Desactivar la verificación en dos pasos de {name}?', { name })}
+                confirm={t('Desactivar')}
+                run={async () => {
+                  const body: ResetSecondStepRequest = { language: language() };
+                  await accountRequest(`/organizations/me/members/${member.id}/second-step/off`, {
+                    method: 'POST',
+                    body,
+                  });
+                  await cache.invalidateQueries({ queryKey: membersKey });
+                }}
+              >
+                <p>
+                  {t(
+                    'Podrá entrar con el código del correo, y le avisaremos de que lo has hecho tú.',
+                  )}
+                </p>
+                <p>
+                  {t(
+                    'Compruébalo antes de viva voz. Alguien que quisiera entrar en su cuenta pediría lo mismo.',
+                  )}
+                </p>
+              </Ask>
+            )}
+          </p>
+        )}
         {setRole.error && (
           <p role="alert" className="mt-1 text-sm text-danger">
             {problemWords(setRole.error)}

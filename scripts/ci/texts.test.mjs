@@ -20,6 +20,7 @@ const untranslated = [
   / Lume$/,
   / WhatsApp$/,
   / ABC23$/,
+  / ABCDE-23456$/,
   // The legal texts and the date they were reviewed.
   /src\/legal\//,
 ];

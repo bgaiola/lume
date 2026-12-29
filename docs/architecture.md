@@ -35,11 +35,16 @@ The room remembers what happened (`EventJournal` in the technician's browser, se
 | Token                                                               | Who                                                   | For                                                       |
 | ------------------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------- |
 | access (8 h) and a cookie to renew it (30 days unused, 180 at most) | whoever signed in                                     | the panel. Each sign-in can be closed from another device |
+| `second-step` (10 min)                                              | whoever wrote the code of the message                 | to come back with the code of their phone                 |
 | `session-host`                                                      | the technician                                        | the room of one session                                   |
 | `session-technician`                                                | a technician who came with a link from other software | that session and nothing else                             |
 | `session-join`                                                      | the customer                                          | their seat                                                |
 | `session-feedback`                                                  | the customer                                          | the rating, also after the end                            |
 | `lume_...` key                                                      | another program                                       | `/v1/connect`, for one company                            |
+
+### The second step
+
+Whoever turns it on in **Ajustes** needs, after the code of the message, the one that an application on their phone shows (RFC 6238). The secret is stored encrypted with a key that is not in the database, the ten recovery codes only as digests, and none of them works twice. After five wrong codes in a row it waits 15 minutes, and twice as long each time; the recovery codes never wait. The sign-ins that were open go on. Turning it on or off, and signing in with a recovery code, is told to the person by mail. Whoever runs their company can turn it off for them, which is told too.
 
 ## The connection
 

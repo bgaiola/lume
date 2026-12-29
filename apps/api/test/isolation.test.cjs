@@ -20,12 +20,21 @@ const routes = {
   'POST /v1/auth/magic-link': open,
   'POST /v1/auth/magic-link/callback': open,
   'POST /v1/auth/email-code': open,
+  'POST /v1/auth/second-step/enter': open,
   'POST /v1/auth/logout': open,
   'POST /v1/auth/refresh': { by: ['person'] },
   'GET /v1/auth/me': { by: ['person'] },
   'GET /v1/auth/devices': { by: ['person'] },
   'DELETE /v1/auth/devices': { by: ['person'] },
   'DELETE /v1/auth/devices/:id': { by: ['person'], names: 'device', foreign: 404 },
+  'GET /v1/auth/second-step': { by: ['person'] },
+  'POST /v1/auth/second-step/setup': { by: ['person'] },
+  'POST /v1/auth/second-step': {
+    by: ['person'],
+    body: { secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', code: '123456' },
+  },
+  'POST /v1/auth/second-step/recovery-codes': { by: ['person'], body: { code: '123456' } },
+  'POST /v1/auth/second-step/off': { by: ['person'], body: { code: '123456' } },
   'GET /v1/users/me': { by: ['person'] },
   'PATCH /v1/users/me': { by: ['person'], body: { name: 'Intrusa' } },
   'GET /v1/users/me/export': { by: ['person'] },
@@ -43,6 +52,12 @@ const routes = {
     body: { role: 'ADMIN' },
   },
   'DELETE /v1/organizations/me/members/:userId': { by: ['person'], names: 'member', foreign: 404 },
+  'POST /v1/organizations/me/members/:userId/second-step/off': {
+    by: ['person'],
+    names: 'member',
+    foreign: 404,
+    body: {},
+  },
   'GET /v1/organizations/me/invitations': { by: ['person'] },
   'POST /v1/organizations/me/invitations': { by: ['person'], body: { email: 'a@example.invalid' } },
   'DELETE /v1/organizations/me/invitations/:id': {
@@ -159,6 +174,7 @@ async function company(name) {
     schema: null,
   });
   const device = await api.prisma.loginSession.findFirst({ where: { userId: worker.user.id } });
+  await Promise.all([owner, worker].map(api.turnOnSecondStep));
   return {
     owner,
     organizationId: owner.organization.id,
@@ -169,6 +185,7 @@ async function company(name) {
       feedback: customer.feedbackToken,
       host: host.hostToken,
       link: (await api.askToEnter(owner.email)).token,
+      secondStep: await api.sign({ sub: owner.user.id, type: 'second-step' }),
       // Of the owner, but without the sign-in that could be closed.
       loose: await api.sign({
         sub: owner.user.id,
@@ -192,7 +209,7 @@ async function company(name) {
 /** Everything a company has, as it is in the database. */
 async function everythingOf({ organizationId }) {
   const where = { organizationId };
-  const [organization, users, sessions, events, keys, invitations, signIns] = await Promise.all([
+  const all = await Promise.all([
     api.prisma.organization.findMany({ where: { id: organizationId } }),
     api.prisma.user.findMany({ where, orderBy: { id: 'asc' } }),
     api.prisma.session.findMany({ where, orderBy: { id: 'asc' } }),
@@ -200,8 +217,12 @@ async function everythingOf({ organizationId }) {
     api.prisma.apiKey.findMany({ where }),
     api.prisma.invitation.findMany({ where }),
     api.prisma.loginSession.findMany({ where: { user: where }, orderBy: { id: 'asc' } }),
+    api.prisma.secondStep.findMany({ where: { user: where }, orderBy: { userId: 'asc' } }),
   ]);
-  return { organization, users, sessions, events, keys, invitations, signIns };
+  const names = 'organization users sessions events keys invitations signIns secondSteps'.split(
+    ' ',
+  );
+  return Object.fromEntries(names.map((name, i) => [name, all[i]]));
 }
 
 function call(route, thing, token, { body } = {}) {

@@ -95,3 +95,141 @@ export const invitationMessage: Written<InvitationFacts> = {
     note: 'If you do not know who is inviting you, you can ignore this message.',
   }),
 };
+
+/** Something has changed in how somebody gets into their account. */
+export type NoticeFacts =
+  | { what: 'on' | 'off' }
+  /** They came in without their phone. */
+  | { what: 'recovered'; left: number }
+  /** Whoever runs their company turned it off for them. */
+  | { what: 'reset'; who: string };
+
+type Told = Pick<Message, 'subject' | 'paragraphs'>;
+
+const notice =
+  (words: { tell: (facts: NoticeFacts) => Told; button: string; note: string }) =>
+  (facts: NoticeFacts, url: string): Message => {
+    const { subject, paragraphs } = words.tell(facts);
+    const button = { label: words.button, url };
+    return { subject, title: subject, paragraphs, button, note: words.note };
+  };
+
+export const noticeMessage: Readonly<Record<Language, ReturnType<typeof notice>>> = {
+  es: notice({
+    tell: (facts) => {
+      switch (facts.what) {
+        case 'on':
+          return {
+            subject: 'Has activado la verificación en dos pasos de Lume',
+            paragraphs: [
+              'Desde ahora, para entrar en tu cuenta hace falta también el código de tu aplicación.',
+              'Guarda tus códigos de recuperación en un lugar seguro. Con ellos podrás entrar si pierdes el teléfono.',
+            ],
+          };
+        case 'off':
+          return {
+            subject: 'Has desactivado la verificación en dos pasos de Lume',
+            paragraphs: [
+              'Desde ahora, para entrar en tu cuenta basta con el código que te enviamos por correo.',
+            ],
+          };
+        case 'recovered':
+          return {
+            subject: 'Has entrado en Lume con un código de recuperación',
+            paragraphs: [
+              `Ese código ya no sirve. Códigos sin usar: ${facts.left}.`,
+              'Puedes crear otros nuevos en tus ajustes.',
+            ],
+          };
+        case 'reset':
+          return {
+            subject: `${facts.who} ha desactivado tu verificación en dos pasos de Lume`,
+            paragraphs: [
+              'Desde ahora, para entrar en tu cuenta basta con el código que te enviamos por correo.',
+              'Cuando vuelvas a tener tu teléfono, actívala otra vez en tus ajustes.',
+            ],
+          };
+      }
+    },
+    button: 'Abrir mis ajustes',
+    note: 'Si no sabías nada de esto, contesta a este correo cuanto antes.',
+  }),
+  pt: notice({
+    tell: (facts) => {
+      switch (facts.what) {
+        case 'on':
+          return {
+            subject: 'Você ativou a verificação em duas etapas do Lume',
+            paragraphs: [
+              'A partir de agora, para entrar na sua conta também é preciso o código do seu aplicativo.',
+              'Guarde seus códigos de recuperação em um lugar seguro. Com eles você poderá entrar se perder o celular.',
+            ],
+          };
+        case 'off':
+          return {
+            subject: 'Você desativou a verificação em duas etapas do Lume',
+            paragraphs: [
+              'A partir de agora, para entrar na sua conta basta o código que enviamos por e-mail.',
+            ],
+          };
+        case 'recovered':
+          return {
+            subject: 'Você entrou no Lume com um código de recuperação',
+            paragraphs: [
+              `Esse código não serve mais. Códigos sem usar: ${facts.left}.`,
+              'Você pode criar outros novos nas suas configurações.',
+            ],
+          };
+        case 'reset':
+          return {
+            subject: `${facts.who} desativou sua verificação em duas etapas do Lume`,
+            paragraphs: [
+              'A partir de agora, para entrar na sua conta basta o código que enviamos por e-mail.',
+              'Quando você tiver seu celular de novo, ative-a outra vez nas suas configurações.',
+            ],
+          };
+      }
+    },
+    button: 'Abrir minhas configurações',
+    note: 'Se você não sabia de nada disso, responda a este e-mail o quanto antes.',
+  }),
+  en: notice({
+    tell: (facts) => {
+      switch (facts.what) {
+        case 'on':
+          return {
+            subject: 'You have turned on two-step verification in Lume',
+            paragraphs: [
+              'From now on, signing in to your account also takes the code from your app.',
+              'Keep your recovery codes somewhere safe. With them you can sign in if you lose your phone.',
+            ],
+          };
+        case 'off':
+          return {
+            subject: 'You have turned off two-step verification in Lume',
+            paragraphs: [
+              'From now on, the code we send you by email is enough to sign in to your account.',
+            ],
+          };
+        case 'recovered':
+          return {
+            subject: 'You have signed in to Lume with a recovery code',
+            paragraphs: [
+              `That code no longer works. Unused codes: ${facts.left}.`,
+              'You can create new ones in your settings.',
+            ],
+          };
+        case 'reset':
+          return {
+            subject: `${facts.who} has turned off your two-step verification in Lume`,
+            paragraphs: [
+              'From now on, the code we send you by email is enough to sign in to your account.',
+              'When you have your phone again, turn it back on in your settings.',
+            ],
+          };
+      }
+    },
+    button: 'Open my settings',
+    note: 'If this comes as a surprise, answer this message as soon as you can.',
+  }),
+};

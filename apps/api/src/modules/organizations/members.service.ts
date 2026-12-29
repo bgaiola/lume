@@ -1,4 +1,9 @@
-import { type AuthenticatedUser, type Member, type OrganizationRole } from '@lume/protocol';
+import {
+  type AuthenticatedUser,
+  type Language,
+  type Member,
+  type OrganizationRole,
+} from '@lume/protocol';
 import {
   ConflictException,
   ForbiddenException,
@@ -7,9 +12,12 @@ import {
 } from '@nestjs/common';
 import { type Prisma, type User } from '@prisma/client';
 
+import { EmailService } from '../../common/email/email.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { SecondStepService } from '../auth/second-step.service';
 import { SignInsService } from '../auth/sign-ins.service';
 import { SessionEndingService } from '../sessions/session-ending.service';
+import { nameOf } from '../users/person';
 
 import { TeamService } from './team.service';
 
@@ -20,6 +28,8 @@ export class MembersService {
     private readonly prisma: PrismaService,
     private readonly team: TeamService,
     private readonly signIns: SignInsService,
+    private readonly secondStep: SecondStepService,
+    private readonly email: EmailService,
     private readonly ending: SessionEndingService,
   ) {}
 
@@ -48,6 +58,30 @@ export class MembersService {
     });
     const [presented] = await this.present([member]);
     return presented as Member;
+  }
+
+  /**
+   * Turns off the second step of somebody who cannot give a code any more. They
+   * get to know, and whoever asks cannot do it to skip their own.
+   */
+  async resetSecondStep(
+    user: AuthenticatedUser,
+    memberId: string,
+    language: Language,
+  ): Promise<void> {
+    if (memberId === user.id) {
+      throw new ConflictException('La tuya se desactiva en Ajustes, con uno de tus códigos.');
+    }
+    const { member, actor, wasOn } = await this.team.change(user, async (tx, id, actor) => {
+      const member = await this.find(tx, id, memberId);
+      if (actor.role !== 'OWNER' && member.role === 'OWNER') {
+        throw new ForbiddenException('Solo una persona titular puede hacerlo por otra.');
+      }
+      return { member, actor, wasOn: await this.secondStep.remove(tx, member.id) };
+    });
+    if (wasOn) {
+      this.email.notify({ to: member.email, language, what: 'reset', who: nameOf(actor) });
+    }
   }
 
   /**
@@ -108,11 +142,15 @@ export class MembersService {
   }
 
   private async present(members: User[]): Promise<Member[]> {
-    const uses = await this.prisma.loginSession.groupBy({
-      by: ['userId'],
-      where: { userId: { in: members.map(({ id }) => id) } },
-      _max: { lastUsedAt: true },
-    });
+    const ids = members.map(({ id }) => id);
+    const [uses, withSecondStep] = await Promise.all([
+      this.prisma.loginSession.groupBy({
+        by: ['userId'],
+        where: { userId: { in: ids } },
+        _max: { lastUsedAt: true },
+      }),
+      this.secondStep.among(ids),
+    ]);
     const lastSeen = new Map(uses.map(({ userId, _max }) => [userId, _max.lastUsedAt]));
     return members.map(({ id, email, name, role, createdAt }) => ({
       id,
@@ -122,6 +160,7 @@ export class MembersService {
       role: role ?? 'TECHNICIAN',
       createdAt: createdAt.toISOString(),
       lastSeenAt: lastSeen.get(id)?.toISOString() ?? null,
+      secondStep: withSecondStep.has(id),
     }));
   }
 }

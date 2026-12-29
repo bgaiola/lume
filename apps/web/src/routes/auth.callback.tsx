@@ -1,4 +1,4 @@
-import { type AuthSession } from '@lume/protocol';
+import { type SignInResponse } from '@lume/protocol';
 import { t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
 import { createRoute, Link, useRouter, useSearch } from '@tanstack/react-router';
@@ -6,8 +6,8 @@ import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
 
-import { signIn, takeNext } from '@/lib/account';
 import { ApiClientError, apiRequest } from '@/lib/api';
+import { EnterSecondStep, useEntrance } from '@/panel/second-step';
 import { problemWords } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -19,22 +19,29 @@ function AuthCallbackPage(): JSX.Element {
   const { token } = useSearch({ from: Route.id });
   const router = useRouter();
   const signedIn = useAuthStore((state) => state.isAuthenticated());
+  const entrance = useEntrance();
   const enter = useMutation({
     mutationFn: (link: string) =>
-      apiRequest<AuthSession>('/auth/magic-link/callback', {
+      apiRequest<SignInResponse>('/auth/magic-link/callback', {
         method: 'POST',
         body: { token: link },
       }),
-    onSuccess: (session) => {
-      signIn(session);
-      router.history.replace(takeNext());
-    },
+    onSuccess: entrance.enter,
   });
   const used = enter.error instanceof ApiClientError && enter.error.statusCode < 500;
   return (
     <main className="frame flex min-h-dvh flex-col items-start justify-center gap-5 py-10">
       <Wordmark />
-      {token && !used ? (
+      {entrance.ticket ? (
+        <div>
+          <h1 className="page-title">{t('Entrar en Lume')}</h1>
+          <EnterSecondStep
+            ticket={entrance.ticket}
+            onEnter={entrance.enter}
+            restart={() => void router.navigate({ to: '/login', replace: true })}
+          />
+        </div>
+      ) : token && !used ? (
         <>
           <h1 className="page-title">{t('Entrar en Lume')}</h1>
           <button

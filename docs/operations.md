@@ -42,6 +42,8 @@ Afterwards the volume `lume-production_waitlist` is used by nobody and can be de
 
 `infrastructure/docker/deploy.sh --back` starts the version that was there before. The database stays as it is: migrations only add, so the earlier version works with the newer schema. If data has to go back too, use the copy made before the deployment (below).
 
+The version of 2026 does not know about the second step. While it runs, the code in the message is enough to sign in.
+
 For a site: Render, the service, **Events**, **Rollback** on the deploy that worked. When the server goes back and the sites have already been published, take them back too: the new ones ask for things that the earlier server does not have.
 
 ## What is watched
@@ -66,6 +68,16 @@ Start what is missing, without touching the rest:
 ```bash
 cd infrastructure/docker && docker compose --env-file ~/.local/share/lume-production/compose.env -f production.yml up -d --no-recreate
 ```
+
+## Somebody who cannot sign in
+
+With the second step on, signing in takes a code from their phone or one of their recovery codes. Whoever runs their company turns it off in **Equipo**. When there is nobody else, it is done here, and only after making sure of who is asking: call the number that the company already had, never the one in the message.
+
+```bash
+docker exec lume-production-db psql -U lume -d lume -c "DELETE FROM \"SecondStep\" WHERE \"userId\" = (SELECT \"id\" FROM \"User\" WHERE \"email\" = 'person@company.com')"
+```
+
+Then write to them, at the address of the account, that it has been done.
 
 ## The database
 
@@ -110,11 +122,17 @@ Delete `lume_wrong` when nothing in it is needed. Do this with a copy of yesterd
 | ------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------- |
 | `JWT_SECRET`                          | API and signaling | in both at once. Everybody signs in again and the sessions in progress have to be opened again |
 | `SIGNALING_WEBHOOK_SECRET`            | API and signaling | in both at once. Nobody notices                                                                |
-| `MAGIC_LINK_SECRET`                   | API               | codes and links already sent stop working                                                      |
+| `MAGIC_LINK_SECRET`                   | API               | codes and links already sent stop working, and so does the second step of everybody: see below |
 | `RESEND_API_KEY`, Cloudflare's tokens | API               | make the new one, change it, restart, delete the old one                                       |
 | `lume_...` keys of other programs     | whoever made them | each company deletes and makes its own in **Ajustes**                                          |
 
 After a change: `docker compose ... up -d --force-recreate api signaling`. The API refuses to start in production with a secret from the examples.
+
+`MAGIC_LINK_SECRET` also encrypts what the phones of the second step share with the API. With another one, whoever has it on cannot sign in, not even with their recovery codes. Empty it at the same time, and tell them to turn it on again:
+
+```bash
+docker exec lume-production-db psql -U lume -d lume -c 'TRUNCATE "SecondStep"'
+```
 
 ## Render, once
 

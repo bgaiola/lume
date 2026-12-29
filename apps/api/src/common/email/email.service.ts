@@ -8,9 +8,11 @@ import { renderHtml, renderText } from './layout';
 import {
   accessMessage,
   invitationMessage,
+  noticeMessage,
   type AccessFacts,
   type InvitationFacts,
   type Message,
+  type NoticeFacts,
 } from './messages';
 
 /** Somebody is looking at a screen while the message leaves. */
@@ -20,6 +22,7 @@ interface Recipient {
   to: string;
   language: Language;
 }
+export type Notice = Recipient & NoticeFacts;
 
 /** Hands each message to Resend, which delivers it. */
 @Injectable()
@@ -45,6 +48,17 @@ export class EmailService {
   }: Recipient & InvitationFacts): Promise<void> {
     const names = { company: oneLine(company), inviter: oneLine(inviter) };
     await this.send({ to, language }, invitationMessage[language]({ ...facts, ...names }));
+  }
+
+  /**
+   * Tells somebody that the way into their account has changed, in case it was
+   * not them. What they did is done, whether the message arrives or not.
+   */
+  notify({ to, language, ...facts }: Notice): void {
+    const url = new URL('/ajustes', this.config.get('lumePublicUrl', { infer: true })).toString();
+    const known = facts.what === 'reset' ? { ...facts, who: oneLine(facts.who) } : facts;
+    // A failure is already in the log.
+    this.send({ to, language }, noticeMessage[language](known, url)).catch(() => undefined);
   }
 
   private async send({ to, language }: Recipient, message: Message): Promise<void> {

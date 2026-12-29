@@ -9,6 +9,7 @@ const {
   isoDateStringSchema,
   listSessionsResponseSchema,
   loginDeviceSchema,
+  secondStepStateSchema,
   sessionDetailResponseSchema,
 } = require('@lume/protocol');
 const { z } = require('zod');
@@ -21,6 +22,7 @@ const exportSchema = z.object({
   user: authenticatedUserSchema,
   organization: z.object({ name: z.string() }).nullable(),
   devices: z.array(loginDeviceSchema),
+  secondStep: secondStepStateSchema,
   sessions: z.array(sessionDetailResponseSchema),
 });
 

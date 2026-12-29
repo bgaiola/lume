@@ -1,5 +1,6 @@
 /** The two people in a support session, each in a separate browser profile. */
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { chromium } from 'playwright-core';
 
 export function launch(options = {}) {
@@ -418,4 +419,21 @@ export async function pictureMoves(panel, label, timeout = 20_000) {
     .catch(() => {
       throw new Error(`${label}: the technician's picture did not move`);
     });
+}
+
+/** What the application on their phone shows, now or in some half minutes. */
+export function phoneCode(secret, ahead = 0) {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const bits = [...secret].map((letter) => letters.indexOf(letter).toString(2).padStart(5, '0'));
+  const key = Buffer.from(
+    bits
+      .join('')
+      .match(/.{8}/g)
+      .map((byte) => parseInt(byte, 2)),
+  );
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + ahead));
+  const mac = createHmac('sha1', key).update(counter).digest();
+  const number = mac.readUInt32BE(mac.at(-1) & 15) & 0x7fffffff;
+  return String(number % 1_000_000).padStart(6, '0');
 }

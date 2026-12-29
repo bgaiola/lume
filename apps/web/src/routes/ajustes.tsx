@@ -17,6 +17,7 @@ import { accountRequest, requireAccount, signOut } from '@/lib/account';
 import { Ask } from '@/panel/ask';
 import { DownloadData } from '@/panel/download-data';
 import { Problem } from '@/panel/problem';
+import { SecondStepSettings } from '@/panel/second-step-settings';
 import { apiKeysKey, useApiKeys, useMembers } from '@/panel/team';
 import { useCompany } from '@/panel/use-company';
 import { personWords, problemWords } from '@/panel/words';
@@ -34,6 +35,7 @@ function SettingsPage(): JSX.Element {
             <LanguageChoice />
           </p>
           <Devices />
+          <SecondStepSettings />
           {(user.role === 'OWNER' || user.role === 'ADMIN') && <Keys />}
           <Data user={user} />
         </>

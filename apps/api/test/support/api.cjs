@@ -12,7 +12,9 @@ const {
   joinSessionResponseSchema,
   memberSchema,
   organizationSchema,
+  recoveryCodesResponseSchema,
   requestMagicLinkResponseSchema,
+  secondStepSetupResponseSchema,
 } = require('@lume/protocol');
 
 const { createDatabase } = require('./database.cjs');
@@ -223,6 +225,31 @@ async function startApi({ env = {}, database: existing } = {}) {
         });
       }
       return { ...person, user: { ...user, role } };
+    },
+    /** Turns the second step on. Answers what their phone and their paper have. */
+    async turnOnSecondStep({ token, user }) {
+      const { codeAt } = require('../../dist/common/crypto/one-time-codes');
+      const now = () => Math.floor(Date.now() / 30_000);
+      const { secret, uri } = await api.post('/auth/second-step/setup', {
+        token,
+        schema: secondStepSetupResponseSchema,
+      });
+      const { recoveryCodes } = await api.post('/auth/second-step', {
+        token,
+        body: { secret, code: codeAt(secret, now()) },
+        schema: recoveryCodesResponseSchema,
+      });
+      return {
+        secret,
+        uri,
+        recoveryCodes,
+        /** As if some time had gone by since the last one they used. */
+        async phone() {
+          const where = { userId: user.id };
+          await api.prisma.secondStep.update({ where, data: { usedStep: 0 } });
+          return codeAt(secret, now());
+        },
+      };
     },
     /** A company with a program that opens sessions for it. */
     async connected(name) {

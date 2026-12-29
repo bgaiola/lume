@@ -52,6 +52,7 @@ export const seguridad: LegalDocument = {
           type: 'list',
           items: [
             'Se entra sin contraseña, con un código o un enlace que caducan en 15 minutos y valen una vez. Cada persona ve desde dónde tiene su cuenta abierta y puede cerrarla.',
+            'Cada persona puede activar la verificación en dos pasos: además del código del correo, hace falta el de su teléfono. Quien administra una empresa ve quién la usa.',
             'Cada empresa ve solo sus sesiones. Quien sale de un equipo pierde el acceso en el acto.',
             'Las claves para otros programas se enseñan una sola vez y se guardan de forma que nadie puede leerlas.',
             'Los datos están en Alemania, con una copia diaria cifrada fuera de ese servidor.',

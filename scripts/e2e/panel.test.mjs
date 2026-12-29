@@ -3,6 +3,7 @@
  * and another program that opens a session for somebody.
  */
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 
 import {
@@ -11,6 +12,7 @@ import {
   enterSharingDesktop,
   launch,
   openSession,
+  phoneCode,
   pictureMoves,
   technician,
   until,
@@ -342,6 +344,89 @@ test('whoever leaves may know a key, and the panel says so until it is gone', as
   assert.equal((await as(made.body.secret)('GET', '/connect/sessions')).status, 401);
   assert.deepEqual(boss.page.problems, []);
   await Promise.all([boss.context.close(), colleague.context.close()]);
+});
+
+test('whoever turns on the second step needs their phone, or the codes they kept', async () => {
+  const boss = await holder('Cocinas de Ejemplo');
+  const colleague = await colleagueOf(boss, 'Pedro Gil');
+  const { page } = colleague;
+  await page.goto(stack.urls.panel + '/ajustes');
+  await page.getByRole('button', { name: 'Activar' }).click();
+  await page.getByRole('img', { name: 'Código QR para la aplicación' }).waitFor();
+  const secret = (await page.locator('.steps-key').innerText()).replaceAll(' ', '');
+  const six = page.getByLabel('Escribe las 6 cifras que enseña para Lume.');
+  await six.fill(phoneCode(secret, 40));
+  await page.getByText('Ese código no es válido. Espera a que cambie').waitFor();
+  await six.fill(phoneCode(secret));
+  await page.getByText('Guarda tus códigos de recuperación').waitFor();
+  const kept = await page.locator('.recovery-codes li').allInnerTexts();
+  assert.equal(kept.length, 10);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Descargar', exact: true }).click();
+  const file = await readFile(await (await download).path(), 'utf8');
+  for (const code of kept) assert.ok(file.includes(code));
+  await page.getByRole('button', { name: 'Ya los he guardado' }).click();
+  await page.getByText('Códigos de recuperación sin usar: 10.').waitFor();
+
+  /** As far as the question that only their phone answers. */
+  const askedFor = async (where) => {
+    await where.goto(stack.urls.panel + '/equipo');
+    await where.getByLabel('Tu correo').fill(colleague.email);
+    const before = stack.logs.api.length;
+    await where.getByRole('button', { name: 'Enviar código' }).click();
+    const { code } = await stack.mail(colleague.email, 'callback?token=', before);
+    await where.getByLabel('Código de 6 cifras').fill(code);
+  };
+  const other = await visitor();
+  await askedFor(other.page);
+  const fromPhone = other.page.getByLabel('Código de la aplicación');
+  // The one that turned it on has been used, and the next one is already good.
+  await fromPhone.fill(phoneCode(secret, 40));
+  await other.page.getByText('Ese código no es válido. Espera a que cambie').waitFor();
+  await fromPhone.fill(phoneCode(secret, 1));
+  await other.page.waitForURL('**/equipo');
+  await other.context.close();
+
+  // From the link in the message, and without the phone.
+  const lost = await visitor();
+  await lost.page.goto(stack.urls.panel + '/login');
+  await lost.page.getByLabel('Tu correo').fill(colleague.email);
+  const before = stack.logs.api.length;
+  await lost.page.getByRole('button', { name: 'Enviar código' }).click();
+  await lost.page.goto((await stack.mail(colleague.email, 'callback?token=', before)).url);
+  await lost.page.getByRole('button', { name: 'Entrar en mi cuenta' }).click();
+  await lost.page.getByRole('button', { name: 'No tengo el teléfono' }).click();
+  await lost.page.getByLabel('Código de recuperación').fill(kept[3].toLowerCase());
+  await lost.page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await lost.page.waitForURL('**/dashboard');
+  await lost.page.goto(stack.urls.panel + '/ajustes');
+  await lost.page.getByText('Códigos de recuperación sin usar: 9.').waitFor();
+
+  // New ones, with one of the old, which stop working.
+  await lost.page.getByRole('button', { name: 'Crear códigos nuevos' }).click();
+  await lost.page.getByLabel('Código de la aplicación o de recuperación').fill(kept[4]);
+  await confirm(lost.page, 'Crear');
+  await lost.page.getByText('Guarda tus códigos de recuperación').waitFor();
+  await lost.page.getByRole('button', { name: 'Desactivar' }).click();
+  await lost.page.getByLabel('Código de la aplicación o de recuperación').fill(kept[5]);
+  await lost.page.getByRole('dialog').getByRole('button', { name: 'Desactivar' }).click();
+  await lost.page.getByText('Ese código no es válido. Espera a que cambie').waitFor();
+  await lost.context.close();
+
+  // Whoever runs the company opens the door again, and only that one.
+  await boss.page.goto(stack.urls.panel + '/equipo');
+  const person = boss.page.getByRole('listitem').filter({ hasText: colleague.email });
+  await person.getByRole('button', { name: 'Ha perdido el teléfono' }).click();
+  await confirm(boss.page, 'Desactivar');
+  await person.getByText('Usa la verificación en dos pasos.').waitFor({ state: 'detached' });
+  const again = await visitor();
+  await askedFor(again.page);
+  await again.page.waitForURL('**/equipo');
+  await again.context.close();
+  for (const each of [boss, colleague]) {
+    assert.deepEqual(each.page.problems, []);
+    await each.context.close();
+  }
 });
 
 test('messages arrive in the language of the page', async () => {

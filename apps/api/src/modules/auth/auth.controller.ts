@@ -2,6 +2,7 @@ import {
   emailCodeRequestSchema,
   magicLinkCallbackRequestSchema,
   requestMagicLinkRequestSchema,
+  secondStepRequestSchema,
   type AuthSession,
   type AuthenticatedUser,
   type EmailCodeRequest,
@@ -9,6 +10,7 @@ import {
   type MagicLinkCallbackRequest,
   type RequestMagicLinkRequest,
   type RequestMagicLinkResponse,
+  type SignInResponse,
 } from '@lume/protocol';
 import {
   Body,
@@ -27,6 +29,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { type Request, type Response } from 'express';
+import { type z } from 'zod';
 
 import { digestOf } from '../../common/crypto/secrets';
 import { timingSafeEqualString } from '../../common/crypto/timing-safe-equal';
@@ -39,6 +42,7 @@ import { AuthService } from './auth.service';
 import { CurrentSignIn, CurrentUser } from './caller.decorators';
 import { describeDevice } from './device-description';
 import { LoginCookieService } from './login-cookie.service';
+import { SecondStepService } from './second-step.service';
 import { SignInsService } from './sign-ins.service';
 
 @Controller('auth')
@@ -46,6 +50,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly signIns: SignInsService,
+    private readonly secondStep: SecondStepService,
     private readonly cookie: LoginCookieService,
   ) {}
 
@@ -70,11 +75,11 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @Body(new ZodValidationPipe(magicLinkCallbackRequestSchema)) body: MagicLinkCallbackRequest,
-  ): Promise<AuthSession> {
+  ): Promise<SignInResponse> {
     // Otherwise a page could sign its visitors in as somebody it chose, and read what they do.
     this.cookie.refuseOtherSites(req);
     const user = await this.auth.completeMagicLink(body.token);
-    return this.enter(req, res, user.id);
+    return this.enterOrAsk(req, res, user.id);
   }
 
   @Post('email-code')
@@ -83,10 +88,23 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @Body(new ZodValidationPipe(emailCodeRequestSchema)) body: EmailCodeRequest,
-  ): Promise<AuthSession> {
+  ): Promise<SignInResponse> {
     this.cookie.refuseOtherSites(req);
     const user = await this.auth.completeEmailCode(body);
-    return this.enter(req, res, user.id);
+    return this.enterOrAsk(req, res, user.id);
+  }
+
+  /** The other half, for whoever also needs a code from their phone. */
+  @Post('second-step/enter')
+  @HttpCode(HttpStatus.OK)
+  async enterWithSecondStep(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body(new ZodValidationPipe(secondStepRequestSchema))
+    { ticket, ...written }: z.infer<typeof secondStepRequestSchema>,
+  ): Promise<AuthSession> {
+    this.cookie.refuseOtherSites(req);
+    return this.enter(req, res, await this.secondStep.complete(ticket, written));
   }
 
   @Get('me')
@@ -179,6 +197,11 @@ export class AuthController {
     if (!(await this.signIns.close({ id, userId: user.id }))) {
       throw new NotFoundException('Device not found');
     }
+  }
+
+  private async enterOrAsk(req: Request, res: Response, userId: string): Promise<SignInResponse> {
+    const ticket = await this.secondStep.ticketFor(userId);
+    return ticket ? { secondStep: ticket } : this.enter(req, res, userId);
   }
 
   private async enter(req: Request, res: Response, userId: string): Promise<AuthSession> {

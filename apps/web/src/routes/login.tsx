@@ -1,21 +1,17 @@
-import { emailSchema, type AuthSession, type RequestMagicLinkRequest } from '@lume/protocol';
+import { emailSchema, type RequestMagicLinkRequest, type SignInResponse } from '@lume/protocol';
 import { language, LanguageChoice, rich, t, Wordmark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
-import {
-  createRoute,
-  redirect,
-  useRouter,
-  useRouterState,
-  useSearch,
-} from '@tanstack/react-router';
+import { createRoute, redirect, useRouterState, useSearch } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { Route as RootRoute } from './__root';
 
-import { isOurs, rememberNext, renew, signIn, takeNext } from '@/lib/account';
+import { Digits } from '@/components/digits';
+import { isOurs, rememberNext, renew } from '@/lib/account';
 import { ApiClientError, apiRequest } from '@/lib/api';
 import { env } from '@/lib/env';
+import { EnterSecondStep, useEntrance } from '@/panel/second-step';
 import { problemWords } from '@/panel/words';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -24,6 +20,7 @@ function LoginPage(): JSX.Element {
   const invited = useRouterState({ select: ({ location }) => location.state.email });
   const [email, setEmail] = useState(invited ?? '');
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const { enter, ticket, forget } = useEntrance();
 
   // The link in the message opens another tab. It goes on to the same place.
   useEffect(() => rememberNext(next), [next]);
@@ -35,6 +32,11 @@ function LoginPage(): JSX.Element {
     },
     onSuccess: (_, address) => setSentTo(address),
   });
+  const startAgain = () => {
+    send.reset();
+    setSentTo(null);
+    forget();
+  };
 
   return (
     <>
@@ -50,15 +52,15 @@ function LoginPage(): JSX.Element {
       </header>
       <main className="frame login">
         <h1 className="page-title">{t('Panel para dar soporte')}</h1>
-        {sentTo ? (
+        {ticket ? (
+          <EnterSecondStep ticket={ticket} onEnter={enter} restart={startAgain} />
+        ) : sentTo ? (
           <EnterCode
             email={sentTo}
+            onEnter={enter}
             sending={send.isPending}
             sendAgain={() => send.mutate(sentTo)}
-            changeEmail={() => {
-              send.reset();
-              setSentTo(null);
-            }}
+            changeEmail={startAgain}
           />
         ) : (
           <AskEmail
@@ -169,28 +171,26 @@ function AskEmail({
 
 function EnterCode({
   email,
+  onEnter,
   sending,
   sendAgain,
   changeEmail,
 }: {
   email: string;
+  onEnter: (answer: SignInResponse) => void;
   sending: boolean;
   sendAgain: () => void;
   changeEmail: () => void;
 }): JSX.Element {
   const id = useId();
-  const router = useRouter();
   const [code, setCode] = useState('');
   const enter = useMutation({
     mutationFn: (digits: string) =>
-      apiRequest<AuthSession>('/auth/email-code', {
+      apiRequest<SignInResponse>('/auth/email-code', {
         method: 'POST',
         body: { email, code: digits },
       }),
-    onSuccess: (session) => {
-      signIn(session);
-      router.history.replace(takeNext());
-    },
+    onSuccess: onEnter,
   });
   return (
     <form
@@ -213,25 +213,15 @@ function EnterCode({
       <label htmlFor={id} className="mt-2 font-semibold">
         {t('Código de 6 cifras')}
       </label>
-      <input
+      <Digits
         id={id}
-        className="field login-code"
-        name="one-time-code"
-        autoFocus
-        autoComplete="one-time-code"
-        inputMode="numeric"
-        maxLength={12}
-        aria-invalid={enter.isError}
-        aria-describedby={enter.isError ? `${id}-wrong` : undefined}
         value={code}
-        onChange={(event) => {
-          const digits = event.target.value.replace(/\D/g, '').slice(0, 6);
+        onChange={(digits) => {
           setCode(digits);
           enter.reset();
-          if (digits.length === 6 && digits !== code) {
-            enter.mutate(digits);
-          }
         }}
+        onComplete={enter.mutate}
+        problem={enter.error ? `${id}-wrong` : undefined}
       />
       {enter.error && (
         <p id={`${id}-wrong`} role="alert" className="text-danger">

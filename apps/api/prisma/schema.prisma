@@ -99,6 +99,7 @@ model User {
   loginSessions  LoginSession[]
   invitations    Invitation[]
   apiKeys        ApiKey[]
+  secondStep     SecondStep?
 
   @@index([organizationId])
 }
@@ -207,6 +208,23 @@ model LoginSession {
 
   @@index([userId, lastUsedAt])
   @@index([createdAt])
+}
+
+// Somebody who also needs a code from their phone to sign in. Turning it off
+// removes the row.
+model SecondStep {
+  userId        String    @id
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime  @default(now())
+  // What the application on their phone knows too, encrypted.
+  secret        String
+  // For when the phone is lost. Digests, and each one goes when it is used.
+  recoveryCodes String[]
+  // The half minute of the last code used. None works twice.
+  usedStep      Int
+  // Wrong codes in a row. Too many, and the application's have to wait.
+  failures      Int       @default(0)
+  lockedUntil   DateTime?
 }
 
 // Exists only while it can be accepted: using it, withdrawing it or inviting

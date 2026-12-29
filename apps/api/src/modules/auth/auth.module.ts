@@ -10,6 +10,8 @@ import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { LoginCookieService } from './login-cookie.service';
 import { MagicLinkService } from './magic-link.service';
+import { SecondStepController } from './second-step.controller';
+import { SecondStepService } from './second-step.service';
 import { SignInsService } from './sign-ins.service';
 import { TokensService } from './tokens.service';
 
@@ -27,15 +29,16 @@ import { TokensService } from './tokens.service';
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, SecondStepController],
   providers: [
     AuthGuard,
     AuthService,
     LoginCookieService,
     MagicLinkService,
+    SecondStepService,
     SignInsService,
     TokensService,
   ],
-  exports: [AuthGuard, SignInsService, TokensService],
+  exports: [AuthGuard, SecondStepService, SignInsService, TokensService],
 })
 export class AuthModule {}

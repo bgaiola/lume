@@ -63,6 +63,78 @@ export const authSessionSchema = z.object({
 });
 export type AuthSession = z.infer<typeof authSessionSchema>;
 
+/* -------------------------------------------------------------------------- */
+/*  Second step                                                                */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * What whoever has the second step on gets after the code of the message. It
+ * goes back with a code from their phone.
+ */
+export const secondStepNeededSchema = z.object({ secondStep: z.string().min(20) });
+export type SecondStepNeeded = z.infer<typeof secondStepNeededSchema>;
+
+/** Everything signing in can answer. */
+export const signInResponseSchema = z.union([authSessionSchema, secondStepNeededSchema]);
+export type SignInResponse = z.infer<typeof signInResponseSchema>;
+
+/**
+ * Six digits from the application on their phone, or one of the codes they
+ * keep for when it is lost. People copy those from paper: spaces, hyphens and
+ * small letters are fine.
+ */
+export const secondStepCodeSchema = z
+  .string()
+  .max(40)
+  .transform((written) => written.replace(/[\s-]/g, '').toUpperCase())
+  .pipe(z.string().regex(/^(?:[0-9]{6}|[2-9A-HJKMNP-Z]{10})$/));
+
+/** Half of what signs somebody in: the other half was the code of the message. */
+export const secondStepRequestSchema = z.object({
+  ticket: z.string().min(20).max(2_000),
+  code: secondStepCodeSchema,
+  /** For the message that says a recovery code has been used. */
+  language: languageSchema.default('es'),
+});
+export type SecondStepRequest = z.input<typeof secondStepRequestSchema>;
+
+export const secondStepStateSchema = z.object({
+  /** Null while it is off. */
+  since: isoDateStringSchema.nullable(),
+  recoveryCodesLeft: z.number().int().nonnegative(),
+});
+export type SecondStepState = z.infer<typeof secondStepStateSchema>;
+
+/** What their application needs, to read with its camera or to write by hand. */
+export const secondStepSetupResponseSchema = z.object({
+  secret: z.string().regex(/^[A-Z2-7]{32}$/),
+  uri: z.string().startsWith('otpauth://totp/'),
+});
+export type SecondStepSetupResponse = z.infer<typeof secondStepSetupResponseSchema>;
+
+/** Turns it on, with a code that proves that their application has it. */
+export const turnOnSecondStepRequestSchema = z.object({
+  secret: secondStepSetupResponseSchema.shape.secret,
+  code: secondStepCodeSchema,
+  language: languageSchema.default('es'),
+});
+export type TurnOnSecondStepRequest = z.input<typeof turnOnSecondStepRequestSchema>;
+
+/** To turn it off, or to get new recovery codes, an open panel is not enough. */
+export const withSecondStepRequestSchema = z.object({
+  code: secondStepCodeSchema,
+  language: languageSchema.default('es'),
+});
+export type WithSecondStepRequest = z.input<typeof withSecondStepRequestSchema>;
+
+/** Told once. */
+export const recoveryCodesResponseSchema = z.object({ recoveryCodes: z.array(z.string()) });
+export type RecoveryCodesResponse = z.infer<typeof recoveryCodesResponseSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*  Devices                                                                    */
+/* -------------------------------------------------------------------------- */
+
 /** One place where this person is signed in. */
 export const loginDeviceSchema = z.object({
   id: cuidSchema,
@@ -95,6 +167,13 @@ export const accessTokenPayloadSchema = z.object({
   sid: cuidSchema,
 });
 export type AccessTokenPayload = z.infer<typeof accessTokenPayloadSchema>;
+
+/** Whoever has it has read the message, and still owes the second step. */
+export const secondStepTokenPayloadSchema = z.object({
+  sub: cuidSchema,
+  type: z.literal('second-step'),
+});
+export type SecondStepTokenPayload = z.infer<typeof secondStepTokenPayloadSchema>;
 
 export const magicLinkTokenPayloadSchema = z.object({
   sub: emailSchema,
