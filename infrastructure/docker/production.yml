@@ -7,8 +7,6 @@ services:
     networks: [lume]
     mem_limit: 384m
     cpus: 1
-    volumes:
-      - waitlist:/app/apps/api/data
     command: ["sh", "-ec", "cd apps/api && node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -43,5 +41,3 @@ networks:
   lume:
     name: lume-production
     external: true
-volumes:
-  waitlist:

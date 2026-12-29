@@ -1,6 +1,5 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { mkdir, appendFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import {
   macosArm64ReleaseVersion,
@@ -26,7 +25,6 @@ export type DownloadResolution =
     };
 
 const STATIC_ROOT = resolve(__dirname, '..', '..', '..', 'public', 'downloads');
-const WAITLIST_FILE = resolve(__dirname, '..', '..', '..', 'data', 'waitlist.jsonl');
 
 const macInstaller = `Lume_${macosArm64ReleaseVersion}_aarch64.dmg`;
 const macReleaseUrl = `https://github.com/bgaiola/lume/releases/download/macos-arm64-v${macosArm64ReleaseVersion}/${macInstaller}`;
@@ -161,23 +159,5 @@ export class DownloadsService {
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  /**
-   * Appends a waitlist entry as one JSONL line. Phase 1 keeps this off
-   * the database to avoid a migration; the file is small and append-only.
-   */
-  async addToWaitlist(email: string, platform: DesktopPlatform): Promise<void> {
-    const entry = {
-      email: email.toLowerCase().trim(),
-      platform,
-      createdAt: new Date().toISOString(),
-    };
-    await mkdir(dirname(WAITLIST_FILE), { recursive: true });
-    await appendFile(WAITLIST_FILE, `${JSON.stringify(entry)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    this.logger.log(`Waitlist registration for ${entry.platform}`);
   }
 }
