@@ -15,10 +15,8 @@ interface AuthState {
 }
 
 /**
- * Persistent auth store. Tokens live in localStorage so reloads keep the
- * user logged in. We deliberately do not put the refresh token on the JS
- * side: it lives on the API as an HttpOnly cookie (planned). Phase 1 only
- * ships the access token.
+ * Who is signed in, kept so that a reload does not ask again. Only the short
+ * access token is here. What renews it is in a cookie that scripts cannot read.
  */
 export const useAuthStore = create<AuthState>()(
   persist(

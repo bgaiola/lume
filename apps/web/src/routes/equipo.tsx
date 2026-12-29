@@ -18,6 +18,7 @@ import { Route as RootRoute } from './__root';
 import { AppShell } from '@/components/layout/app-shell';
 import { accountRequest, requireAccount } from '@/lib/account';
 import { Ask } from '@/panel/ask';
+import { DownloadData } from '@/panel/download-data';
 import { refreshMe } from '@/panel/me';
 import { Problem } from '@/panel/problem';
 import { useCompany } from '@/panel/use-company';
@@ -110,6 +111,7 @@ function Company({ user, manages }: { user: AuthenticatedUser; manages: boolean 
           <People me={user} />
           <Invitations />
           <Rename key={company.name} name={company.name} />
+          <CompanyData />
         </>
       ) : (
         <>
@@ -466,6 +468,28 @@ function Rename({ name }: { name: string }): JSX.Element {
           {problemWords(save.error)}
         </p>
       )}
+    </section>
+  );
+}
+
+/** Nobody has to stay because their history is here. */
+function CompanyData(): JSX.Element {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="panel-section">
+      <h2 id={id} className="section-title">
+        {t('Datos de la empresa')}
+      </h2>
+      <p className="mb-5 mt-2 max-w-2xl text-ink-secondary">
+        {t(
+          'El equipo, las invitaciones, las claves y todas las sesiones con sus permisos, notas y valoraciones. En un archivo JSON, que otros programas pueden leer.',
+        )}
+      </p>
+      <DownloadData
+        path="/organizations/me/export"
+        fileName="lume-empresa"
+        label={t('Descargar los datos de la empresa')}
+      />
     </section>
   );
 }

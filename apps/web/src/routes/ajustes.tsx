@@ -6,7 +6,7 @@ import {
   type LoginDevice,
   type LoginDevicesResponse,
 } from '@lume/protocol';
-import { formatDate, saveFile, t } from '@lume/ui';
+import { formatDate, t } from '@lume/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute } from '@tanstack/react-router';
 import { useId, useState } from 'react';
@@ -16,6 +16,7 @@ import { Route as RootRoute } from './__root';
 import { AppShell } from '@/components/layout/app-shell';
 import { accountRequest, requireAccount, signOut } from '@/lib/account';
 import { Ask } from '@/panel/ask';
+import { DownloadData } from '@/panel/download-data';
 import { Problem } from '@/panel/problem';
 import { useCompany } from '@/panel/use-company';
 import { problemWords } from '@/panel/words';
@@ -301,14 +302,6 @@ function Key({ apiKey }: { apiKey: ApiKey }): JSX.Element {
 function Data({ user }: { user: AuthenticatedUser }): JSX.Element {
   const id = useId();
   const { company } = useCompany();
-  const download = useMutation({
-    mutationFn: () => accountRequest<unknown>('/users/me/export'),
-    onSuccess: (data) =>
-      saveFile(
-        new Blob([JSON.stringify(data, null, 2)]),
-        `lume-${new Date().toISOString().slice(0, 10)}.json`,
-      ),
-  });
   return (
     <section aria-labelledby={id} className="panel-section">
       <h2 id={id} className="section-title">
@@ -320,14 +313,7 @@ function Data({ user }: { user: AuthenticatedUser }): JSX.Element {
         )}
       </p>
       <div className="mt-5 flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="action-secondary"
-          disabled={download.isPending}
-          onClick={() => download.mutate()}
-        >
-          {download.isPending ? t('Preparando…') : t('Descargar mis datos')}
-        </button>
+        <DownloadData path="/users/me/export" fileName="lume" label={t('Descargar mis datos')} />
         <Ask
           className="action-stop"
           label={t('Eliminar mi cuenta')}
@@ -349,11 +335,6 @@ function Data({ user }: { user: AuthenticatedUser }): JSX.Element {
           )}
         </Ask>
       </div>
-      {download.error && (
-        <p role="alert" className="mt-2 text-sm text-danger">
-          {problemWords(download.error)}
-        </p>
-      )}
     </section>
   );
 }

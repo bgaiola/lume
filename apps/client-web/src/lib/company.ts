@@ -42,7 +42,7 @@ export const COMPANY = {
     entry: string;
   },
   /** Fecha de la última revisión de los textos legales. */
-  lastUpdated: '19 de agosto de 2026',
+  lastUpdated: '29 de diciembre de 2026',
 } as const;
 
 /** Dirección postal en una línea, para pies de página y facturas. */

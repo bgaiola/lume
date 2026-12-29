@@ -1,14 +1,16 @@
 import { normalizeSessionCode } from '@lume/shared';
 import { t } from '@lume/ui';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { CookieConsentBanner } from './components/cookie-consent-banner';
 import { DesktopHome } from './components/desktop-home';
 import { LandingPage } from './components/landing-page';
-import { LegalDocPage, resolveLegalDoc } from './components/legal';
+import { legalSlug } from './legal/links';
 import { isDesktop, onOpenCode } from './lib/desktop-share';
 import { Notice } from './session/notice';
 import { Visit } from './session/visit';
+
+/** Long, and nobody who comes for help needs them to load. */
+const LegalPage = lazy(() => import('./legal/legal-page'));
 
 /** What the address asks for: a session, or the front page. */
 function readAddress(): { code: string | null; asked: boolean } {
@@ -20,7 +22,7 @@ function readAddress(): { code: string | null; asked: boolean } {
 
 export function App(): JSX.Element {
   // Before anything else, or `/privacidad` would be taken for a code.
-  const legal = useMemo(() => (isDesktop ? null : resolveLegalDoc(window.location.pathname)), []);
+  const legal = useMemo(() => (isDesktop ? null : legalSlug(window.location.pathname)), []);
   const address = useMemo(readAddress, []);
   const [opened, setOpened] = useState<string | null>(null);
   const [inside, setInside] = useState(false);
@@ -44,7 +46,11 @@ export function App(): JSX.Element {
   }, [link, inside, code, follow]);
 
   if (legal) {
-    return <LegalDocPage doc={legal} />;
+    return (
+      <Suspense fallback={null}>
+        <LegalPage slug={legal} />
+      </Suspense>
+    );
   }
   if (code) {
     return (
@@ -80,10 +86,5 @@ export function App(): JSX.Element {
   if (isDesktop) {
     return <DesktopHome />;
   }
-  return (
-    <>
-      <LandingPage />
-      <CookieConsentBanner />
-    </>
-  );
+  return <LandingPage />;
 }

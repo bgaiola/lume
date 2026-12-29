@@ -3,6 +3,7 @@ import { t } from '@lume/ui';
 import { useEffect, useState } from 'react';
 
 import { CodeEntry } from './code-entry';
+import { OutsideLink } from './outside-link';
 
 import { API_BASE, fetchVersions } from '@/lib/api';
 import { deviceInfo, openExternal } from '@/lib/desktop-share';
@@ -48,20 +49,16 @@ export function DesktopHome(): JSX.Element {
         {newer && (
           <p className="aside-note" role="status">
             {t('Hay una versión más nueva de Lume, la {version}.', { version: newer.version })}{' '}
-            <button
-              type="button"
-              className="underline"
-              onClick={() =>
-                void openExternal(`${API_BASE}/downloads/desktop/${newer.platform}`)
-              }
-            >
+            <OutsideLink to={`${API_BASE}/downloads/desktop/${newer.platform}`}>
               {t('Descargarla')}
-            </button>
+            </OutsideLink>
           </p>
         )}
-        {version && (
-          <p className="mt-8 text-sm text-ink-secondary">{t('Versión {version}', { version })}</p>
-        )}
+        <p className="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink-secondary">
+          {version && <span>{t('Versión {version}', { version })}</span>}
+          <OutsideLink to="/seguridad">{t('Seguridad y abusos')}</OutsideLink>
+          <OutsideLink to="/privacidad">{t('Privacidad')}</OutsideLink>
+        </p>
       </main>
     </Page>
   );

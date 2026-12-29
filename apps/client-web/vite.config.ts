@@ -1,10 +1,46 @@
 import path from 'node:path';
 
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+import { LEGAL_LINKS } from './src/legal/links';
+
+const site = 'https://lumeapp.es';
+
+/** What programs look for in a public site. Written with each build, so that nothing in it gets old. */
+function forPrograms(): Plugin {
+  const inAYear = new Date(Date.now() + 365 * 24 * 60 * 60_000).toISOString();
+  const pages = ['/', ...LEGAL_LINKS.map(({ slug }) => `/${slug}`)];
+  const files = {
+    // RFC 9116: where to write when somebody finds a flaw.
+    '.well-known/security.txt': [
+      'Contact: mailto:info@prosolid3d.com',
+      `Expires: ${inAYear}`,
+      'Preferred-Languages: es, en, pt',
+      `Canonical: ${site}/.well-known/security.txt`,
+      `Policy: ${site}/seguridad`,
+    ],
+    'robots.txt': ['User-agent: *', 'Allow: /', `Sitemap: ${site}/sitemap.xml`],
+    'sitemap.xml': [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...pages.map((page) => `  <url><loc>${site}${page}</loc></url>`),
+      '</urlset>',
+    ],
+  };
+  return {
+    name: 'lume-for-programs',
+    apply: 'build',
+    generateBundle() {
+      for (const [fileName, lines] of Object.entries(files)) {
+        this.emitFile({ type: 'asset', fileName, source: `${lines.join('\n')}\n` });
+      }
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), forPrograms()],
   envDir: path.resolve(__dirname, '../../'),
   resolve: {
     alias: {
@@ -14,20 +50,9 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
-    // Cloudflare Tunnel proxies lumeapp.es to this dev server. Vite 5
-    // rejects unknown Host headers by default, so we whitelist the
-    // production hostname plus the trycloudflare.com / lhr.life
-    // fallbacks used during the LAN-bypass demo phase.
-    allowedHosts: [
-      'lumeapp.es',
-      'app.lumeapp.es',
-      '.trycloudflare.com',
-      '.lhr.life',
-    ],
   },
   build: {
     target: 'es2022',
-    sourcemap: true,
   },
   optimizeDeps: {
     include: ['@lume/protocol', '@lume/shared'],

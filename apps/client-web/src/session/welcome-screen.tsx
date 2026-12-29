@@ -9,6 +9,7 @@ import { Page } from './page';
 import { pickCamera, pickScreen, type Picked } from './pick';
 import { SourcePicker, type Choice } from './source-picker';
 
+import { OutsideLink } from '@/components/outside-link';
 import { isDesktop } from '@/lib/desktop-share';
 import { env } from '@/lib/env';
 
@@ -172,7 +173,8 @@ export function WelcomeScreen({
         <p className="mt-6 text-sm text-ink-secondary">
           {t(
             'Para usar tu ratón y tu teclado, guardar imágenes o grabar tendrán que pedirte permiso cada vez. Puedes salir cuando quieras.',
-          )}
+          )}{' '}
+          <OutsideLink to="/privacidad#s2">{t('Qué se guarda de la sesión')}</OutsideLink>
         </p>
         {!isDesktop && <Elsewhere device={device} code={info.code} />}
       </main>
