@@ -210,7 +210,6 @@ fn row(entry: &Entry) -> Option<Row> {
 }
 /// Also when it is minimised or in another space. Nothing when it does not exist any more.
 pub(super) fn window(number: u32) -> Option<Row> {
-    let same = |list| read(list).into_iter().find(|row| row.number == number);
     // The list has the numbers themselves, where others have pointers.
     let mut numbers = [number as usize as *const c_void];
     // SAFETY: there is one, and nobody follows it.
@@ -218,8 +217,8 @@ pub(super) fn window(number: u32) -> Option<Row> {
         let numbers = CFArray::new(None, numbers.as_mut_ptr(), 1, null());
         CGWindowListCreateDescriptionFromArray(numbers.as_deref())
     };
-    let all = || CGWindowListCopyWindowInfo(CGWindowListOption::OptionAll, 0);
-    described.and_then(same).or_else(|| all().and_then(same))
+    let mut rows = read(described?).into_iter();
+    rows.find(|row| row.number == number)
 }
 fn shown() -> Vec<Row> {
     let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0);
@@ -303,9 +302,15 @@ impl Front {
 }
 pub(super) fn in_front() -> Option<Front> {
     let pid = program_in_front()?;
+    let screens: Vec<Rect> = displays()
+        .into_iter()
+        .map(|id| rect(CGDisplayBounds(id)))
+        .collect();
     let rows = shown().into_iter();
     let window = rows
         .filter(|row| row.pid == pid && !row.transparent)
+        // The title of a window that takes the whole screen waits above it until somebody looks for it.
+        .filter(|row| screens.iter().any(|screen| screen.touches(&row.bounds)))
         // Menus and tools float above it, and are part of what is being done in it.
         .find(|row| matches!(row.layer, ORDINARY | DIALOG));
     Some(Front { pid, window })

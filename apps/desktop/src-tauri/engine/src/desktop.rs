@@ -22,8 +22,7 @@ impl Rect {
         );
         (0..i64::from(self.width)).contains(&dx) && (0..i64::from(self.height)).contains(&dy)
     }
-    #[cfg(target_os = "macos")]
-    pub(crate) fn touches(&self, other: &Self) -> bool {
+    pub fn touches(&self, other: &Self) -> bool {
         let along = |start: i32, length: u32, other: i32, another: u32| {
             i64::from(start) < i64::from(other) + i64::from(another)
                 && i64::from(other) < i64::from(start) + i64::from(length)

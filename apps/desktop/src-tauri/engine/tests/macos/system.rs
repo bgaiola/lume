@@ -15,14 +15,13 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{
     CGEvent, CGEventSource, CGEventSourceStateID, CGMouseButton,
-    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
-    CGWindowListCreateDescriptionFromArray, CGWindowListOption,
+    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 use std::{
     ffi::c_void,
     io::Write,
     process::{Command, Stdio},
-    ptr::{null, NonNull},
+    ptr::NonNull,
     sync::mpsc::channel,
 };
 
@@ -53,19 +52,6 @@ pub fn button_is_down() -> bool {
 pub fn modifiers() -> u64 {
     let everywhere = CGEventSourceStateID::CombinedSessionState;
     CGEventSource::flags_state(everywhere).bits() & 0x00FF_0000 & !0x0001_0000
-}
-
-/// Which of the ways of asking for one window find it.
-pub fn knows(window: u32) -> String {
-    let count = |list: Option<CFRetained<CFArray>>| list.map_or(-1, |list| list.count());
-    let mut numbers = [window as usize as *const c_void];
-    // SAFETY: there is one, and nobody follows it.
-    let described = unsafe {
-        let numbers = CFArray::new(None, numbers.as_mut_ptr(), 1, null());
-        CGWindowListCreateDescriptionFromArray(numbers.as_deref())
-    };
-    let alone = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, window);
-    format!("described {}, alone {}", count(described), count(alone))
 }
 
 /// Everything that is on the screen, to tell what was there when something went wrong.

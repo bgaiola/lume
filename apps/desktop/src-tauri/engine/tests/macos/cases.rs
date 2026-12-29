@@ -626,7 +626,6 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
 
     board.tell("minimise");
     until("a pause", || mac.frame(0).kind == 0);
-    println!("Minimised: {}", system::knows(shared.id));
     thread::sleep(Duration::from_secs(4));
     assert_eq!(mac.frame(0).kind, 0);
     board.tell("restore");
@@ -640,7 +639,6 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
             .is_some_and(|area| area.width == mac.screen.width)
     });
     thread::sleep(Duration::from_secs(1));
-    println!("In the whole screen: {}", system::knows(shared.id));
     system::describe();
     let technician = mac.technician();
     lock(&board.heard).clear();
