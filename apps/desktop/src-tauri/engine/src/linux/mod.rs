@@ -62,6 +62,9 @@ impl Desktop for System {
         let link = Link::open(self.owner).map_err(Lost::Ended)?;
         Ok(Box::new(eye::Eye::open(link, self.lock.clone(), source)?))
     }
+    fn target(&self, point: Option<(i32, i32)>) -> Option<Target> {
+        self.hands().ok()?.target(point)
+    }
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal> {
         self.hands()?.act(aim, action, permit)
     }

@@ -59,6 +59,14 @@ impl Desktop for System {
     fn capture(&self, source: Source) -> Result<Box<dyn Capture>, Lost> {
         Ok(Box::new(eye::Eye::open(source)))
     }
+    fn target(&self, point: Option<(i32, i32)>) -> Option<Target> {
+        let _pixels = RealPixels::here();
+        let window = match point {
+            Some(point) => screen::window_at(point),
+            None => screen::in_front(),
+        };
+        window.map(hands::target)
+    }
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal> {
         let _pixels = RealPixels::here();
         self.hands.act(aim, action, permit)

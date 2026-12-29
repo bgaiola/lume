@@ -269,6 +269,34 @@ impl ManualInput {
         }
     }
 
+    /// Whether another window can come to the front a moment later because of it. `held` is what is
+    /// already pressed.
+    pub(crate) fn stirs(&self, held: &[Modifier]) -> bool {
+        let chord = |modifiers: &[Modifier]| modifiers.iter().any(|m| *m != Modifier::Shift);
+        let stirs = |key: &str, modifiers: &[Modifier]| {
+            let function = key.len() > 1 && key.starts_with('F');
+            chord(held)
+                || chord(modifiers)
+                || matches!(key, "Enter" | "Tab" | "Escape" | "Meta" | "PrintScreen")
+                || (function && !modifiers.is_empty())
+        };
+        match self {
+            Self::Click { .. } | Self::Down { .. } | Self::Up { .. } => true,
+            Self::Move { .. } | Self::Wheel { .. } => false,
+            Self::Key { key } => stirs(key, &[]),
+            Self::Press { key, modifiers } => stirs(key, modifiers),
+            Self::Text { text } => chord(held) || text.contains(['\r', '\n', '\t']),
+        }
+    }
+
+    /// Whether it does something to the window it finds.
+    pub(crate) fn presses(&self) -> bool {
+        !matches!(
+            self,
+            Self::Move { .. } | Self::Wheel { .. } | Self::Up { .. }
+        )
+    }
+
     /// Letting go is always welcome, also when the picture is old or hidden.
     pub(crate) fn lets_go(&self) -> bool {
         matches!(self, Self::Up { .. })
@@ -368,6 +396,17 @@ pub(crate) fn keystrokes(text: &str) -> Vec<Key> {
         previous = letter;
     }
     keys
+}
+
+/// The first keys of a text that can go together, `most` as a maximum. An Enter or a Tab may put another
+/// window in front, so it is always the last one.
+pub(crate) fn together(keys: &[Key], most: usize) -> &[Key] {
+    let most = keys.len().min(most);
+    let named = |key: &Key| matches!(key, Key::Named(_));
+    &keys[..keys[..most]
+        .iter()
+        .position(named)
+        .map_or(most, |at| at + 1)]
 }
 
 #[cfg(test)]
@@ -494,6 +533,55 @@ mod tests {
         );
         assert_eq!(after.buttons, [Button::Left]);
         assert!(after.modifiers.is_empty());
+    }
+
+    #[test]
+    fn knows_what_can_put_another_window_in_front() {
+        use Modifier::{Alt, Meta};
+        let write = |text: &str| ManualInput::Text { text: text.into() };
+        let button = r#","button":"left""#;
+        for action in [
+            at("click", button),
+            at("down", button),
+            at("up", button),
+            press("Tab", &[Alt]),
+            press("c", &[Control]),
+            press("s", &[Shift, Meta]),
+            press("Meta", &[]),
+            press("Enter", &[]),
+            press("Escape", &[Shift]),
+            press("F4", &[Shift]),
+            write("hola\n"),
+        ] {
+            assert!(action.stirs(&[]), "{action:?}");
+        }
+        for action in [
+            at("move", ""),
+            at("wheel", r#","dx":0,"dy":1"#),
+            press("A", &[Shift]),
+            press("F", &[Shift]),
+            press("F4", &[]),
+            press("ArrowDown", &[Shift]),
+            write("hola"),
+        ] {
+            assert!(!action.stirs(&[]), "{action:?}");
+        }
+        // With Alt held since a button was pressed.
+        assert!(write("hola").stirs(&[Alt]) && press("a", &[]).stirs(&[Alt]));
+        assert!(!at("move", "").stirs(&[Alt]) && !press("a", &[]).stirs(&[Shift]));
+    }
+
+    #[test]
+    fn nothing_goes_after_an_enter_or_a_tab() {
+        let mut rest = keystrokes("uno\ndos\t\ntres mil\n").leak() as &[Key];
+        let mut groups = Vec::new();
+        while !rest.is_empty() {
+            let group;
+            (group, rest) = rest.split_at(together(rest, 5).len());
+            groups.push(group.len());
+        }
+        assert_eq!(groups, [4, 4, 1, 5, 4]);
+        assert!(together(&[], 5).is_empty());
     }
 
     #[test]

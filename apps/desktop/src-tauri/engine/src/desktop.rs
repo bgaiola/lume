@@ -143,6 +143,18 @@ pub(crate) struct Aim {
     pub size: (u32, u32),
 }
 
+/// A window, for whoever only needs to know whether it is still the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Target(pub u64);
+
+/// The windows that were found to receive an action.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Goal {
+    pub keyboard: Option<Target>,
+    /// A point, and what is there.
+    pub pointer: Option<((i32, i32), Target)>,
+}
+
 pub(crate) trait Desktop: Send + Sync {
     fn monitors(&self) -> Result<Vec<Monitor>, String>;
     /// The windows a person would recognise, front to back, without the ones of Lume.
@@ -151,6 +163,9 @@ pub(crate) trait Desktop: Send + Sync {
     fn may_show(&self, ask: bool) -> Result<(), String>;
     fn may_act(&self, ask: bool) -> Result<(), String>;
     fn capture(&self, source: Source) -> Result<Box<dyn Capture>, Lost>;
+    /// What receives the clicks at a point, or the keys when there is none, right now. It is asked with
+    /// the permission locked, so it never waits for another program.
+    fn target(&self, point: Option<(i32, i32)>) -> Option<Target>;
     /// Looks for where the action would land without hurry, and then acts inside `permit`.
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal>;
     /// Never waits for another program. False when it has to be tried again later.

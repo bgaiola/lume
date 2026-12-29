@@ -8,7 +8,7 @@ use lume_engine::{Button, ManualInput, Modifier, Rect};
 use std::{
     ffi::c_void,
     ops::Deref,
-    process::Command,
+    process::{Child, Command},
     sync::{mpsc::channel, Mutex, MutexGuard, PoisonError},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -310,13 +310,12 @@ impl Computer {
             screen,
             _alone: alone,
         };
-        computer.bring(&computer.board);
+        computer.bring(computer.board.window());
         computer.board.received();
         computer
     }
     /// Windows only lets the program of the last click bring a window to the front.
-    fn bring(&self, board: &Board) {
-        let window = board.window();
+    fn bring(&self, window: HWND) {
         // SAFETY: only moves windows of this program.
         unsafe {
             let flags = SWP_NOMOVE | SWP_NOSIZE;
@@ -521,7 +520,7 @@ fn dialogs_and_menus_answer_too() {
     technician.does(click(computer.screen, place));
     assert_eq!(asked.join().unwrap(), IDNO);
 
-    computer.bring(board);
+    computer.bring(board.window());
     // SAFETY: to a window of this program.
     unsafe { PostMessageW(Some(board.window()), OPEN_MENU, WPARAM(0), LPARAM(0)) }.unwrap();
     // The second of two.
@@ -620,6 +619,30 @@ fn the_windows_of_lume_are_out_of_reach() {
 }
 
 #[test]
+fn what_follows_a_change_of_window_never_reaches_lume() {
+    let computer = Computer::start(std::process::id());
+    let board = &computer.board;
+    let other = Painter::start();
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    let mut changes = 0;
+    for _ in 0..10 {
+        // The last two that were used, which is what Alt and Tab go through.
+        computer.bring(board.window());
+        computer.bring(other.window());
+        board.received();
+        technician.presses("Tab", &[Modifier::Alt]);
+        technician.presses("Enter", &[]);
+        technician.types("s\n");
+        assert_eq!(board.received(), [""; 0]);
+        assert_eq!(board.written(), "");
+        // SAFETY: only a question.
+        changes += u32::from(unsafe { GetForegroundWindow() } == board.window());
+    }
+    assert!(changes > 0 || is_wine());
+}
+
+#[test]
 fn a_shared_window_is_only_seen_and_touched_in_front() {
     let computer = Computer::start(NOBODY);
     let board = &computer.board;
@@ -666,13 +689,13 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
             height: 300,
         },
     );
-    computer.bring(&other);
+    computer.bring(other.window());
     until("a pause", || computer.frame(0).kind == 0);
     board.received();
     technician.does(click(area, place));
     technician.presses("s", &[Modifier::Control]);
     assert_eq!(board.received(), [""; 0]);
-    computer.bring(board);
+    computer.bring(board.window());
     assert!(computer.picture(0).has(inside, RED));
     drop(other);
 
@@ -872,28 +895,41 @@ fn processor() -> f64 {
     seconds(system) + seconds(own)
 }
 
+/// Another program, whose window takes the whole screen and does not stop changing.
+struct Painter(Child);
+impl Painter {
+    fn start() -> Self {
+        let program = std::env::current_exe().unwrap();
+        let started = Command::new(program)
+            .args(["--ignored", "--exact", "paint_without_rest"])
+            .spawn();
+        let painter = Self(started.unwrap());
+        until("a window that changes", || !painter.window().is_invalid());
+        painter
+    }
+    fn window(&self) -> HWND {
+        // SAFETY: only a question.
+        unsafe { FindWindowW(w!("LumeBoard"), w!("Letras")) }.unwrap_or_default()
+    }
+}
+impl Drop for Painter {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// `cargo test --release --test windows -- --ignored --exact --nocapture measure`
 #[test]
 #[ignore = "only to measure"]
 fn measure() {
-    let program = std::env::current_exe().unwrap();
-    let mut painter = Command::new(program)
-        .args(["--ignored", "--exact", "paint_without_rest"])
-        .spawn()
-        .unwrap();
+    let painter = Painter::start();
     let viewer = Viewer::new(NOBODY);
-    until("a window that changes", || {
-        let windows = viewer.engine.share_windows().unwrap();
-        windows.iter().any(|window| window.title == "Letras")
-    });
     viewer.share_monitor("Pantalla 1");
-    common::measure(&viewer, processor, || {
-        painter.kill().unwrap();
-        painter.wait().unwrap();
-    });
+    common::measure(&viewer, processor, || drop(painter));
 }
 #[test]
-#[ignore = "what the one above looks at"]
+#[ignore = "the other program of the ones above"]
 fn paint_without_rest() {
     let screen = screen();
     let board = Board::open("Letras", screen);

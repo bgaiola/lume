@@ -1,18 +1,24 @@
 //! A pretend computer with two monitors and a window, to try what no real one lets us try at will.
 use crate::{
-    action::{Held, ManualInput, Step},
+    action::{Held, Key, ManualInput, Step},
     desktop::*,
     share::Permit,
 };
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc::{Receiver, Sender},
-    Mutex,
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender},
+        Mutex,
+    },
+    time::{Duration, Instant},
 };
 
 pub(crate) const LEFT: u32 = 11;
 pub(crate) const RIGHT: u32 = 22;
 pub(crate) const WINDOW: u32 = 33;
+/// Windows that can have the keyboard: one of another program, and the one of Lume.
+pub(crate) const NOTES: Target = Target(7);
+pub(crate) const LUME: Target = Target(99);
 
 pub(crate) struct World {
     pub monitors: Vec<Monitor>,
@@ -29,6 +35,26 @@ pub(crate) struct World {
     /// It cannot tell, so it always says that something changed.
     pub unsure: bool,
     pub broken: Option<Lost>,
+    /// It takes the whole screen.
+    pub front: Target,
+    /// What Tab or a button put in front, and how long it takes.
+    pub next: Option<(Target, Duration)>,
+    coming: Option<(Target, Instant)>,
+}
+impl World {
+    fn front(&mut self) -> Target {
+        if let Some((front, when)) = self.coming {
+            if Instant::now() >= when {
+                (self.front, self.coming) = (front, None);
+            }
+        }
+        self.front
+    }
+    /// Somebody did what changes the window in front.
+    fn stir(&mut self) {
+        let after = |(front, time)| (front, Instant::now() + time);
+        self.coming = self.next.take().map(after);
+    }
 }
 
 pub(crate) struct Fake {
@@ -78,6 +104,9 @@ impl Default for Fake {
                 silent: false,
                 unsure: false,
                 broken: None,
+                front: NOTES,
+                next: None,
+                coming: None,
             }),
             locked: AtomicBool::new(false),
             slow: Mutex::new(None),
@@ -130,7 +159,15 @@ impl Desktop for Handle {
         }))
     }
 
+    fn target(&self, _point: Option<(i32, i32)>) -> Option<Target> {
+        Some(self.0.world.lock().unwrap().front())
+    }
+
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal> {
+        let front = self.0.world.lock().unwrap().front();
+        if front == LUME && !action.lets_go() {
+            return Err(Refusal::Ignored);
+        }
         let bounds = self.0.bounds(aim.source).ok_or(Refusal::Ignored)?;
         if bounds.size() != aim.size {
             return Err(Refusal::Ignored);
@@ -143,21 +180,38 @@ impl Desktop for Handle {
             asked.send(()).unwrap();
             answer.recv().unwrap();
         }
+        let goal = Goal {
+            keyboard: Some(front),
+            pointer: point.map(|point| (point, front)),
+        };
         if let Some(text) = action.text() {
-            return permit.send(&[], || {
-                self.0.world.lock().unwrap().log.push(format!("{text:?}"));
+            return permit.send(goal, &[], || {
+                let mut world = self.0.world.lock().unwrap();
+                world.log.push(format!("{text:?}"));
+                if text.contains(['\n', '\t']) {
+                    world.stir();
+                }
                 Ok(())
             });
         }
-        permit.post(None, |steps| {
+        permit.post(goal, None, |steps| {
             let mut world = self.0.world.lock().unwrap();
+            let changes = |step: &Step| {
+                matches!(
+                    step,
+                    Step::Key(Key::Named("Tab"), true) | Step::Button(_, true)
+                )
+            };
+            if steps.iter().any(changes) {
+                world.stir();
+            }
             for step in steps {
                 let line = match step {
                     Step::Point => format!("{:?}", point.unwrap()),
                     Step::Button(button, down) => sign(*down, button),
                     Step::Modifier(modifier, down) => sign(*down, modifier),
                     Step::Wheel(dx, dy) => format!("wheel {dx} {dy}"),
-                    Step::Key(crate::action::Key::Character('!'), true) => {
+                    Step::Key(Key::Character('!'), true) => {
                         return Err("Keyboard unavailable".into())
                     }
                     Step::Key(key, down) => sign(*down, key),

@@ -685,6 +685,59 @@ fn the_windows_of_lume_are_out_of_reach() {
     terminal.written("hola");
 }
 
+/// Puts a window in front a moment after each `Meta+Tab`, like a desktop with a lot to do.
+fn answer_late(times: usize, root: Window, active: Atom, window: Window) {
+    const TAB: Keycode = 23;
+    let (x, _) = x11rb::connect(None).unwrap();
+    let (meta, mode) = (ModMask::M4, GrabMode::ASYNC);
+    let grab = x.grab_key(false, root, meta, TAB, mode, mode).unwrap();
+    grab.check().unwrap();
+    for _ in 0..times {
+        let pressed = |event| matches!(event, x11rb::protocol::Event::KeyPress(_));
+        while !pressed(x.wait_for_event().unwrap()) {}
+        // The keys are still down until then.
+        thread::sleep(Duration::from_millis(38));
+        let ask = ClientMessageEvent::new(32, window, active, [2, 0, 0, 0, 0]);
+        let everybody = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        x.send_event(false, root, everybody, ask).unwrap();
+        x.sync().unwrap();
+    }
+}
+
+#[test]
+fn what_follows_a_change_of_window_never_reaches_lume() {
+    const TIMES: usize = 10;
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let raw = "stty raw -echo; echo ready > $OUT; exec cat >> $OUT";
+    let terminal = computer.terminal("60x10+40+40", raw);
+    let place = Rect {
+        x: 700,
+        y: 100,
+        width: 300,
+        height: 200,
+    };
+    let lume = computer.window("Lume", place, |_| {});
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    let (root, active) = (computer.root, computer.atom("_NET_ACTIVE_WINDOW"));
+    let desktop = thread::spawn(move || answer_late(TIMES, root, active, lume));
+    for _ in 0..TIMES {
+        computer.focus(terminal.id);
+        computer.received();
+        technician.presses("Tab", &[Modifier::Meta]);
+        technician.presses("Enter", &[]);
+        technician.types("s\n");
+        assert_eq!(computer.received(), [""; 0]);
+        assert_eq!(computer.property(root, active), [lume]);
+    }
+    desktop.join().unwrap();
+    // Nor was it for the window that was in front before, unless this computer is very busy.
+    let astray = fs::read_to_string(&terminal.output).unwrap();
+    assert!(astray.matches('s').count() < TIMES / 2, "{astray:?}");
+}
+
 #[test]
 fn changing_the_monitor_keeps_the_permission_and_lets_go() {
     let Some(computer) = Computer::with_two_monitors() else {

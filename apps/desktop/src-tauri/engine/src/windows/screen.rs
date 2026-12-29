@@ -279,10 +279,14 @@ fn is_shown(window: HWND) -> bool {
     let open = unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() };
     open && !is_cloaked(window)
 }
-/// The window the person is using.
-pub(super) fn is_in_front(window: HWND) -> bool {
+/// The window the person is using. There is none for an instant when it changes.
+pub(super) fn in_front() -> Option<HWND> {
     // SAFETY: only a question.
-    unsafe { GetForegroundWindow() == window && is_shown(window) }
+    let window = unsafe { GetForegroundWindow() };
+    (!window.is_invalid()).then_some(window)
+}
+pub(super) fn is_in_front(window: HWND) -> bool {
+    in_front() == Some(window) && is_shown(window)
 }
 /// Everything the window takes, and what is seen of it. Around there is an edge that nobody sees.
 pub(super) fn frame(window: HWND) -> Option<(Rect, Rect)> {

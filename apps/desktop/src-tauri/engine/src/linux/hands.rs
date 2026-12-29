@@ -5,8 +5,8 @@ use super::{
     lock::SessionLock,
 };
 use crate::{
-    action::{keystrokes, Button, Held, Key, ManualInput, Modifier, Step, Stroke},
-    desktop::{Aim, Refusal, Source},
+    action::{keystrokes, together, Button, Held, Key, ManualInput, Modifier, Step, Stroke},
+    desktop::{Aim, Goal, Refusal, Source, Target},
     share::Permit,
 };
 use std::{
@@ -64,6 +64,12 @@ impl Holds {
             Button::Right => 2,
         }]
     }
+}
+
+/// Where there is no window.
+const DESKTOP: Target = Target(0);
+fn target(window: xproto::Window) -> Target {
+    Target(window.into())
 }
 
 fn open<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -124,10 +130,10 @@ impl Hands {
         if let Some(text) = action.text() {
             return self.write(aim, &keystrokes(text), permit);
         }
-        if action.uses_keyboard() && !self.may_write(aim.source) {
-            return Err(Refusal::Ignored);
+        let mut goal = Goal::default();
+        if action.uses_keyboard() {
+            goal.keyboard = Some(self.keyboard_goes_to(aim.source).ok_or(Refusal::Ignored)?);
         }
-        let mut point = None;
         if let Some(fraction) = action.point() {
             let bounds = match aim.source {
                 Source::Display { id } => self.link.monitor(id),
@@ -135,11 +141,11 @@ impl Hands {
             };
             if let Some(bounds) = bounds.filter(|bounds| bounds.size() == aim.size) {
                 let place = bounds.at(fraction)?;
-                point = self
+                goal.pointer = self
                     .may_touch(aim.source, place, permit.continues_drag()?)
-                    .then_some(place);
+                    .map(|under| (place, under));
             }
-            if point.is_none() && !action.lets_go() {
+            if goal.pointer.is_none() && !action.lets_go() {
                 return Err(Refusal::Ignored);
             }
         }
@@ -150,14 +156,14 @@ impl Hands {
             }
             None => None,
         };
-        permit.post(stroke, |steps| self.post(steps, point, stroke))
+        let point = goal.pointer.map(|(point, _)| point);
+        permit.post(goal, stroke, |steps| self.post(steps, point, stroke))
     }
 
-    fn may_touch(&self, source: Source, point: (i32, i32), dragging: bool) -> bool {
-        let Some(under) = self.link.window_at(point) else {
-            return false;
-        };
-        match (source, under) {
+    /// What would receive the action, when it is allowed there.
+    fn may_touch(&self, source: Source, point: (i32, i32), dragging: bool) -> Option<Target> {
+        let under = self.link.window_at(point)?;
+        let allowed = match (source, under) {
             (Source::Display { .. }, None) => true,
             // Once a button is down everything goes to the window where it was pressed.
             (Source::Display { .. }, Some(under)) => !self.link.is_lume(under),
@@ -166,29 +172,41 @@ impl Hands {
             (Source::Window { id, .. }, Some(under)) => {
                 self.link.in_front(id) && self.link.top(id) == Some(under)
             }
+        };
+        allowed.then_some(under.map_or(DESKTOP, target))
+    }
+    pub fn target(&self, point: Option<(i32, i32)>) -> Option<Target> {
+        match point {
+            Some(point) => Some(self.link.window_at(point)?.map_or(DESKTOP, target)),
+            None => self.link.focused().map(target),
         }
     }
-    fn may_write(&self, source: Source) -> bool {
-        let Some(focused) = self.link.focused() else {
-            return false;
-        };
-        match source {
+    /// The window that would receive the keys, when it is allowed there.
+    fn keyboard_goes_to(&self, source: Source) -> Option<Target> {
+        let focused = self.link.focused()?;
+        let allowed = match source {
             Source::Display { .. } => !self.link.is_lume(focused),
             Source::Window { id, .. } => {
                 self.link.in_front(id) && self.link.top(id) == Some(focused)
             }
-        }
+        };
+        allowed.then_some(target(focused))
     }
 
     fn write(&self, aim: Aim, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {
         let mut rest = keys;
         while !rest.is_empty() {
-            let group = &rest[..rest.len().min(GROUP)];
+            let group = together(rest, GROUP);
             let (strokes, capitals) = open(&self.keyboard).strokes(&self.link, group)?;
-            if self.lock.is_locked() || !self.may_write(aim.source) {
+            if self.lock.is_locked() {
                 return Err(Refusal::Ignored);
             }
-            permit.send(&strokes, || {
+            let keyboard = Some(self.keyboard_goes_to(aim.source).ok_or(Refusal::Ignored)?);
+            let goal = Goal {
+                keyboard,
+                ..Goal::default()
+            };
+            permit.send(goal, &strokes, || {
                 let holds = open(&self.holds).clone();
                 if capitals {
                     self.lock_capitals(false)?;
@@ -202,9 +220,10 @@ impl Hands {
                 }
                 self.finish()
             })?;
-            rest = &rest[strokes.len()..];
+            let done;
+            (done, rest) = rest.split_at(strokes.len());
             if !rest.is_empty() {
-                thread::sleep(BREATH);
+                permit.rest(done.last(), BREATH);
             }
         }
         Ok(())

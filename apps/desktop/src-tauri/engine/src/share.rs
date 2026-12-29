@@ -3,8 +3,8 @@
 //! Everything is behind one lock that is only held for an instant. Whoever wants to stop never waits
 //! for a slow capture nor for another program.
 use crate::{
-    action::{touched, Held, ManualInput, Step, Stroke},
-    desktop::{Aim, Desktop, Rect, Refusal, Sight, Source},
+    action::{touched, Held, Key, ManualInput, Step, Stroke},
+    desktop::{Aim, Desktop, Goal, Rect, Refusal, Sight, Source, Target},
     shortcuts::Platform,
 };
 use std::{
@@ -22,6 +22,8 @@ const STALLED: Duration = Duration::from_millis(1_500);
 /// A button nobody moves was left behind by a connection that was cut.
 const FORGOTTEN: Duration = Duration::from_secs(10);
 const TEND: Duration = Duration::from_millis(250);
+/// How long another window can take to come to the front. Nobody types or clicks faster than that.
+const SETTLE: Duration = Duration::from_millis(30);
 
 const PAUSED: u8 = 0;
 const PICTURE: u8 = 1;
@@ -33,8 +35,9 @@ pub(crate) struct Share {
     pub desktop: Arc<dyn Desktop>,
     state: Mutex<State>,
     news: Condvar,
-    /// Actions are carried out one by one.
-    turn: Mutex<()>,
+    /// Actions are carried out one by one. Keeps when the last one ended, if it was one of those that can
+    /// put another window in front.
+    turn: Mutex<Option<Instant>>,
 }
 
 struct State {
@@ -104,7 +107,7 @@ impl Share {
                 tended: false,
             }),
             news: Condvar::new(),
-            turn: Mutex::new(()),
+            turn: Mutex::default(),
         })
     }
 
@@ -253,16 +256,24 @@ impl Share {
 
     pub fn act(&self, id: &str, generation: u32, action: &ManualInput) -> Result<(), String> {
         action.check()?;
-        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut stirred = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         let permit = Permit {
             share: self,
             id,
             generation,
             action,
         };
-        let outcome = permit
-            .aim()
-            .and_then(|aim| self.desktop.act(aim, action, &permit));
+        let outcome = permit.aim().and_then(|(aim, stirs)| {
+            if let Some(ended) = stirred.filter(|_| action.presses()) {
+                // Otherwise it would be for whatever was in front before.
+                thread::sleep(SETTLE.saturating_sub(ended.elapsed()));
+            }
+            let outcome = self.desktop.act(aim, action, &permit);
+            if stirs {
+                *stirred = Some(Instant::now());
+            }
+            outcome
+        });
         match outcome {
             Ok(()) | Err(Refusal::Ignored) => Ok(()),
             Err(Refusal::Failed(why)) => Err(why),
@@ -398,12 +409,15 @@ impl Permit<'_> {
         Ok(state)
     }
 
-    fn aim(&self) -> Result<Aim, Refusal> {
+    /// What the action is aimed at, and whether it can put another window in front.
+    fn aim(&self) -> Result<(Aim, bool), Refusal> {
         let state = self.state()?;
-        Ok(Aim {
+        let held = state.control.as_ref().map(|c| c.held.modifiers.as_slice());
+        let aim = Aim {
             source: state.source,
             size: state.size.unwrap_or_default(),
-        })
+        };
+        Ok((aim, self.action.stirs(held.unwrap_or_default())))
     }
 
     pub fn is_pressing(&self) -> Result<bool, Refusal> {
@@ -419,10 +433,25 @@ impl Permit<'_> {
         Ok(follows && self.is_pressing()?)
     }
 
+    /// Whether the windows that would receive the action now are the ones that were found.
+    fn stands(&self, goal: Goal) -> bool {
+        let still = |found: Option<Target>, point| {
+            found.is_some() && self.share.desktop.target(point) == found
+        };
+        let clicks = self.action.presses() && self.action.point().is_some();
+        let (point, under) = goal.pointer.unzip();
+        (!self.action.uses_keyboard() || still(goal.keyboard, None))
+            && (!clicks || still(under, point))
+    }
+
     /// The last check, with the keys that are about to be pressed. The customer who shares a single window
     /// has not allowed what the system does outside it.
-    fn pass(&self, strokes: &[Stroke]) -> Result<MutexGuard<'_, State>, Refusal> {
+    fn pass(&self, goal: Goal, strokes: &[Stroke]) -> Result<MutexGuard<'_, State>, Refusal> {
         let state = self.state()?;
+        // Meanwhile another one may have come to the front, which could be the one of Lume.
+        if !self.stands(goal) {
+            return Err(Refusal::Ignored);
+        }
         let held = state.control.as_ref().map(|c| c.held.modifiers.as_slice());
         let only_a_window = matches!(state.source, Source::Window { .. });
         if only_a_window
@@ -435,28 +464,38 @@ impl Permit<'_> {
         Ok(state)
     }
 
-    /// Runs something quick while the permission cannot be taken away. Waiting for another program in
-    /// here would delay whoever wants to stop.
+    /// Runs something quick while the permission cannot be taken away, if the action still goes where it
+    /// was found to go. Waiting for another program in here would delay whoever wants to stop.
     pub fn send<T>(
         &self,
+        goal: Goal,
         strokes: &[Stroke],
         quick: impl FnOnce() -> Result<T, Refusal>,
     ) -> Result<T, Refusal> {
-        let mut state = self.pass(strokes)?;
+        let mut state = self.pass(goal, strokes)?;
         if let Some(control) = &mut state.control {
             control.used = Instant::now();
         }
         quick()
     }
 
+    /// The pause between two parts of a text, after the last key of the first one.
+    pub fn rest(&self, last: Option<&Key>, breath: Duration) {
+        thread::sleep(match last {
+            Some(Key::Named(_)) => SETTLE,
+            _ => breath,
+        });
+    }
+
     /// Carries out the steps of the action, with the key this keyboard has for it, and remembers what
     /// stays pressed.
     pub fn post(
         &self,
+        goal: Goal,
         stroke: Option<Stroke>,
         quick: impl FnOnce(&[Step]) -> Result<(), Refusal>,
     ) -> Result<(), Refusal> {
-        let mut state = self.pass(stroke.as_slice())?;
+        let mut state = self.pass(goal, stroke.as_slice())?;
         let control = state.control.as_mut().expect("checked above");
         control.used = Instant::now();
         let (steps, after) = self.action.steps(&control.held);

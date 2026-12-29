@@ -371,6 +371,89 @@ fn stopping_does_not_wait_for_a_slow_program() {
     assert!(fake.log().is_empty());
 }
 
+fn press(key: &str, modifiers: &[Modifier]) -> ManualInput {
+    ManualInput::Press {
+        key: key.into(),
+        modifiers: modifiers.into(),
+    }
+}
+fn write(text: &str) -> ManualInput {
+    ManualInput::Text { text: text.into() }
+}
+
+#[test]
+fn what_follows_a_change_of_window_never_reaches_lume() {
+    let (fake, engine, generation) = controlled();
+    let act = |event| {
+        let done = engine.manual_input(SESSION, GRANT, generation, &event);
+        assert_eq!(done, Ok(()));
+    };
+    // A moment later, like every system does.
+    let change_to = |front| {
+        let mut world = fake.world.lock().unwrap();
+        (world.front, world.next) = (NOTES, Some((front, Duration::from_millis(15))));
+    };
+    change_to(Target(8));
+    act(press("Tab", &[Modifier::Alt]));
+    act(press("Enter", &[]));
+    assert_eq!(fake.log().len(), 6);
+    for follows in [
+        press("Enter", &[]),
+        write("s\n"),
+        press("a", &[Modifier::Control]),
+        click(),
+        down(),
+    ] {
+        for changes in [press("Tab", &[Modifier::Alt]), click(), write("\t")] {
+            change_to(LUME);
+            act(changes);
+            assert!(!fake.log().is_empty());
+            act(follows.clone());
+            assert_eq!(fake.log(), [""; 0]);
+        }
+    }
+}
+
+#[test]
+fn what_receives_an_action_is_asked_again_just_before() {
+    let (fake, engine, generation) = controlled();
+    for event in [press("Enter", &[]), write("s\n"), down(), click()] {
+        let ((asked, was_asked), (answer, answers)) = (channel(), channel());
+        *fake.slow.lock().unwrap() = Some((asked, answers));
+        thread::scope(|scope| {
+            let act = || engine.manual_input(SESSION, GRANT, generation, &event);
+            let action = scope.spawn(act);
+            was_asked.recv().unwrap();
+            fake.world.lock().unwrap().front = LUME;
+            answer.send(()).unwrap();
+            assert_eq!(action.join().unwrap(), Ok(()));
+        });
+        assert!(fake.log().is_empty(), "{event:?}");
+        fake.world.lock().unwrap().front = NOTES;
+    }
+}
+
+#[test]
+fn neither_typing_nor_moving_wait_for_anything() {
+    let (_, engine, generation) = controlled();
+    let act = |event| {
+        engine
+            .manual_input(SESSION, GRANT, generation, &event)
+            .unwrap();
+    };
+    let began = Instant::now();
+    for letter in "bastante texto escrito deprisa".chars() {
+        let key = letter.into();
+        act(ManualInput::Key { key });
+    }
+    act(down());
+    for _ in 0..30 {
+        act(ManualInput::Move { x: 0.5, y: 0.5 });
+    }
+    act(up());
+    assert!(began.elapsed() < Duration::from_millis(25));
+}
+
 #[test]
 fn an_old_permission_does_not_come_back_with_a_new_one() {
     let (fake, engine, generation) = controlled();

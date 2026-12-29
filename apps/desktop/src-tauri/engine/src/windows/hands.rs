@@ -5,8 +5,8 @@ use super::{
     screen::{self, Screens},
 };
 use crate::{
-    action::{keystrokes, touched, Button, Held, Key, ManualInput, Modifier, Step},
-    desktop::{Aim, Refusal, Source},
+    action::{keystrokes, together, touched, Button, Held, Key, ManualInput, Modifier, Step},
+    desktop::{Aim, Goal, Refusal, Source, Target},
     share::Permit,
 };
 use std::{
@@ -28,9 +28,8 @@ use windows::Win32::{
             VK_MBUTTON, VK_RBUTTON, VK_RMENU,
         },
         WindowsAndMessaging::{
-            GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GUITHREADINFO,
-            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN,
-            SM_YVIRTUALSCREEN, WHEEL_DELTA,
+            GetGUIThreadInfo, GetSystemMetrics, GUITHREADINFO, SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
         },
     },
 };
@@ -64,15 +63,15 @@ impl Hands {
         if let Some(text) = action.text() {
             return self.write(aim.source, &keystrokes(text), permit);
         }
-        let mut key = None;
+        let (mut key, mut goal) = (None, Goal::default());
         if action.uses_keyboard() {
             let window = self.keyboard_goes_to(aim.source)?;
+            goal.keyboard = Some(target(window));
             if let Some(wanted) = action.key() {
                 let found = keyboard::find(wanted.unshifted(), keyboard::layout_of(window));
                 key = Some(found.ok_or("Unsupported key")?);
             }
         }
-        let mut point = None;
         if let Some(fraction) = action.point() {
             let bounds = match aim.source {
                 Source::Display { id } => {
@@ -91,13 +90,14 @@ impl Hands {
                 if under.is_some_and(|under| !only_passes && self.is_above(under)) {
                     return Err(ELEVATED.into());
                 }
-                point = under.map(|_| place);
+                goal.pointer = under.map(|under| (place, target(under)));
             }
-            if point.is_none() && !action.lets_go() {
+            if goal.pointer.is_none() && !action.lets_go() {
                 return Err(Refusal::Ignored);
             }
         }
-        permit.post(key.map(|key| key.stroke), |steps| {
+        let point = goal.pointer.map(|(point, _)| point);
+        permit.post(goal, key.map(|key| key.stroke), |steps| {
             send(&inputs(steps, point, key))?;
             if action.lets_go() && !are_up(&touched(steps, false)) {
                 return Err(ELEVATED.into());
@@ -122,10 +122,9 @@ impl Hands {
 
     /// The window that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source) -> Result<HWND, Refusal> {
-        // SAFETY: only a question.
-        let front = unsafe { GetForegroundWindow() };
+        let front = screen::in_front().ok_or(Refusal::Ignored)?;
         let allowed = match source {
-            Source::Display { .. } => !front.is_invalid() && !screen::is_lume(front, self.owner),
+            Source::Display { .. } => !screen::is_lume(front, self.owner),
             Source::Window { id, .. } => {
                 let window = screen::window(id);
                 front == window && screen::is_in_front(window)
@@ -159,10 +158,10 @@ impl Hands {
     }
 
     fn write(&self, source: Source, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {
-        for (index, group) in keys.chunks(GROUP).enumerate() {
-            if index > 0 {
-                thread::sleep(BREATH);
-            }
+        let mut rest = keys;
+        while !rest.is_empty() {
+            let group;
+            (group, rest) = rest.split_at(together(rest, GROUP).len());
             if screen::is_secure() {
                 return Err(Refusal::Ignored);
             }
@@ -185,7 +184,14 @@ impl Hands {
                     }
                 }
             }
-            permit.send(&strokes, || send(&inputs))?;
+            let goal = Goal {
+                keyboard: Some(target(window)),
+                ..Goal::default()
+            };
+            permit.send(goal, &strokes, || send(&inputs))?;
+            if !rest.is_empty() {
+                permit.rest(group.last(), BREATH);
+            }
         }
         Ok(())
     }
@@ -197,6 +203,10 @@ impl Hands {
         let inputs: Vec<_> = buttons.chain(modifiers).collect();
         !screen::is_secure() && send(&inputs).is_ok() && are_up(held)
     }
+}
+
+pub(super) fn target(window: HWND) -> Target {
+    Target(window.0 as usize as u64)
 }
 
 /// All together, so nothing the person does falls in between.
