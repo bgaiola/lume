@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 
-import { SessionsService } from './sessions.service';
+import { SessionEndingService } from './session-ending.service';
 
 /** How often to look for sessions that ran past their expiry. */
 const SWEEP_INTERVAL_MS = 60_000;
@@ -18,14 +18,15 @@ const SWEEP_INTERVAL_MS = 60_000;
 export class SessionSweeper implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger(SessionSweeper.name);
   private timer: NodeJS.Timeout | null = null;
+  private sweeping = false;
 
-  constructor(private readonly sessions: SessionsService) {}
+  constructor(private readonly ending: SessionEndingService) {}
 
   onModuleInit(): void {
     // `unref` so a pending timer never holds the process open during shutdown.
-    this.timer = setInterval(() => void this.runOnce(), SWEEP_INTERVAL_MS);
+    this.timer = setInterval(() => void this.tick(), SWEEP_INTERVAL_MS);
     this.timer.unref();
-    void this.runOnce();
+    void this.tick();
   }
 
   onModuleDestroy(): void {
@@ -38,7 +39,7 @@ export class SessionSweeper implements OnModuleInit, OnModuleDestroy {
   /** Exposed so a test or an operator can trigger a sweep directly. */
   async runOnce(): Promise<number> {
     try {
-      const closed = await this.sessions.sweepExpired();
+      const closed = await this.ending.endExpired();
       if (closed > 0) {
         this.log.log({ closed }, 'closed expired sessions');
       }
@@ -48,5 +49,15 @@ export class SessionSweeper implements OnModuleInit, OnModuleDestroy {
       this.log.error({ err }, 'session sweep failed');
       return 0;
     }
+  }
+
+  /** With signaling down a long sweep can outlast the interval. One at a time is enough. */
+  private async tick(): Promise<void> {
+    if (this.sweeping) {
+      return;
+    }
+    this.sweeping = true;
+    await this.runOnce();
+    this.sweeping = false;
   }
 }
