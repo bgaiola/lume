@@ -2,10 +2,13 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { mkdir, appendFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { macosArm64ReleaseVersion, windowsX64ReleaseVersion } from '@lume/protocol';
+import {
+  macosArm64ReleaseVersion,
+  windowsX64ReleaseVersion,
+  type DesktopPlatform,
+  type DesktopVersionsResponse,
+} from '@lume/protocol';
 import { Injectable, Logger } from '@nestjs/common';
-
-export type DesktopPlatform = 'macos-arm64' | 'macos-intel' | 'windows-x64' | 'linux-x64';
 
 export type DownloadResolution =
   | {
@@ -44,6 +47,9 @@ const ASSET_MATCHERS = {
   'linux-x64': /(?:amd64|x86_64).*\.(?:deb|AppImage)$/i,
 };
 
+/** `Lume_0.4.1_amd64.deb`. An asset may also be called without its version. */
+const assetVersion = /_(\d+\.\d+\.\d+)_/;
+
 const RELEASES_API = 'https://api.github.com/repos/bgaiola/lume/releases/latest';
 
 /** How long a resolved asset list is reused before asking GitHub again. */
@@ -57,7 +63,8 @@ interface ReleaseAsset {
 @Injectable()
 export class DownloadsService {
   private readonly logger = new Logger(DownloadsService.name);
-  private releaseCache: { assets: ReleaseAsset[]; fetchedAt: number } | null = null;
+  private release: Promise<ReleaseAsset[]> = Promise.resolve([]);
+  private releaseAskedAt = 0;
 
   /**
    * Resolve a platform to either a local stream or a 302 to a GitHub
@@ -79,12 +86,30 @@ export class DownloadsService {
     }
 
     // Apple notarizes this specific image. Other platforms have their own release cycle.
-    if (platform === 'macos-arm64') return { kind: 'redirect', url: macReleaseUrl };
+    if (platform === 'macos-arm64') {
+      return { kind: 'redirect', url: macReleaseUrl };
+    }
+    if (platform === 'windows-x64') {
+      return { kind: 'redirect', url: windowsReleaseUrl };
+    }
 
-    if (platform === 'windows-x64') return { kind: 'redirect', url: windowsReleaseUrl };
+    const asset = await this.releaseAsset(platform);
+    return asset ? { kind: 'redirect', url: asset.url } : { kind: 'unavailable' };
+  }
 
-    const url = await this.resolveReleaseAsset(platform);
-    return url ? { kind: 'redirect', url } : { kind: 'unavailable' };
+  /**
+   * The current version for each system that has an installer, as the
+   * application itself knows it: a Mac image packed again (`-r2`) carries the
+   * same application, and is not a reason to tell anybody to update.
+   */
+  async versions(): Promise<DesktopVersionsResponse['versions']> {
+    const linux = await this.releaseAsset('linux-x64');
+    const linuxVersion = linux && assetVersion.exec(linux.name)?.[1];
+    return {
+      'macos-arm64': macosArm64ReleaseVersion.replace(/-r\d+$/, ''),
+      'windows-x64': windowsX64ReleaseVersion,
+      ...(linuxVersion ? { 'linux-x64': linuxVersion } : {}),
+    };
   }
 
   /**
@@ -92,26 +117,21 @@ export class DownloadsService {
    *
    * Cached so a burst of downloads does not spend the unauthenticated GitHub
    * rate limit, and so a slow GitHub does not slow the download button.
+   * Whoever arrives while GitHub is being asked waits for the same answer.
    */
-  private async resolveReleaseAsset(platform: keyof typeof ASSET_MATCHERS): Promise<string | null> {
+  private async releaseAsset(platform: keyof typeof ASSET_MATCHERS): Promise<ReleaseAsset | null> {
     const matcher = ASSET_MATCHERS[platform];
     if (!matcher) {
       return null;
     }
-
-    const cached = this.releaseCache;
-    const fresh = cached && Date.now() - cached.fetchedAt < RELEASE_CACHE_TTL_MS;
-    if (!fresh) {
-      const assets = await this.fetchLatestReleaseAssets();
-      if (assets) {
-        this.releaseCache = { assets, fetchedAt: Date.now() };
-      }
+    if (Date.now() - this.releaseAskedAt >= RELEASE_CACHE_TTL_MS) {
+      const last = this.release;
+      this.releaseAskedAt = Date.now();
+      // Serve the stale list rather than nothing when GitHub is unreachable:
+      // a slightly old installer beats a dead button.
+      this.release = this.fetchLatestReleaseAssets().then((assets) => assets ?? last);
     }
-
-    // Serve the stale list rather than nothing when GitHub is unreachable:
-    // a slightly old installer beats a dead button.
-    const assets = this.releaseCache?.assets ?? [];
-    return assets.find((a) => matcher.test(a.name))?.url ?? null;
+    return (await this.release).find(({ name }) => matcher.test(name)) ?? null;
   }
 
   private async fetchLatestReleaseAssets(): Promise<ReleaseAsset[] | null> {
@@ -130,8 +150,9 @@ export class DownloadsService {
         assets?: { name?: string; browser_download_url?: string }[];
       };
       return (body.assets ?? [])
-        .filter((a): a is { name: string; browser_download_url: string } =>
-          typeof a.name === 'string' && typeof a.browser_download_url === 'string',
+        .filter(
+          (a): a is { name: string; browser_download_url: string } =>
+            typeof a.name === 'string' && typeof a.browser_download_url === 'string',
         )
         .map((a) => ({ name: a.name, url: a.browser_download_url }));
     } catch (err) {
@@ -153,7 +174,10 @@ export class DownloadsService {
       createdAt: new Date().toISOString(),
     };
     await mkdir(dirname(WAITLIST_FILE), { recursive: true });
-    await appendFile(WAITLIST_FILE, `${JSON.stringify(entry)}\n`, { encoding: 'utf8', mode: 0o600 });
+    await appendFile(WAITLIST_FILE, `${JSON.stringify(entry)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
     this.logger.log(`Waitlist registration for ${entry.platform}`);
   }
 }

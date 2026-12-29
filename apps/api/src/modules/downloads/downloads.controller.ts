@@ -1,3 +1,5 @@
+import { pipeline } from 'node:stream';
+
 import {
   desktopNotifyRequestSchema,
   desktopNotifyResponseSchema,
@@ -5,6 +7,7 @@ import {
   type DesktopNotifyRequest,
   type DesktopNotifyResponse,
   type DesktopPlatform,
+  type DesktopVersionsResponse,
 } from '@lume/protocol';
 import {
   Body,
@@ -26,6 +29,12 @@ import { DownloadsService } from './downloads.service';
 @Controller('downloads')
 export class DownloadsController {
   constructor(private readonly downloads: DownloadsService) {}
+
+  /** Lets an installed application say that a newer one exists. Before `:platform`, or it would be one. */
+  @Get('desktop/versions')
+  async versions(): Promise<DesktopVersionsResponse> {
+    return { versions: await this.downloads.versions() };
+  }
 
   /**
    * Stream the desktop bundle for the requested platform. Falls back
@@ -56,7 +65,8 @@ export class DownloadsController {
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', resolution.size);
     res.setHeader('Content-Disposition', `attachment; filename="${resolution.filename}"`);
-    resolution.stream.pipe(res);
+    // Unlike `pipe`, it closes the file when somebody cancels the download.
+    pipeline(resolution.stream, res, () => undefined);
   }
 
   /**
