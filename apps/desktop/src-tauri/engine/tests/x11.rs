@@ -1,0 +1,1018 @@
+//! The real thing on Linux: a computer with two monitors that only exists for each test, with a window
+//! manager and a terminal, seen and controlled the way a technician would.
+#![cfg(target_os = "linux")]
+use lume_engine::{Button, Engine, ManualInput, Modifier, Rect};
+use std::{
+    fs,
+    io::Read,
+    os::unix::process::CommandExt,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        randr::{ConnectionExt as _, MonitorInfo},
+        xproto::*,
+        xtest::ConnectionExt as _,
+    },
+    rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
+    CURRENT_TIME,
+};
+
+const SESSION: &str = "11111111-1111-4111-8111-111111111111";
+const CONTROL: &str = "22222222-2222-4222-8222-222222222222";
+const LEFT: Rect = Rect {
+    x: 0,
+    y: 0,
+    width: 1280,
+    height: 1024,
+};
+/// Smaller and lower, so mixing up the monitors cannot go unnoticed.
+const RIGHT: Rect = Rect {
+    x: 1280,
+    y: 100,
+    width: 1024,
+    height: 768,
+};
+const RED: u32 = 0xC8_1E_1E;
+const BLUE: u32 = 0x1E_1E_C8;
+
+struct Computer {
+    engine: Arc<Engine>,
+    x: RustConnection,
+    root: Window,
+    folder: PathBuf,
+    running: Vec<Child>,
+    _alone: MutexGuard<'static, ()>,
+}
+
+fn run(command: &mut Command) -> Option<Child> {
+    // SAFETY: only asks for the program to finish if the test is killed.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        })
+    };
+    command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+}
+fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while !ready() {
+        assert!(Instant::now() < limit, "Never happened: {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+impl Computer {
+    /// Nothing, after saying so, when this machine cannot run the tests.
+    fn start(screen: &str) -> Option<Self> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        // The display is chosen by an environment variable, so there is one at a time.
+        let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut server = Command::new("Xvfb");
+        server.args(["-displayfd", "1", "-screen", "0", screen, "-noreset"]);
+        server.stdout(Stdio::piped());
+        let Some(mut server) = run(&mut server) else {
+            assert!(
+                std::env::var_os("LUME_REQUIRE_DISPLAY").is_none(),
+                "Xvfb is not installed"
+            );
+            eprintln!("SKIPPED: Xvfb is not installed");
+            return None;
+        };
+        let mut number = String::new();
+        let mut output = server.stdout.take().unwrap();
+        while !number.ends_with('\n') {
+            let mut byte = [0];
+            output.read_exact(&mut byte).expect("Xvfb did not start");
+            number.push(byte[0].into());
+        }
+        std::env::set_var("DISPLAY", format!(":{}", number.trim()));
+        std::env::remove_var("WAYLAND_DISPLAY");
+        let folder = std::env::temp_dir().join(format!("lume-x11-{}", number.trim()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let (x, _) = x11rb::connect(None).unwrap();
+        let root = x.setup().roots[0].root;
+        let mut computer = Self {
+            engine: Arc::new(Engine::new(std::process::id())),
+            x,
+            root,
+            folder,
+            running: vec![server],
+            _alone: alone,
+        };
+        let manager = run(&mut Command::new("openbox")).expect("openbox is not installed");
+        computer.running.push(manager);
+        let check = computer.atom("_NET_SUPPORTING_WM_CHECK");
+        until("a window manager", || {
+            !computer.property(root, check).is_empty()
+        });
+        Some(computer)
+    }
+    fn with_two_monitors() -> Option<Self> {
+        let computer = Self::start("2304x1024x24")?;
+        let output = computer
+            .x
+            .randr_get_screen_resources_current(computer.root)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .outputs[0];
+        for (name, bounds, outputs) in [("DER", RIGHT, vec![output]), ("IZQ", LEFT, vec![])] {
+            let monitor = MonitorInfo {
+                name: computer.atom(name),
+                primary: bounds == LEFT,
+                automatic: false,
+                x: bounds.x as i16,
+                y: bounds.y as i16,
+                width: bounds.width as u16,
+                height: bounds.height as u16,
+                width_in_millimeters: 300,
+                height_in_millimeters: 200,
+                outputs,
+            };
+            computer
+                .x
+                .randr_set_monitor(computer.root, monitor)
+                .unwrap()
+                .check()
+                .unwrap();
+        }
+        // Each monitor has its own colour.
+        let wallpaper = computer.x.generate_id().unwrap();
+        let paint = computer.x.generate_id().unwrap();
+        let (x, root) = (&computer.x, computer.root);
+        x.create_pixmap(24, wallpaper, root, 2304, 1024).unwrap();
+        x.create_gc(paint, wallpaper, &CreateGCAux::new().foreground(RED))
+            .unwrap();
+        let whole = |x, width| Rectangle {
+            x,
+            y: 0,
+            width,
+            height: 1024,
+        };
+        x.poly_fill_rectangle(wallpaper, paint, &[whole(0, 1280)])
+            .unwrap();
+        x.change_gc(paint, &ChangeGCAux::new().foreground(BLUE))
+            .unwrap();
+        x.poly_fill_rectangle(wallpaper, paint, &[whole(1280, 1024)])
+            .unwrap();
+        let background = ChangeWindowAttributesAux::new().background_pixmap(wallpaper);
+        x.change_window_attributes(root, &background).unwrap();
+        x.clear_area(false, root, 0, 0, 0, 0).unwrap();
+        x.sync().unwrap();
+        Some(computer)
+    }
+
+    fn atom(&self, name: &str) -> Atom {
+        let ask = self.x.intern_atom(false, name.as_bytes()).unwrap();
+        ask.reply().unwrap().atom
+    }
+    fn property(&self, window: Window, property: Atom) -> Vec<u32> {
+        let ask = self
+            .x
+            .get_property(false, window, property, AtomEnum::ANY, 0, 256);
+        let reply = ask.unwrap().reply().unwrap();
+        reply.value32().map(Iterator::collect).unwrap_or_default()
+    }
+    /// Where the pointer is, and the buttons and modifiers that are down.
+    fn pointer(&self) -> ((i32, i32), KeyButMask) {
+        let pointer = self.x.query_pointer(self.root).unwrap().reply().unwrap();
+        ((pointer.root_x.into(), pointer.root_y.into()), pointer.mask)
+    }
+    fn move_pointer(&self, (x, y): (i32, i32)) {
+        self.x
+            .xtest_fake_input(6, 0, CURRENT_TIME, self.root, x as i16, y as i16, 0)
+            .unwrap();
+        self.x.sync().unwrap();
+    }
+
+    /// A window of this process, which is Lume for the engine.
+    fn window(&self, title: &str, place: Rect, prepare: impl FnOnce(Window)) -> Window {
+        let window = self.x.generate_id().unwrap();
+        let look = CreateWindowAux::new()
+            .background_pixel(0xFFFFFF)
+            .event_mask(EventMask::BUTTON_PRESS | EventMask::KEY_PRESS | EventMask::POINTER_MOTION);
+        self.x
+            .create_window(
+                24,
+                window,
+                self.root,
+                place.x as i16,
+                place.y as i16,
+                place.width as u16,
+                place.height as u16,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                0,
+                &look,
+            )
+            .unwrap();
+        self.x
+            .change_property8(
+                PropMode::REPLACE,
+                window,
+                AtomEnum::WM_NAME,
+                AtomEnum::STRING,
+                title.as_bytes(),
+            )
+            .unwrap();
+        prepare(window);
+        // USPosition: the window manager has to leave it here.
+        let mut hints = [0u32; 18];
+        (hints[0], hints[1], hints[2]) = (1, place.x as u32, place.y as u32);
+        self.x
+            .change_property32(
+                PropMode::REPLACE,
+                window,
+                AtomEnum::WM_NORMAL_HINTS,
+                AtomEnum::WM_SIZE_HINTS,
+                &hints,
+            )
+            .unwrap();
+        self.x.map_window(window).unwrap();
+        self.x.sync().unwrap();
+        until("a window on screen", || {
+            let attributes = self.x.get_window_attributes(window).unwrap();
+            attributes.reply().unwrap().map_state == MapState::VIEWABLE
+        });
+        self.focus(window);
+        window
+    }
+    /// Pretends that a window is of another program.
+    fn belongs_to_another(&self, window: Window) {
+        let pid = self.atom("_NET_WM_PID");
+        self.x
+            .change_property32(PropMode::REPLACE, window, pid, AtomEnum::CARDINAL, &[1])
+            .unwrap();
+    }
+    fn focus(&self, window: Window) {
+        let active = self.atom("_NET_ACTIVE_WINDOW");
+        let ask = ClientMessageEvent::new(32, window, active, [2, 0, 0, 0, 0]);
+        self.x
+            .send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                ask,
+            )
+            .unwrap();
+        self.x.sync().unwrap();
+        until("a window in front", || {
+            self.property(self.root, active).first() == Some(&window)
+        });
+    }
+    /// What the window has received since the last time.
+    fn received(&self) -> Vec<&'static str> {
+        self.x.sync().unwrap();
+        thread::sleep(Duration::from_millis(60));
+        let mut events = Vec::new();
+        while let Some(event) = self.x.poll_for_event().unwrap() {
+            match event {
+                x11rb::protocol::Event::ButtonPress(_) => events.push("button"),
+                x11rb::protocol::Event::KeyPress(_) => events.push("key"),
+                x11rb::protocol::Event::MotionNotify(_) => events.push("move"),
+                _ => {}
+            }
+        }
+        events
+    }
+
+    /// A real terminal that runs `script`. It can write to `$OUT`, whose content is given back.
+    fn terminal(&mut self, geometry: &str, script: &str) -> Terminal {
+        let output = self.folder.join(format!("{}", self.running.len()));
+        fs::write(&output, "").unwrap();
+        let title = format!("Terminal {}", self.running.len());
+        let mut command = Command::new("xterm");
+        command
+            .args(["-u8", "-T", &title, "-fn", "fixed", "-geometry", geometry])
+            .args(["-xrm", "*allowTitleOps: false"])
+            .args(["-xrm", "*metaSendsEscape: true"])
+            .args(["-e", "sh", "-c", script])
+            .env("OUT", &output)
+            .env("LC_ALL", "C.UTF-8");
+        self.running
+            .push(run(&mut command).expect("xterm is not installed"));
+        let mut id = 0;
+        until("a terminal", || {
+            let windows = self.engine.share_windows().unwrap();
+            id = windows
+                .iter()
+                .find(|w| w.title == title)
+                .map_or(0, |w| w.id);
+            id != 0
+        });
+        self.focus(id);
+        until("a terminal that listens", || {
+            fs::read(&output).is_ok_and(|text| !text.is_empty())
+        });
+        fs::write(&output, "").unwrap();
+        Terminal { id, output }
+    }
+    /// The place of a letter inside a terminal, on the screen.
+    fn letter(&self, terminal: &Terminal, column: i32, row: i32) -> (i32, i32) {
+        // The size of a letter, that xterm tells window managers.
+        let hints = self.property(terminal.id, AtomEnum::WM_NORMAL_HINTS.into());
+        let (width, height) = (hints[9] as i32, hints[10] as i32);
+        let place = self.x.translate_coordinates(terminal.id, self.root, 0, 0);
+        let place = place.unwrap().reply().unwrap();
+        (
+            i32::from(place.dst_x) + 2 + column * width + width / 2,
+            i32::from(place.dst_y) + 2 + row * height + height / 2,
+        )
+    }
+
+    fn share_monitor(&self, title: &str) -> u32 {
+        let monitors = self.engine.share_displays().unwrap();
+        let monitor = monitors.iter().find(|m| m.title.starts_with(title));
+        let id = monitor.expect("the monitor").id;
+        self.engine.begin_display_share(true, SESSION, id).unwrap();
+        id
+    }
+    fn control(&self) -> Technician {
+        self.engine.grant_control(true, SESSION, CONTROL).unwrap();
+        self.technician()
+    }
+    fn technician(&self) -> Technician {
+        let frame = self.picture(0);
+        Technician {
+            engine: self.engine.clone(),
+            generation: frame.generation,
+        }
+    }
+
+    fn frame(&self, after: u32) -> Frame {
+        Frame::read(&self.engine.share_frame(SESSION, after).unwrap())
+    }
+    /// The next picture.
+    fn picture(&self, mut after: u32) -> Frame {
+        let limit = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = self.frame(after);
+            if frame.kind == 1 {
+                return frame;
+            }
+            after = frame.version;
+            assert!(Instant::now() < limit, "No picture");
+        }
+    }
+    /// Reads until nothing more changes, and gives the number of the last thing.
+    fn calm(&self) -> u32 {
+        let mut after = 0;
+        loop {
+            let frame = self.frame(after);
+            if frame.kind == 2 && frame.version == after {
+                return after;
+            }
+            after = frame.version;
+        }
+    }
+}
+impl Drop for Computer {
+    fn drop(&mut self) {
+        self.engine.stop();
+        for child in self.running.iter_mut().rev() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+struct Terminal {
+    id: u32,
+    output: PathBuf,
+}
+impl Terminal {
+    fn written(&self, expected: &str) {
+        let read = || fs::read_to_string(&self.output).unwrap_or_default();
+        let limit = Instant::now() + Duration::from_secs(5);
+        while read() != expected && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(read(), expected);
+        fs::write(&self.output, "").unwrap();
+    }
+}
+
+struct Frame {
+    kind: u8,
+    version: u32,
+    pointer: (f32, f32),
+    generation: u32,
+    jpeg: Vec<u8>,
+}
+impl Frame {
+    fn read(bytes: &[u8]) -> Self {
+        let four = |at: usize| bytes[at..at + 4].try_into().unwrap();
+        Self {
+            kind: bytes[0],
+            version: u32::from_le_bytes(four(1)),
+            pointer: (f32::from_le_bytes(four(5)), f32::from_le_bytes(four(9))),
+            generation: u32::from_le_bytes(four(13)),
+            jpeg: bytes[17..].to_vec(),
+        }
+    }
+    fn size(&self) -> (u32, u32) {
+        let mut decoder = jpeg_decoder::Decoder::new(self.jpeg.as_slice());
+        decoder.read_info().unwrap();
+        let info = decoder.info().unwrap();
+        (info.width.into(), info.height.into())
+    }
+    fn has(&self, (x, y): (u32, u32), colour: u32) -> bool {
+        let mut decoder = jpeg_decoder::Decoder::new(self.jpeg.as_slice());
+        let pixels = decoder.decode().unwrap();
+        let at = ((y * self.size().0 + x) * 3) as usize;
+        let expected = colour.to_be_bytes();
+        let near = |(a, b): (&u8, &u8)| a.abs_diff(*b) < 12;
+        pixels[at..at + 3].iter().zip(&expected[1..]).all(near)
+    }
+}
+
+/// Acts looking at the picture there was when it began.
+struct Technician {
+    engine: Arc<Engine>,
+    generation: u32,
+}
+impl Technician {
+    fn act(&self, action: &ManualInput) -> Result<(), String> {
+        self.engine
+            .manual_input(SESSION, CONTROL, self.generation, action)
+    }
+    fn does(&self, action: ManualInput) {
+        self.act(&action).unwrap();
+    }
+    fn presses(&self, key: &str, modifiers: &[Modifier]) {
+        self.does(ManualInput::Press {
+            key: key.into(),
+            modifiers: modifiers.into(),
+        });
+    }
+    fn types(&self, text: &str) {
+        self.does(ManualInput::Text { text: text.into() });
+    }
+}
+
+/// A place of the screen as a fraction of a monitor.
+fn within(area: Rect, (x, y): (i32, i32)) -> (f64, f64) {
+    let along =
+        |start: i32, length: u32, value: i32| f64::from(value - start) / f64::from(length - 1);
+    (along(area.x, area.width, x), along(area.y, area.height, y))
+}
+fn click(area: Rect, place: (i32, i32)) -> ManualInput {
+    let (x, y) = within(area, place);
+    let button = Button::Left;
+    ManualInput::Click { x, y, button }
+}
+fn go(area: Rect, place: (i32, i32)) -> ManualInput {
+    let (x, y) = within(area, place);
+    ManualInput::Move { x, y }
+}
+fn down(area: Rect, place: (i32, i32), modifiers: &[Modifier]) -> ManualInput {
+    let (x, y) = within(area, place);
+    ManualInput::Down {
+        x,
+        y,
+        button: Button::Left,
+        modifiers: modifiers.into(),
+    }
+}
+fn up(area: Rect, place: (i32, i32)) -> ManualInput {
+    let (x, y) = within(area, place);
+    let button = Button::Left;
+    ManualInput::Up { x, y, button }
+}
+fn wheel(area: Rect, place: (i32, i32), dx: i32, dy: i32) -> ManualInput {
+    let (x, y) = within(area, place);
+    ManualInput::Wheel {
+        x,
+        y,
+        dx,
+        dy,
+        modifiers: Vec::new(),
+    }
+}
+/// What is selected in a program, or copied from it.
+fn selection(which: &str) -> String {
+    let output = Command::new("xclip")
+        .args(["-o", "-selection", which])
+        .output()
+        .expect("xclip is not installed");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn each_monitor_is_seen_with_its_pointer() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let monitors = computer.engine.share_displays().unwrap();
+    let sizes: Vec<_> = monitors
+        .iter()
+        .map(|m| (m.title.as_str(), m.width, m.height, m.primary))
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            ("Pantalla 1", 1280, 1024, true),
+            ("Pantalla 2", 1024, 768, false)
+        ]
+    );
+
+    computer.move_pointer((1280 + 512, 100 + 384));
+    computer.share_monitor("Pantalla 2");
+    let picture = computer.picture(0);
+    assert_eq!(picture.size(), (1024, 768));
+    assert!(picture.has((500, 100), BLUE));
+    let (x, y) = picture.pointer;
+    assert!(
+        (x - 0.5).abs() < 0.001 && (y - 0.5).abs() < 0.001,
+        "{x} {y}"
+    );
+
+    // Nothing moves: the answer takes its time and has no picture.
+    let last = computer.calm();
+    let asked = Instant::now();
+    assert_eq!(computer.frame(last).kind, 2);
+    assert!(asked.elapsed() > Duration::from_millis(200));
+
+    // Only the pointer.
+    computer.move_pointer((1280, 100));
+    let moved = computer.frame(last);
+    assert_eq!((moved.kind, moved.pointer), (2, (0.0, 0.0)));
+    computer.move_pointer((1279, 500));
+    let away = computer.frame(moved.version);
+    assert_eq!((away.kind, away.pointer), (2, (-1.0, -1.0)));
+
+    // Something is painted in this monitor, and then in the other.
+    let last = computer.calm();
+    let place = Rect {
+        x: 1400,
+        y: 300,
+        width: 200,
+        height: 150,
+    };
+    computer.window("Aviso", place, |_| {});
+    let asked = Instant::now();
+    let mut picture = computer.picture(last);
+    while !picture.has((1450 - 1280, 350 - 100), 0xFFFFFF) {
+        picture = computer.picture(picture.version);
+    }
+    assert!(asked.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn a_real_program_is_controlled_like_by_hand() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+
+    // Everything the keyboard sends, as it comes.
+    let raw = "stty raw -echo; echo ready > $OUT; exec cat >> $OUT";
+    let terminal = computer.terminal("60x10+40+60", raw);
+    let text = "Hola, ¿qué tal? ÑANDÚ ñandú: 1.234,50 € {[@#|\\]} «漢字» ß 😀!";
+    technician.types(text);
+    terminal.written(text);
+    technician.types("uno\ndos\ttres\r\ncuatro");
+    terminal.written("uno\rdos\ttres\rcuatro");
+    technician.types(&"Un texto bastante largo. ".repeat(60));
+    terminal.written(&"Un texto bastante largo. ".repeat(60));
+
+    use Modifier::*;
+    technician.presses("c", &[Control]);
+    terminal.written("\u{3}");
+    technician.presses("x", &[Alt]);
+    terminal.written("\u{1b}x");
+    technician.presses("A", &[]);
+    terminal.written("A");
+    technician.presses("+", &[]);
+    terminal.written("+");
+    technician.presses("F5", &[Control, Shift]);
+    terminal.written("\u{1b}[15;6~");
+    technician.presses("ArrowLeft", &[Shift]);
+    terminal.written("\u{1b}[1;2D");
+    technician.does(ManualInput::Key {
+        key: "Backspace".into(),
+    });
+    terminal.written("\u{7f}");
+    assert_eq!(computer.pointer().1, KeyButMask::from(0u16));
+
+    // The terminal tells about the mouse: button, column and row, and M or m for down and up.
+    let mouse =
+        "stty raw -echo; printf '\\033[?1002h\\033[?1006h'; echo ready > $OUT; exec cat >> $OUT";
+    let terminal = computer.terminal("60x10+40+400", mouse);
+    let place = |column, row| computer.letter(&terminal, column, row);
+    technician.does(click(LEFT, place(4, 2)));
+    terminal.written("\u{1b}[<0;5;3M\u{1b}[<0;5;3m");
+    technician.does(ManualInput::Click {
+        x: within(LEFT, place(4, 2)).0,
+        y: within(LEFT, place(4, 2)).1,
+        button: Button::Right,
+    });
+    terminal.written("\u{1b}[<2;5;3M\u{1b}[<2;5;3m");
+    technician.does(wheel(LEFT, place(4, 2), 0, 2));
+    terminal.written("\u{1b}[<65;5;3M\u{1b}[<65;5;3M");
+    technician.does(wheel(LEFT, place(4, 2), 0, -1));
+    terminal.written("\u{1b}[<64;5;3M");
+    technician.does(wheel(LEFT, place(4, 2), 1, 0));
+    terminal.written("\u{1b}[<67;5;3M\u{1b}[<67;5;3m");
+    technician.does(down(LEFT, place(4, 2), &[]));
+    technician.does(go(LEFT, place(9, 3)));
+    technician.does(up(LEFT, place(20, 5)));
+    terminal.written("\u{1b}[<0;5;3M\u{1b}[<32;10;4M\u{1b}[<32;21;6M\u{1b}[<0;21;6m");
+    assert_eq!(computer.pointer().1, KeyButMask::from(0u16));
+
+    // Two quick clicks are a double one, which selects a word, and dragging selects what is under it.
+    let words = "printf 'primera segunda tercera'; echo ready > $OUT; exec sleep 100";
+    let terminal = computer.terminal("60x10+640+60", words);
+    let place = |column, row| computer.letter(&terminal, column, row);
+    technician.does(click(LEFT, place(10, 0)));
+    technician.does(click(LEFT, place(10, 0)));
+    until("a selected word", || selection("primary") == "segunda");
+    thread::sleep(Duration::from_millis(500));
+    technician.does(down(LEFT, place(8, 0), &[]));
+    technician.does(go(LEFT, place(12, 0)));
+    technician.does(up(LEFT, place(18, 0)));
+    until("selected words", || selection("primary") == "segunda te");
+
+    // Dragging the title moves the window, which is what window managers stop everything else for.
+    let before = computer.letter(&terminal, 0, 0);
+    let title = (before.0 + 100, before.1 - 16);
+    technician.does(down(LEFT, title, &[]));
+    technician.does(go(LEFT, (title.0 + 20, title.1 + 20)));
+    technician.does(go(LEFT, (title.0 + 60, title.1 + 90)));
+    technician.does(up(LEFT, (title.0 + 60, title.1 + 90)));
+    until("a window that moved", || {
+        computer.letter(&terminal, 0, 0) == (before.0 + 60, before.1 + 90)
+    });
+}
+
+#[test]
+fn text_arrives_whatever_the_layout_of_the_keyboard() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    let raw = "stty raw -echo; echo ready > $OUT; exec cat >> $OUT";
+    let terminal = computer.terminal("60x10+40+60", raw);
+    let text = "Año: ¿50 €? @ñÑ {z} Z/y- ж";
+    for layout in ["es", "us", "fr", "ru,us", "de", "es"] {
+        let set = Command::new("setxkbmap").arg(layout).status();
+        assert!(set.expect("setxkbmap is not installed").success());
+        technician.types(text);
+        terminal.written(text);
+        technician.presses("z", &[Modifier::Control]);
+        terminal.written("\u{1a}");
+        technician.presses("/", &[]);
+        terminal.written("/");
+    }
+    // With Caps Lock on.
+    let caps = computer.x.get_modifier_mapping().unwrap().reply().unwrap();
+    let caps = caps.keycodes[usize::from(caps.keycodes_per_modifier())];
+    for kind in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
+        computer
+            .x
+            .xtest_fake_input(kind, caps, CURRENT_TIME, computer.root, 0, 0, 0)
+            .unwrap();
+    }
+    computer.x.sync().unwrap();
+    assert!(computer.pointer().1.contains(KeyButMask::LOCK));
+    technician.types(text);
+    terminal.written(text);
+    assert!(computer.pointer().1.contains(KeyButMask::LOCK));
+}
+
+#[test]
+fn the_windows_of_lume_are_out_of_reach() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let raw = "stty raw -echo; echo ready > $OUT; exec cat >> $OUT";
+    let terminal = computer.terminal("60x10+40+600", raw);
+    let place = Rect {
+        x: 300,
+        y: 200,
+        width: 300,
+        height: 200,
+    };
+    let lume = computer.window("Lume", place, |_| {});
+    let titles: Vec<_> = computer
+        .engine
+        .share_windows()
+        .unwrap()
+        .into_iter()
+        .map(|w| w.app)
+        .collect();
+    assert_eq!(titles, ["XTerm"]);
+
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    let (inside, outside) = ((400, 300), (100, 450));
+    technician.does(go(LEFT, outside));
+    computer.received();
+    technician.does(go(LEFT, inside));
+    technician.does(click(LEFT, inside));
+    technician.does(wheel(LEFT, inside, 0, 1));
+    technician.types("sí");
+    technician.presses("Enter", &[]);
+    // The title bar belongs to the window manager, but moving Lume or closing it is touching it.
+    let title = computer.x.translate_coordinates(lume, computer.root, 0, 0);
+    let title = i32::from(title.unwrap().reply().unwrap().dst_y) - 5;
+    technician.does(click(LEFT, (400, title)));
+    assert_eq!(computer.received(), Vec::<&str>::new());
+    assert_eq!(computer.pointer().0, outside);
+
+    // The mouse is somewhere else, but the key would go to the window that has the keyboard.
+    technician.does(down(LEFT, outside, &[Modifier::Shift]));
+    assert_eq!(computer.pointer(), (outside, KeyButMask::from(0u16)));
+
+    // Dragging does not enter either, and ends where it was the last time.
+    technician.does(down(LEFT, outside, &[]));
+    technician.does(go(LEFT, (120, 460)));
+    technician.does(go(LEFT, inside));
+    assert_eq!(computer.pointer().0, (120, 460));
+    technician.does(up(LEFT, inside));
+    assert_eq!(computer.pointer(), ((120, 460), KeyButMask::from(0u16)));
+    assert_eq!(computer.received(), Vec::<&str>::new());
+
+    // A dialog of another program that depends on Lume, like the one to choose a file.
+    let dialog = Rect {
+        x: 800,
+        y: 200,
+        width: 200,
+        height: 150,
+    };
+    computer.window("Abrir", dialog, |window| {
+        computer.belongs_to_another(window);
+        computer
+            .x
+            .change_property32(
+                PropMode::REPLACE,
+                window,
+                AtomEnum::WM_TRANSIENT_FOR,
+                AtomEnum::WINDOW,
+                &[lume],
+            )
+            .unwrap();
+    });
+    computer.received();
+    technician.does(click(LEFT, (850, 250)));
+    technician.types("sí");
+    assert_eq!(computer.received(), Vec::<&str>::new());
+
+    // The rest of the monitor is still available.
+    let menu = computer.window("Otro", dialog, |window| computer.belongs_to_another(window));
+    technician.does(click(LEFT, (850, 250)));
+    technician.types("a");
+    assert_eq!(computer.received(), ["move", "button", "key"]);
+    computer.x.destroy_window(menu).unwrap();
+    technician.does(click(LEFT, computer.letter(&terminal, 1, 1)));
+    computer.focus(terminal.id);
+    technician.types("hola");
+    terminal.written("hola");
+}
+
+#[test]
+fn changing_the_monitor_keeps_the_permission_and_lets_go() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let engine = computer.engine.clone();
+    computer.share_monitor("Pantalla 1");
+    let before = computer.control();
+    before.does(down(LEFT, (200, 200), &[Modifier::Control]));
+    let pressed = computer.pointer();
+    assert_eq!(pressed.0, (200, 200));
+    assert!(pressed
+        .1
+        .contains(KeyButMask::BUTTON1 | KeyButMask::CONTROL));
+
+    let monitors = engine.share_displays().unwrap();
+    engine.switch_display(SESSION, monitors[1].id).unwrap();
+    assert_eq!(computer.pointer().1, KeyButMask::from(0u16));
+    // What was aimed at the first monitor does not land on the second.
+    before.does(click(LEFT, (400, 400)));
+    let picture = computer.picture(0);
+    assert_eq!(picture.size(), (1024, 768));
+    assert!(picture.has((500, 100), BLUE));
+    before.does(click(LEFT, (400, 400)));
+    assert_eq!(computer.pointer().0, (200, 200));
+
+    computer.technician().does(go(RIGHT, (1300, 120)));
+    assert_eq!(computer.pointer().0, (1300, 120));
+
+    // Unplugging it is the end.
+    let name = computer.atom("DER");
+    computer
+        .x
+        .randr_delete_monitor(computer.root, name)
+        .unwrap();
+    computer.x.sync().unwrap();
+    until("the end", || {
+        let answer = engine.share_frame(SESSION, 0);
+        answer.is_err_and(|why| why == "Session ended: Monitor disconnected")
+    });
+    assert!(engine
+        .manual_input(SESSION, CONTROL, 9, &go(RIGHT, (1400, 200)))
+        .is_err());
+}
+
+#[test]
+fn stopping_lets_go_at_once_even_over_a_frozen_program() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let terminal = computer.terminal("60x10+40+60", "echo ready > $OUT; exec sleep 100");
+    computer.share_monitor("Pantalla 1");
+    let technician = computer.control();
+    let frozen = computer.running.last().unwrap().id() as libc::pid_t;
+    // SAFETY: a program started by this test.
+    unsafe { libc::kill(frozen, libc::SIGSTOP) };
+    let place = computer.letter(&terminal, 3, 3);
+    let stops: [(&str, &dyn Fn()); 2] = [
+        ("revoke", &|| computer.engine.revoke_control(SESSION)),
+        ("end", &|| computer.engine.end_share(SESSION)),
+    ];
+    for (name, stop) in stops {
+        let all = [Modifier::Control, Modifier::Shift, Modifier::Alt];
+        technician.does(down(LEFT, place, &all));
+        assert_ne!(computer.pointer().1, KeyButMask::from(0u16));
+        let asked = Instant::now();
+        stop();
+        assert_eq!(computer.pointer().1, KeyButMask::from(0u16), "{name}");
+        assert!(asked.elapsed() < Duration::from_millis(50), "{name}");
+        assert!(technician.act(&go(LEFT, (5, 5))).is_err());
+        assert_eq!(computer.pointer().0, place);
+        if name == "revoke" {
+            computer
+                .engine
+                .grant_control(true, SESSION, CONTROL)
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_shared_window_is_only_seen_and_touched_in_front() {
+    let Some(mut computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let raw = "stty raw -echo; echo ready > $OUT; exec cat >> $OUT";
+    let terminal = computer.terminal("60x10+40+60", raw);
+    let engine = computer.engine.clone();
+    engine.begin_share(true, SESSION, terminal.id).unwrap();
+    let technician = computer.control();
+    let size = computer.picture(0).size();
+    let area = engine.shared_area().unwrap();
+    assert_eq!(size, (area.width, area.height));
+    technician.does(click(area, computer.letter(&terminal, 3, 3)));
+    technician.types("dentro");
+    terminal.written("dentro");
+    assert!(engine.switch_display(SESSION, 1).is_err());
+
+    // Another window on top, half over it.
+    let place = Rect {
+        x: 200,
+        y: 60,
+        width: 500,
+        height: 300,
+    };
+    let other = computer.window("Otro", place, |window| computer.belongs_to_another(window));
+    until("a pause", || computer.frame(0).kind == 0);
+    technician.types("nada");
+    technician.does(click(area, computer.letter(&terminal, 3, 3)));
+    assert_eq!(computer.received(), Vec::<&str>::new());
+
+    computer.x.destroy_window(other).unwrap();
+    computer.focus(terminal.id);
+    let technician = computer.technician();
+    technician.types("vuelve");
+    terminal.written("vuelve");
+
+    let last = computer.running.len() - 1;
+    computer.running[last].kill().unwrap();
+    until("the end", || {
+        let answer = computer.engine.share_frame(SESSION, 0);
+        answer.is_err_and(|why| why == "Session ended: Window closed")
+    });
+}
+
+#[test]
+fn copied_text_goes_both_ways_and_stays() {
+    let Some(computer) = Computer::with_two_monitors() else {
+        return;
+    };
+    let engine = computer.engine.clone();
+    computer.share_monitor("Pantalla 1");
+    let denied = Err("Permission ended".into());
+    assert_eq!(engine.clipboard_read(SESSION, CONTROL), denied);
+    engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
+    let empty = Err("No text in clipboard".into());
+    assert_eq!(engine.clipboard_read(SESSION, CONTROL), empty);
+
+    engine
+        .clipboard_write(SESSION, CONTROL, "¡Ñandú! 😀\nsegunda línea".into())
+        .unwrap();
+    assert_eq!(selection("clipboard"), "¡Ñandú! 😀\nsegunda línea");
+    engine.revoke_clipboard(SESSION);
+    engine.end_share(SESSION);
+    assert_eq!(selection("clipboard"), "¡Ñandú! 😀\nsegunda línea");
+
+    computer.share_monitor("Pantalla 1");
+    engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
+    let copy = computer.folder.join("copy");
+    fs::write(&copy, "de otro programa").unwrap();
+    let copied = Command::new("xclip")
+        .args(["-i", "-selection", "clipboard"])
+        .arg(&copy)
+        .status();
+    assert!(copied.unwrap().success());
+    until("a copied text", || {
+        selection("clipboard") == "de otro programa"
+    });
+    let read = engine.clipboard_read(SESSION, CONTROL);
+    assert_eq!(read.as_deref(), Ok("de otro programa"));
+}
+
+/// Seconds of processor this program has used.
+fn processor() -> f64 {
+    let mut used = std::mem::MaybeUninit::uninit();
+    // SAFETY: the system fills it in.
+    let used = unsafe {
+        libc::getrusage(libc::RUSAGE_SELF, used.as_mut_ptr());
+        used.assume_init()
+    };
+    let seconds = |time: libc::timeval| time.tv_sec as f64 + time.tv_usec as f64 / 1e6;
+    seconds(used.ru_utime) + seconds(used.ru_stime)
+}
+
+/// `cargo test --release --test x11 -- --ignored --nocapture measure`, with another size in
+/// `LUME_SCREEN` if wanted.
+#[test]
+#[ignore = "only to measure"]
+fn measure() {
+    let screen = std::env::var("LUME_SCREEN").unwrap_or("1920x1080x24".into());
+    let Some(mut computer) = Computer::start(&screen) else {
+        return;
+    };
+    // Pages of letters that change completely, like a person scrolling a document.
+    let pages = "echo ready > $OUT; while sleep 0.02; do n=$((n+1)); \
+        for i in $(seq 82); do printf '\\033[4%dm%d línea %d de un documento con bastante texto ' \
+        $(((n+i)%8)) $n $i; printf '%0220d\\n' $((n*i)); done; done";
+    let size = computer.x.get_geometry(computer.root).unwrap();
+    let size = size.reply().unwrap();
+    // Letters of 6 by 13.
+    let geometry = format!("{}x{}+0+0", size.width / 6 - 4, size.height / 13 - 1);
+    computer.terminal(&geometry, pages);
+    computer.share_monitor("Pantalla 1");
+    let mut last = computer.picture(0);
+    println!("{screen} is seen as {:?}", last.size());
+    let time = Duration::from_secs(8);
+    let (began, used) = (Instant::now(), processor());
+    let (mut pictures, mut bytes) = (0, 0);
+    while began.elapsed() < time {
+        let frame = computer.frame(last.version);
+        if frame.kind == 1 {
+            pictures += 1;
+            bytes += frame.jpeg.len();
+        }
+        last = frame;
+    }
+    let seconds = began.elapsed().as_secs_f64();
+    println!(
+        "Moving: {:.1} pictures a second, {:.0} % of one processor, {} KiB each",
+        f64::from(pictures) / seconds,
+        (processor() - used) / seconds * 100.0,
+        bytes / pictures as usize / 1024,
+    );
+
+    let terminal = computer.running.last_mut().unwrap();
+    terminal.kill().unwrap();
+    let mut after = computer.calm();
+    let (began, used) = (Instant::now(), processor());
+    let mut answers = 0;
+    while began.elapsed() < time {
+        after = computer.frame(after).version;
+        answers += 1;
+    }
+    let seconds = began.elapsed().as_secs_f64();
+    println!(
+        "Still: {:.1} answers a second, {:.1} % of one processor",
+        f64::from(answers) / seconds,
+        (processor() - used) / seconds * 100.0,
+    );
+}

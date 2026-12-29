@@ -1,0 +1,319 @@
+//! Moves the pointer and presses keys through the extension the X server has for it.
+use super::{
+    keyboard::{Keyboard, Stroke},
+    link::{Link, GONE},
+    lock::SessionLock,
+};
+use crate::{
+    action::{keystrokes, Button, Held, Key, ManualInput, Modifier, Step},
+    desktop::{Aim, Refusal, Source},
+    share::Permit,
+};
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
+    time::Duration,
+};
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        xkb::{ConnectionExt as _, Group, ID},
+        xproto::{self, ConnectionExt as _, ModMask},
+        xtest::ConnectionExt as _,
+    },
+    CURRENT_TIME,
+};
+
+/// Letters sent at once. Between one group and the next there is time to stop.
+const GROUP: usize = 24;
+const BREATH: Duration = Duration::from_millis(4);
+
+pub(super) struct Hands {
+    pub link: Link,
+    lock: Arc<SessionLock>,
+    keyboard: Mutex<Keyboard>,
+    /// Apart from the keyboard, so letting go never waits for something being written.
+    holds: Mutex<Holds>,
+}
+#[derive(Clone, Default)]
+struct Holds {
+    control: Option<u8>,
+    shift: Option<u8>,
+    alt: Option<u8>,
+    meta: Option<u8>,
+    third: Option<u8>,
+    /// Logical buttons 1, 2 and 3, for people who swap them.
+    buttons: [u8; 3],
+}
+impl Holds {
+    fn modifier(&self, modifier: Modifier) -> Option<u8> {
+        match modifier {
+            Modifier::Control => self.control,
+            Modifier::Shift => self.shift,
+            Modifier::Alt => self.alt,
+            Modifier::Meta => self.meta,
+        }
+    }
+    fn button(&self, button: Button) -> u8 {
+        self.buttons[match button {
+            Button::Left => 0,
+            Button::Middle => 1,
+            Button::Right => 2,
+        }]
+    }
+}
+
+fn open<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Hands {
+    pub fn new(link: Link, lock: Arc<SessionLock>) -> Result<Self, String> {
+        let version = link.x.xtest_get_version(2, 2).map_err(|_| GONE)?;
+        version
+            .reply()
+            .map_err(|_| "Mouse and keyboard unavailable")?;
+        // Some desktops stop listening to everybody else while a window is being moved, and only the
+        // button that started it can end that.
+        link.x.xtest_grab_control(true).map_err(|_| GONE)?;
+        if let Ok(cookie) = link.x.xkb_use_extension(1, 0) {
+            let _ = cookie.reply();
+        }
+        let hands = Self {
+            link,
+            lock,
+            keyboard: Mutex::default(),
+            holds: Mutex::default(),
+        };
+        hands.learn_holds()?;
+        Ok(hands)
+    }
+
+    /// Never while something is pressed, which has to be released with the same keys.
+    fn learn_holds(&self) -> Result<(), String> {
+        let mut keyboard = open(&self.keyboard);
+        keyboard.load(&self.link)?;
+        let mapping = self.link.x.get_pointer_mapping().ok();
+        let mapping = mapping.and_then(|cookie| cookie.reply().ok());
+        let physical = |logical: u8| {
+            let map = mapping.as_ref().map(|m| m.map.as_slice()).unwrap_or(&[]);
+            let place = map.iter().position(|button| *button == logical);
+            place.map_or(logical, |place| place as u8 + 1)
+        };
+        *open(&self.holds) = Holds {
+            control: keyboard.modifier(Modifier::Control),
+            shift: keyboard.modifier(Modifier::Shift),
+            alt: keyboard.modifier(Modifier::Alt),
+            meta: keyboard.modifier(Modifier::Meta),
+            third: keyboard.third(),
+            buttons: [physical(1), physical(2), physical(3)],
+        };
+        Ok(())
+    }
+
+    pub fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal> {
+        if self.lock.is_locked() && !action.lets_go() {
+            return Err(Refusal::Ignored);
+        }
+        if !matches!(action, ManualInput::Move { .. }) && !permit.dragging()? {
+            self.learn_holds()?;
+        }
+        if let Some(text) = action.text() {
+            return self.write(aim, &keystrokes(text), permit);
+        }
+        if action.uses_keyboard() && !self.may_write(aim.source) {
+            return Err(Refusal::Ignored);
+        }
+        let mut point = None;
+        if let Some(fraction) = action.point() {
+            let bounds = match aim.source {
+                Source::Display { id } => self.link.monitor(id),
+                Source::Window { id, .. } => self.link.bounds(id).map(|(bounds, _)| bounds),
+            };
+            if let Some(bounds) = bounds.filter(|bounds| bounds.size() == aim.size) {
+                let place = bounds.at(fraction)?;
+                point = self
+                    .may_touch(aim.source, place, permit.dragging()?)
+                    .then_some(place);
+            }
+            if point.is_none() && !action.lets_go() {
+                return Err(Refusal::Ignored);
+            }
+        }
+        let stroke = match action.key() {
+            Some(key) => {
+                let mut keyboard = open(&self.keyboard);
+                keyboard.strokes(&self.link, &[key.unshifted()])?.0.pop()
+            }
+            None => None,
+        };
+        permit.post(action, |steps| self.post(steps, point, stroke))
+    }
+
+    fn may_touch(&self, source: Source, point: (i32, i32), dragging: bool) -> bool {
+        let Some(under) = self.link.window_at(point) else {
+            return false;
+        };
+        match (source, under) {
+            (Source::Display { .. }, None) => true,
+            // Once a button is down everything goes to the window where it was pressed.
+            (Source::Display { .. }, Some(under)) => !self.link.is_lume(under),
+            (Source::Window { .. }, None) => dragging,
+            (Source::Window { .. }, Some(under)) if dragging => !self.link.is_lume(under),
+            (Source::Window { id, .. }, Some(under)) => {
+                self.link.in_front(id) && self.link.top(id) == Some(under)
+            }
+        }
+    }
+    fn may_write(&self, source: Source) -> bool {
+        let Some(focused) = self.link.focused() else {
+            return false;
+        };
+        match source {
+            Source::Display { .. } => !self.link.is_lume(focused),
+            Source::Window { id, .. } => {
+                self.link.in_front(id) && self.link.top(id) == Some(focused)
+            }
+        }
+    }
+
+    fn write(&self, aim: Aim, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {
+        let mut rest = keys;
+        while !rest.is_empty() {
+            let group = &rest[..rest.len().min(GROUP)];
+            let (strokes, capitals) = open(&self.keyboard).strokes(&self.link, group)?;
+            if self.lock.is_locked() || !self.may_write(aim.source) {
+                return Err(Refusal::Ignored);
+            }
+            permit.send(|| {
+                let holds = open(&self.holds).clone();
+                if capitals {
+                    self.lock_capitals(false)?;
+                }
+                for stroke in &strokes {
+                    self.stroke(&holds, *stroke, true)?;
+                    self.stroke(&holds, *stroke, false)?;
+                }
+                if capitals {
+                    self.lock_capitals(true)?;
+                }
+                self.flush()
+            })?;
+            rest = &rest[strokes.len()..];
+            if !rest.is_empty() {
+                thread::sleep(BREATH);
+            }
+        }
+        Ok(())
+    }
+
+    fn lock_capitals(&self, locked: bool) -> Result<(), Refusal> {
+        let nothing = ModMask::from(0u16);
+        let lock = if locked { ModMask::LOCK } else { nothing };
+        self.link
+            .x
+            .xkb_latch_lock_state(
+                ID::USE_CORE_KBD.into(),
+                ModMask::LOCK,
+                lock,
+                false,
+                Group::M1,
+                nothing,
+                false,
+                0,
+            )
+            .map_err(|_| GONE)?;
+        Ok(())
+    }
+    fn fake(&self, kind: u8, detail: u8, (x, y): (i32, i32)) -> Result<(), Refusal> {
+        let root = self.link.root();
+        self.link
+            .x
+            .xtest_fake_input(kind, detail, CURRENT_TIME, root, x as i16, y as i16, 0)
+            .map_err(|_| GONE)?;
+        Ok(())
+    }
+    fn button(&self, number: u8, down: bool) -> Result<(), Refusal> {
+        let kind = if down {
+            xproto::BUTTON_PRESS_EVENT
+        } else {
+            xproto::BUTTON_RELEASE_EVENT
+        };
+        self.fake(kind, number, (0, 0))
+    }
+    fn key(&self, code: Option<u8>, down: bool) -> Result<(), Refusal> {
+        let kind = if down {
+            xproto::KEY_PRESS_EVENT
+        } else {
+            xproto::KEY_RELEASE_EVENT
+        };
+        code.map_or(Ok(()), |code| self.fake(kind, code, (0, 0)))
+    }
+    fn stroke(&self, holds: &Holds, stroke: Stroke, down: bool) -> Result<(), Refusal> {
+        let shift = holds.shift.filter(|_| stroke.shift);
+        let third = holds.third.filter(|_| stroke.third);
+        if down {
+            self.key(shift, true)?;
+            self.key(third, true)?;
+            self.key(Some(stroke.code), true)
+        } else {
+            self.key(Some(stroke.code), false)?;
+            self.key(third, false)?;
+            self.key(shift, false)
+        }
+    }
+    fn flush(&self) -> Result<(), Refusal> {
+        self.link.x.flush().map_err(|_| GONE.into())
+    }
+
+    fn post(
+        &self,
+        steps: &[Step],
+        point: Option<(i32, i32)>,
+        stroke: Option<Stroke>,
+    ) -> Result<(), Refusal> {
+        let holds = open(&self.holds).clone();
+        for step in steps {
+            match *step {
+                Step::Point => {
+                    if let Some(point) = point {
+                        self.fake(xproto::MOTION_NOTIFY_EVENT, 0, point)?;
+                    }
+                }
+                Step::Button(button, down) => self.button(holds.button(button), down)?,
+                Step::Modifier(modifier, down) => self.key(holds.modifier(modifier), down)?,
+                Step::Wheel(dx, dy) => {
+                    for (turns, button) in [(-dy, 4), (dy, 5), (-dx, 6), (dx, 7)] {
+                        for _ in 0..turns {
+                            self.button(button, true)?;
+                            self.button(button, false)?;
+                        }
+                    }
+                }
+                Step::Key(_, down) => {
+                    if let Some(stroke) = stroke {
+                        self.stroke(&holds, stroke, down)?;
+                    }
+                }
+            }
+        }
+        self.flush()
+    }
+
+    pub fn let_go(&self, held: &Held) {
+        let holds = open(&self.holds).clone();
+        for button in &held.buttons {
+            let _ = self.button(holds.button(*button), false);
+        }
+        for modifier in &held.modifiers {
+            let _ = self.key(holds.modifier(*modifier), false);
+        }
+        let _ = self.flush();
+    }
+}
+
+impl Drop for Hands {
+    fn drop(&mut self) {
+        open(&self.keyboard).give_back(&self.link);
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "lume-engine"
+description = "What Lume does on the customer's computer. Knows nothing about the application around it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+arboard = { version = "3.7", default-features = false }
+dirs = "6"
+fast_image_resize = "6.2"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+xkeysym = "0.2"
+x11rb = { version = "0.13", features = ["composite", "damage", "randr", "res", "shm", "xfixes", "xkb", "xtest"] }
+
+[dev-dependencies]
+jpeg-decoder = { version = "0.3", default-features = false }
+serde_json = "1"

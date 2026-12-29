@@ -1,5 +1,8 @@
-import type { ManualInput } from '@lume/protocol';
+import { manualInput, namedKeys, safeFileName, type ManualInput } from '@lume/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import names from '../../../desktop/src-tauri/engine/tests/file-names.json';
+import samples from '../../../desktop/src-tauri/engine/tests/manual-input.json';
 
 type Call = {
   command: string;
@@ -554,5 +557,52 @@ describe('the other native commands', () => {
     silence();
     page.dispatchEvent(link);
     expect(listener.mock.calls).toEqual([['K7M2P']]);
+  });
+});
+
+/**
+ * The interface hands each action to the desktop engine without touching it, and nothing but these
+ * tests compares both sides. The engine checks the same samples in Rust.
+ */
+describe('what the desktop engine understands', () => {
+  const accepted: Record<string, unknown>[] = samples.accepted;
+
+  it('is what the protocol accepts, field by field', () => {
+    for (const sample of accepted) {
+      expect(manualInput.parse(sample)).toEqual(sample);
+    }
+    for (const sample of samples.refused) {
+      expect(manualInput.safeParse(sample).success, JSON.stringify(sample)).toBe(false);
+    }
+  });
+
+  it('covers every action and every field of the protocol', () => {
+    for (const { shape } of manualInput.options) {
+      const kind = shape.kind.value;
+      const ofKind = accepted.filter((sample) => sample.kind === kind);
+      expect(ofKind, kind).not.toHaveLength(0);
+      for (const [field, schema] of Object.entries(shape)) {
+        expect(
+          ofKind.some((sample) => field in sample),
+          `${kind} with ${field}`,
+        ).toBe(true);
+        if (schema.safeParse(undefined).success) {
+          expect(
+            ofKind.some((sample) => !(field in sample)),
+            `${kind} without ${field}`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('includes every key with a name', () => {
+    expect(samples.namedKeys).toEqual([...namedKeys]);
+  });
+
+  it('names received files the same way', () => {
+    for (const [name, expected] of names) {
+      expect(safeFileName(name ?? ''), JSON.stringify(name)).toBe(expected);
+    }
   });
 });

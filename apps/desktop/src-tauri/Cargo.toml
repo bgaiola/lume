@@ -1,16 +1,24 @@
+# The version of the desktop application on the three systems. Nothing else has to be changed.
+[workspace.package]
+version = "0.4.0"
+authors = ["Ardis Software, S.L."]
+edition = "2021"
+rust-version = "1.90"
+
+[workspace]
+members = ["engine", "linux-helper"]
+default-members = ["."]
+resolver = "2"
+
 [package]
 name = "lume-desktop"
 default-run = "lume-desktop"
-version = "0.3.5"
-description = "Lume desktop technician panel"
-authors = ["Lume"]
-edition = "2021"
-rust-version = "1.77"
-
-[workspace]
-members = ["linux-helper"]
-default-members = ["."]
-resolver = "2"
+description = "Lume attended remote support for Windows and macOS"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
 
 [lib]
 name = "lume_desktop_lib"
@@ -45,9 +53,16 @@ enigo = "0.5"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_StationsAndDesktops", "Win32_UI_WindowsAndMessaging"] }
 
+# A failure in one thread must not take down the program with a button of the customer's mouse pressed, so
+# nothing here sets `panic = "abort"`.
 [profile.release]
-panic = "abort"
 codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+# Sends 25 pictures of 1920x1080 a second instead of 18.
+[profile.release.package]
+lume-engine.opt-level = 3
+jpeg-encoder.opt-level = 3
+fast_image_resize.opt-level = 3
