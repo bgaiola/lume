@@ -39,14 +39,12 @@ function TeamPage(): JSX.Element {
 
 function CreateCompany(): JSX.Element {
   const id = useId();
-  const cache = useQueryClient();
   const [name, setName] = useState('');
   const create = useMutation({
     mutationFn: async () => {
       await accountRequest('/organizations', { method: 'POST', body: { name: name.trim() } });
       await refreshMe();
     },
-    onSuccess: () => void cache.invalidateQueries({ queryKey: ['sessions'] }),
   });
   return (
     <>
@@ -285,7 +283,6 @@ function Leave({
   name: string;
   alone?: boolean;
 }): JSX.Element {
-  const cache = useQueryClient();
   return (
     <Ask
       label={alone ? t('Deshacer la empresa') : t('Salir de la empresa')}
@@ -296,7 +293,6 @@ function Leave({
           method: 'DELETE',
         });
         await refreshMe();
-        await cache.invalidateQueries();
       }}
     >
       <p>

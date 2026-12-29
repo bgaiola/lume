@@ -243,6 +243,41 @@ test("the technician works on the customer's computer", async () => {
   await s.close();
 });
 
+test('a window that has been closed is never replaced by another', async () => {
+  const tech = await technician(browser, stack);
+  const { context, page } = await customer(browser, stack, { desktop: true });
+  const { session } = await openSession(tech.page, stack);
+  await page.goto(`${stack.urls.client}/?code=${session.code}`);
+  await page.getByLabel('He pedido yo esta ayuda').check();
+  const update = page.getByRole('button', { name: 'Actualizar la lista' });
+  const enter = page.getByRole('button', { name: 'Entrar y compartir' });
+  const chosen = page.locator('input[name=share-source]:checked');
+  assert.equal(await chosen.count(), 1, 'the main monitor is offered');
+
+  await page.getByLabel('Presupuesto cocina').check();
+  await update.click();
+  await page.getByText('Buscando monitores').waitFor({ state: 'detached' });
+  assert.ok(await page.getByLabel('Presupuesto cocina').isChecked(), 'updating keeps the choice');
+
+  await page.evaluate(() => {
+    window.testMachine.windows = [{ id: 12, title: 'Banco', app: 'Navegador' }];
+  });
+  await update.click();
+  await page.getByText('La ventana «Presupuesto cocina» ya no está. Elige otra cosa.').waitFor();
+  assert.equal(await chosen.count(), 0);
+  assert.ok(await enter.isDisabled());
+
+  await page.getByLabel('Monitor 2').check();
+  await enter.click();
+  await page.getByText('está viendo: Monitor 2').waitFor();
+  const [begun] = await page.evaluate(() =>
+    window.testCalls.filter(({ command }) => /^begin_/.test(command)),
+  );
+  assert.equal(begun.displayId, 2);
+  assert.deepEqual([...tech.page.problems, ...page.problems], []);
+  await Promise.all([tech.context.close(), context.close()]);
+});
+
 test('the end is for both, with a rating and a record of what was allowed', async () => {
   const s = await meet({ name: 'Carpintería Ríos' });
   await say(s.client, s.panel, 'Gracias por la ayuda');

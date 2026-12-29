@@ -542,11 +542,12 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
       if (!shared || !(await this.putOnClipboard(tools, clipboard.id, clipboard.text))) {
         return;
       }
-      if (this.grants.get('control') !== id) {
-        return;
-      }
     }
     const before = shared && clipboard.text === null ? await look(tools, clipboard.id) : null;
+    // The clipboard takes its time. Control may have ended, or a question may have come up.
+    if (this.grants.get('control') !== id || !this.mayAct(input)) {
+      return;
+    }
     await tools.input(id, input);
     this.refusal = null;
     if (before && clipboard) {

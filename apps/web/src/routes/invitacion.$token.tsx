@@ -1,6 +1,6 @@
 import { type AuthenticatedUser, type InvitationPreview } from '@lume/protocol';
 import { rich, t, Wordmark } from '@lume/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { createRoute, Link, useNavigate, useParams } from '@tanstack/react-router';
 
 import { Route as RootRoute } from './__root';
@@ -15,7 +15,6 @@ import { useAuthStore } from '@/stores/auth-store';
 function InvitationPage(): JSX.Element {
   const { token } = useParams({ from: Route.id });
   const navigate = useNavigate();
-  const cache = useQueryClient();
   const { user, setUser } = useAuthStore();
   const signedIn = useAuthStore((state) => state.isAuthenticated());
   const { data, error, isFetching, refetch } = useQuery({
@@ -29,7 +28,6 @@ function InvitationPage(): JSX.Element {
       }),
     onSuccess: async (me) => {
       setUser(me);
-      await cache.invalidateQueries({ queryKey: ['sessions'] });
       await navigate({ to: '/dashboard', replace: true });
     },
   });
@@ -90,7 +88,6 @@ function InvitationPage(): JSX.Element {
                 onClick={async () => {
                   if (here) {
                     await signOut();
-                    cache.clear();
                   }
                   await navigate({
                     to: '/login',

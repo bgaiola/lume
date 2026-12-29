@@ -180,11 +180,14 @@ test('the history is searched, filtered, corrected and found again on the way ba
 
   await page.getByLabel('Fecha').selectOption('30');
   await page.getByText('Jordi Puig').waitFor({ state: 'detached' });
-  // At the pace of somebody who looks for the keys, with searches in between.
+  // Somebody stops to think after a space. The search that goes out meanwhile does not take it.
   const search = page.getByLabel('Buscar en el historial');
-  await search.pressSequentially('taller soler', { delay: 340 });
+  await search.pressSequentially('taller ', { delay: 40 });
+  await page.waitForURL('**/dashboard?*q=taller*');
+  await search.pressSequentially('soler', { delay: 40 });
   assert.equal(await search.inputValue(), 'taller soler');
   await page.getByText('Ana Prieto').waitFor({ state: 'detached' });
+  await page.waitForURL((url) => url.searchParams.get('q') === 'taller soler');
   await list.click();
 
   await page.getByRole('heading', { name: 'Taller Soler' }).waitFor();

@@ -63,8 +63,13 @@ interface Incoming {
   received: number;
   written: number;
   acknowledged: number;
-  /** Everything has been sent, and it is being closed. */
+  /** Everything has been sent. */
   ending: boolean;
+  /**
+   * Everything is written, and it is going to its place. From here on only the
+   * disk decides: nobody can leave a file there and have it recorded as cancelled.
+   */
+  placing: boolean;
   /** Writes happen in order, one after the other. */
   tail: Promise<void>;
 }
@@ -154,14 +159,16 @@ export class FileExchange extends Observable<
     this.update({ available: false });
     const { outgoing, incoming } = this;
     this.outgoing = null;
-    this.incoming = null;
     this.wake();
-    void incoming?.sink.cancel().catch(() => undefined);
+    if (incoming && !incoming.placing) {
+      this.incoming = null;
+      void incoming.sink.cancel().catch(() => undefined);
+    }
     for (const { id, direction, state } of this.getState().transfers) {
       if (direction === 'out' && state === 'asking') {
         // Not answered yet: it is offered again on the next connection.
         this.change(id, { state: 'queued' });
-      } else if (state === 'moving' || state === 'asking') {
+      } else if ((state === 'moving' || state === 'asking') && !this.isPlacing(id)) {
         this.change(id, { state: 'failed', failure: 'lost' });
       }
     }
@@ -243,6 +250,7 @@ export class FileExchange extends Observable<
       written: 0,
       acknowledged: 0,
       ending: false,
+      placing: false,
       tail: Promise.resolve(),
     };
     this.send({ type: 'file-accept', id: wireId });
@@ -259,7 +267,7 @@ export class FileExchange extends Observable<
   /** Stop a file on its way, in either direction. */
   cancel(id: string): void {
     const transfer = this.find(id);
-    if (!transfer || isOver(transfer)) {
+    if (!transfer || isOver(transfer) || this.isPlacing(id)) {
       return;
     }
     if (transfer.state !== 'queued') {
@@ -423,15 +431,11 @@ export class FileExchange extends Observable<
       this.fail(incoming.id, 'lost');
       return;
     }
+    incoming.placing = true;
     try {
       await incoming.sink.finish();
     } catch {
-      if (this.incoming === incoming) {
-        this.fail(incoming.id, 'storage');
-      }
-      return;
-    }
-    if (this.incoming !== incoming) {
+      this.fail(incoming.id, 'storage');
       return;
     }
     this.incoming = null;
@@ -488,7 +492,10 @@ export class FileExchange extends Observable<
   private closeFromAfar(wireId: string, end: Partial<Transfer>): void {
     const transfer = this.getState().transfers.find(
       (candidate) =>
-        this.wireId(candidate.id) === wireId && !isOver(candidate) && candidate.state !== 'queued',
+        this.wireId(candidate.id) === wireId &&
+        !isOver(candidate) &&
+        candidate.state !== 'queued' &&
+        !this.isPlacing(candidate.id),
     );
     if (transfer) {
       if (transfer.direction === 'in' && transfer.moved === 0) {
@@ -521,6 +528,10 @@ export class FileExchange extends Observable<
     if (transfer) {
       this.emit('finished', transfer);
     }
+  }
+
+  private isPlacing(id: string): boolean {
+    return this.incoming?.id === id && this.incoming.placing;
   }
 
   private find(id: string): Transfer | undefined {

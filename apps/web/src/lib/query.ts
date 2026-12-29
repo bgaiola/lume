@@ -1,6 +1,9 @@
+import { type AuthenticatedUser } from '@lume/protocol';
 import { QueryClient } from '@tanstack/react-query';
 
 import { ApiClientError } from './api';
+
+import { useAuthStore } from '@/stores/auth-store';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -20,3 +23,24 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+/**
+ * What the panel knows was told to one person, for what they are in one
+ * company. When any of that changes, in this tab or in another, nothing of it
+ * stays, whatever page is open.
+ */
+export function forgetBetweenPeople(): void {
+  const standing = (user: AuthenticatedUser | null) =>
+    user && [user.id, user.organizationId, user.role].join();
+  useAuthStore.subscribe(({ user }, { user: before }) => {
+    if (standing(user) === standing(before)) {
+      return;
+    }
+    if (user) {
+      void queryClient.resetQueries();
+    } else {
+      // They may be in the middle of a session. What is in front of them goes on.
+      queryClient.clear();
+    }
+  });
+}

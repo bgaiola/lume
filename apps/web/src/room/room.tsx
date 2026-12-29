@@ -119,7 +119,7 @@ function LiveRoom({
     staleTime: Infinity,
   });
   useEffect(() => {
-    if (presence === 'here' || ended === 'ended') {
+    if (presence === 'here' || ended === 'ended' || ended === 'expired') {
       // Their name and device are known from now on, and at the end whether they ever came.
       void cache.invalidateQueries({ queryKey: detailKey });
     }

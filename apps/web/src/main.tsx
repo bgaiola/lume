@@ -7,7 +7,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 
 import { keepSignedIn } from './lib/account';
-import { queryClient } from './lib/query';
+import { forgetBetweenPeople, queryClient } from './lib/query';
 import { router } from './router';
 
 const rootElement = document.getElementById('root');
@@ -22,6 +22,7 @@ if (window.top !== window.self) {
 }
 
 reloadWhenOutdated();
+forgetBetweenPeople();
 keepSignedIn();
 void clearScratch();
 await speak(preferredLanguage(), {

@@ -1,5 +1,5 @@
 import { fileSizeLimit } from '@lume/protocol';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { browserSink, FileExchange, type FileSink } from '../src/file-exchange';
 
@@ -325,27 +325,80 @@ it('finishes a file once, whatever the sender repeats', async () => {
   expect(b.ofType('file-done')).toHaveLength(1);
 });
 
-it('stays cancelled when that arrives while it was being closed', async () => {
-  let close = (): void => undefined;
-  const { customer, a, b, into } = setUp(() => ({
-    write: async () => undefined,
-    finish: () => new Promise<void>((resolve) => (close = resolve)),
-    cancel: async () => undefined,
-  }));
-  const id = crypto.randomUUID();
-  const say = (message: object) => a.send(JSON.stringify({ id, ...message }));
-  say({ type: 'file-offer', name: 'a.txt', size: 0 });
-  await until(() => into()?.state === 'asking');
-  await customer.accept(into().id);
-  say({ type: 'file-start' });
-  say({ type: 'file-end' });
-  await tick();
-  say({ type: 'file-cancel' });
-  await until(() => into().state === 'cancelled');
-  close();
-  await tick();
-  expect(into().state).toBe('cancelled');
-  expect(b.ofType('file-done')).toEqual([]);
+describe('a file that is all there, on its way to its place', () => {
+  /** The last step of saving it waits until `place` is called. */
+  async function placing() {
+    let place = (_works: boolean): void => undefined;
+    const cancel = vi.fn(async () => undefined);
+    const ends = setUp(() => ({
+      write: async () => undefined,
+      finish: () =>
+        new Promise<void>((resolve, reject) => {
+          place = (works) => (works ? resolve() : reject(new Error('disk full')));
+        }),
+      cancel,
+    }));
+    const id = crypto.randomUUID();
+    const say = (message: object) => ends.a.send(JSON.stringify({ id, ...message }));
+    const finished: string[] = [];
+    ends.customer.on('finished', ({ state }) => finished.push(state));
+    say({ type: 'file-offer', name: 'a.exe', size: 4 });
+    await until(() => ends.into()?.state === 'asking');
+    await ends.customer.accept(ends.into().id);
+    say({ type: 'file-start' });
+    ends.a.send(new ArrayBuffer(4));
+    say({ type: 'file-end' });
+    await tick();
+    return { ...ends, say, finished, cancel, place: (works = true) => place(works) };
+  }
+
+  // Each of these would leave it in the folder without a trace in the record.
+  it.each(['file-cancel', 'file-failed', 'the connection', 'the button'])(
+    'is recorded as received, whatever happens meanwhile: %s',
+    async (what) => {
+      const { customer, a, into, say, place, finished, cancel } = await placing();
+      if (what === 'the connection') {
+        a.close();
+      } else if (what === 'the button') {
+        customer.cancel(into().id);
+      } else {
+        say({ type: what, reason: 'read' });
+      }
+      await tick();
+      place();
+      await until(() => into().state !== 'moving');
+      expect(into().state).toBe('done');
+      expect(finished).toEqual(['done']);
+      expect(cancel).not.toHaveBeenCalled();
+    },
+  );
+
+  it('is not, when the disk refuses it at the end', async () => {
+    const { a, b, into, place, finished } = await placing();
+    place(false);
+    await until(() => into().state === 'failed');
+    expect(into().failure).toBe('storage');
+    expect(finished).toEqual(['failed']);
+    expect(b.ofType('file-failed')).toHaveLength(1);
+    expect(b.ofType('file-done')).toEqual([]);
+    // And the next one finds the way free.
+    a.send(JSON.stringify({ type: 'file-offer', id: crypto.randomUUID(), name: 'b', size: 1 }));
+    await until(() => into(1)?.state === 'asking');
+  });
+
+  it('lets the next one in after a new connection', async () => {
+    const { customer, a, into, place } = await placing();
+    a.close();
+    place();
+    await until(() => into().state === 'done');
+    const [mine, theirs] = channelPair();
+    customer.attach({ channel: theirs, visit: 'again' });
+    const id = crypto.randomUUID();
+    mine.send(JSON.stringify({ type: 'file-offer', id, name: 'b.txt', size: 0 }));
+    await until(() => into(1)?.state === 'asking');
+    void customer.accept(into(1).id);
+    await until(() => theirs.ofType('file-accept').length === 1);
+  });
 });
 
 it('stops asking after several offers withdrawn before an answer', async () => {

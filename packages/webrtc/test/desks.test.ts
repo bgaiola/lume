@@ -633,6 +633,42 @@ describe('clipboard', () => {
     expect(desks.there.order).toEqual(['write', 'v']);
   });
 
+  it.each([
+    ['copies', copy, null, 'readClipboard'],
+    ['pastes', paste, 'hola', 'writeClipboard'],
+  ] as const)(
+    'does not press what %s when a question comes up meanwhile',
+    async (_what, input, text, tool) => {
+      const desks = await sharing();
+      await grant(desks, 'clipboard');
+      desks.there.order.length = 0;
+      let go = (_text: string): void => undefined;
+      desks.there.tools[tool].mockImplementationOnce(
+        (() => new Promise<string>((resolve) => (go = resolve))) as never,
+      );
+      desks.technician.act(input, text);
+      await settle();
+      desks.technician.ask('record');
+      await settle();
+      expect(desks.customer.getState().question?.kind).toBe('record');
+      go('de antes');
+      await desks.pass(5_000);
+      expect(desks.there.order).toEqual([]);
+
+      // Nor when control ended in between.
+      deny(desks.customer);
+      desks.there.tools[tool].mockImplementationOnce(
+        (() => new Promise<string>((resolve) => (go = resolve))) as never,
+      );
+      desks.technician.act(input, text);
+      await settle();
+      desks.customer.stop('control');
+      go('de antes');
+      await desks.pass(5_000);
+      expect(desks.there.order).toEqual([]);
+    },
+  );
+
   it('does not take the text of the technician for one copied there', async () => {
     const desks = await sharing({ copies: null });
     await grant(desks, 'clipboard');
