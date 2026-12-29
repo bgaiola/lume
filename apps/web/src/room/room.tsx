@@ -1,5 +1,5 @@
 import { clipboardTextLimit, typedTextLimit, type HostTokenResponse } from '@lume/protocol';
-import { ChatPanel, formatClock, saveFile, t, useObservable, VoiceOutput } from '@lume/ui';
+import { ChatPanel, formatClock, t, useObservable, VoiceOutput } from '@lume/ui';
 import { type Transfer } from '@lume/webrtc';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { endSession, readSession, reportTo, updateSession, type RoomAccess } from './access';
 import { capture, takeName } from './capture';
 import { EndedRoom } from './ended-room';
-import { FilesPanel, type Take } from './files-panel';
+import { FilesPanel } from './files-panel';
 import { InfoPanel, qualityOf, qualityWords } from './info-panel';
 import { Invitation } from './invitation';
 import { specialKeys } from './keyboard';
@@ -99,7 +99,6 @@ function LiveRoom({
   const [asking, setAsking] = useState(false);
   const [ending, setEnding] = useState<'busy' | 'failed' | null>(null);
   const [askedToShare, setAskedToShare] = useState(false);
-  const [takes, setTakes] = useState<readonly Take[]>([]);
 
   /* ---- Who is on the other side, and what is written about it ---- */
   const cache = useQueryClient();
@@ -142,10 +141,6 @@ function LiveRoom({
   }, [notice]);
 
   /* ---- Captures and recordings ---- */
-  const keep = useCallback((file: Blob, fileName: string) => {
-    setTakes((current) => [...current, { id: crypto.randomUUID(), name: fileName, file }]);
-    saveFile(file, fileName);
-  }, []);
   const takeCapture = useCallback(async () => {
     const video = stage.current?.video;
     const image = video && (await capture(video));
@@ -157,7 +152,7 @@ function LiveRoom({
       tell(t('No se ha podido capturar la pantalla.'), { bad: true });
       return;
     }
-    keep(image, takeName(code, 'png'));
+    room.keep(image, takeName(code, 'png'));
     tell(t('Captura guardada en tus descargas.'), {
       action: {
         label: t('Copiar imagen'),
@@ -168,7 +163,7 @@ function LiveRoom({
             .catch(() => tell(t('Este navegador no permite copiar imágenes.'), { bad: true })),
       },
     });
-  }, [code, desk, keep, tell]);
+  }, [code, desk, room, tell]);
   const startRecording = useCallback(() => {
     const video = stage.current?.video;
     if (video?.srcObject instanceof MediaStream) {
@@ -251,17 +246,14 @@ function LiveRoom({
           });
         }
       }),
-      recording.on('saved', ({ file, extension, part }) => {
-        keep(file, takeName(code, extension, new Date(), part));
-        tell(t('Grabación guardada en tus descargas.'));
-      }),
+      recording.on('saved', () => tell(t('Grabación guardada en tus descargas.'))),
       recording.on('failed', () => {
         room.giveBack('record');
         tell(t('La grabación se ha parado: no se ha podido seguir guardando.'), { bad: true });
       }),
     ];
     return () => undo.forEach((stop) => stop());
-  }, [chat, code, desk, files, keep, recording, room, startRecording, takeCapture, tell]);
+  }, [chat, desk, files, recording, room, startRecording, takeCapture, tell]);
 
   useEffect(() => {
     if (talking === 'blocked') {
@@ -326,9 +318,8 @@ function LiveRoom({
   };
 
   /* ---- Leaving with something half done ---- */
-  const unfinished =
-    !ended &&
-    (recorded.status !== 'idle' || transfers.some(({ state }) => state === 'moving'));
+  const moving = transfers.some(({ state }) => state === 'moving');
+  const unfinished = !ended && (recorded.status !== 'idle' || moving);
   const blocker = useBlocker({
     shouldBlockFn: () => unfinished,
     enableBeforeUnload: () => unfinished,
@@ -354,7 +345,6 @@ function LiveRoom({
         reason={ended}
         detail={detail}
         notes={notes}
-        takes={takes}
         save={save}
         external={access.scope === 'session'}
       />
@@ -567,8 +557,8 @@ function LiveRoom({
       >
         <Stage
           ref={stage}
-          stream={picture}
-          visible={sharing && !covered}
+          stream={sharing ? picture : null}
+          visible={!covered}
           stale={reconnecting && sharing}
           control={
             permissions.control === 'granted' && link === 'connected'
@@ -700,7 +690,7 @@ function LiveRoom({
         aria-label={panel ? panelWords[panel].label : undefined}
       >
         {panel === 'chat' && <ChatPanel chat={chat} peer={Peer} />}
-        {panel === 'files' && <FilesPanel room={room} peer={Peer} takes={takes} />}
+        {panel === 'files' && <FilesPanel room={room} peer={Peer} />}
         {panel === 'notes' && <NotesPanel notes={notes} />}
         {panel === 'info' && <InfoPanel room={room} detail={detail} />}
       </aside>
@@ -739,7 +729,9 @@ function LiveRoom({
         <DialogContent>
           <DialogTitle>{t('Hay algo a medias')}</DialogTitle>
           <DialogDescription>
-            {t('Si sales ahora, se para la grabación y se cortan los archivos que se están enviando.')}
+            {recorded.status !== 'idle' &&
+              t('Si sales, la grabación se para y se guarda en tus descargas.')}{' '}
+            {moving && t('Si sales, se corta el archivo que se está enviando.')}
           </DialogDescription>
           <DialogFooter>
             <button type="button" className="action-secondary" onClick={() => blocker.reset?.()}>

@@ -2,12 +2,18 @@ export interface Place {
   x: number;
   y: number;
 }
-interface Box {
-  left: number;
-  top: number;
+interface Size {
   width: number;
   height: number;
 }
+interface Box extends Size {
+  left: number;
+  top: number;
+}
+
+/** How big one pixel of the customer's screen is here. */
+export const scaleOf = (box: Size, picture: Size): number =>
+  Math.min(box.width / picture.width, box.height / picture.height);
 
 /**
  * Where a point of this window falls on the customer's screen, from 0 to 1.
@@ -18,14 +24,14 @@ interface Box {
  */
 export function placeInPicture(
   box: Box,
-  picture: { width: number; height: number },
+  picture: Size,
   point: Place,
   clamp = false,
 ): Place | null {
   if (!picture.width || !picture.height || !box.width || !box.height) {
     return null;
   }
-  const scale = Math.min(box.width / picture.width, box.height / picture.height);
+  const scale = scaleOf(box, picture);
   const width = picture.width * scale;
   const height = picture.height * scale;
   const x = (point.x - box.left - (box.width - width) / 2) / width;

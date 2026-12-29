@@ -3,10 +3,11 @@ import { t } from '@lume/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { accountRequest } from '@/lib/account';
 import { problemWords } from '@/panel/words';
+import { expectRoom } from '@/room/load';
 
 /** One name, if they want, and in. The code is ready on the other side. */
 export function NewSession({ autoFocus = false }: { autoFocus?: boolean }): JSX.Element {
@@ -16,6 +17,7 @@ export function NewSession({ autoFocus = false }: { autoFocus?: boolean }): JSX.
   const cache = useQueryClient();
   // Pressing twice, or again after a cut, never makes two sessions.
   const attempt = useRef(crypto.randomUUID());
+  useEffect(expectRoom, []);
 
   const create = useMutation({
     mutationFn: () =>

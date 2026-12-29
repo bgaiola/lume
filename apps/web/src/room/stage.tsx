@@ -33,7 +33,7 @@ export type PictureSize = 'whole' | 'actual' | 'custom';
 
 interface StageProps {
   stream: MediaStream | null;
-  /** The picture may be shown. False when it is old, covered or no longer shared. */
+  /** False while the shared window or monitor cannot be seen. */
   visible: boolean;
   /** The last picture stays, dimmed, while the connection comes back. */
   stale: boolean;

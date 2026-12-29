@@ -18,11 +18,9 @@
     "@lume/shared": "workspace:*",
     "@lume/ui": "workspace:*",
     "@lume/webrtc": "workspace:*",
-    "clsx": "^2.1.1",
     "lucide-react": "^0.453.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tailwind-merge": "^2.5.4"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
@@ -34,7 +32,6 @@
     "eslint-plugin-react-hooks": "^4.6.2",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.13",
-    "tailwindcss-animate": "^1.0.7",
     "typescript": "^5.5.4",
     "vite": "^5.4.8",
     "vitest": "^2.1.9"

@@ -1,10 +1,10 @@
 import { type SessionDetailResponse, type SessionOutcome } from '@lume/protocol';
-import { FileList, t, Wordmark } from '@lume/ui';
+import { FileList, t, useObservable, Wordmark } from '@lume/ui';
 import { type LumeDisconnectReason } from '@lume/webrtc';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
 
-import { TakesList, type Take } from './files-panel';
+import { TakesList } from './files-panel';
 import { type NotesState, type SaveNotes } from './notes';
 import { draftSummary, summaryWriter, type SummaryWriter } from './summary';
 import { type TechnicianRoom } from './technician-room';
@@ -20,7 +20,6 @@ export function EndedRoom({
   reason,
   detail,
   notes,
-  takes,
   save,
   external,
 }: {
@@ -28,12 +27,12 @@ export function EndedRoom({
   reason: LumeDisconnectReason;
   detail: SessionDetailResponse | undefined;
   notes: NotesState;
-  takes: readonly Take[];
   save: SaveNotes;
   /** Opened from another program: there is no panel to go back to. */
   external: boolean;
 }): JSX.Element {
   const over = reason === 'ended' || reason === 'expired';
+  const { takes } = useObservable(room);
   const transfers = room.files
     .getState()
     .transfers.filter(({ direction, state }) => direction === 'in' && state === 'done');

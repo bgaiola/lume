@@ -2,14 +2,7 @@ import { FileList, formatBytes, saveFile, t, useObservable } from '@lume/ui';
 import { Paperclip } from 'lucide-react';
 import { useRef, useState } from 'react';
 
-import { type TechnicianRoom } from './technician-room';
-
-/** A capture or a recording made in this session. */
-export interface Take {
-  id: string;
-  name: string;
-  file: Blob;
-}
+import { type Take, type TechnicianRoom } from './technician-room';
 
 export function TakesList({ takes }: { takes: readonly Take[] }): JSX.Element {
   return (
@@ -36,12 +29,11 @@ export function TakesList({ takes }: { takes: readonly Take[] }): JSX.Element {
 export function FilesPanel({
   room,
   peer,
-  takes,
 }: {
   room: TechnicianRoom;
   peer: string;
-  takes: readonly Take[];
 }): JSX.Element {
+  const { takes } = useObservable(room);
   const { transfers } = useObservable(room.files);
   const { customer } = useObservable(room.desk);
   const picker = useRef<HTMLInputElement>(null);

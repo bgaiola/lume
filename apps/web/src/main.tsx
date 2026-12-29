@@ -1,5 +1,6 @@
 import './styles/globals.css';
 
+import { reloadWhenOutdated, Safe } from '@lume/ui';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import React from 'react';
@@ -20,12 +21,15 @@ if (window.top !== window.self) {
   throw new Error('The panel is never shown inside another page.');
 }
 
+reloadWhenOutdated();
 keepSignedIn();
 
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <Safe>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Safe>
   </React.StrictMode>,
 );

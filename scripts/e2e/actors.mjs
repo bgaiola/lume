@@ -225,6 +225,109 @@ export async function enterSharingDesktop(client, stack, code) {
   await client.getByText('Conectado con', { exact: false }).waitFor();
 }
 
+/**
+ * The technician and the customer in one session, with its picture already in
+ * front of the technician.
+ */
+export async function meet(browser, stack, { desktop = false, name, tech: techOptions, client: clientOptions } = {}) {
+  const [tech, client] = await Promise.all([
+    technician(browser, stack, { permissions: ['clipboard-read', 'clipboard-write'], ...techOptions }),
+    customer(browser, stack, { desktop, ...clientOptions }),
+  ]);
+  const { joinUrl, session } = await openSession(tech.page, stack, name);
+  await (desktop
+    ? enterSharingDesktop(client.page, stack, session.code)
+    : enterSharing(client.page, joinUrl));
+  await pictureMoves(tech.page, 'first connection');
+  return {
+    panel: tech.page,
+    client: client.page,
+    auth: tech.auth,
+    code: session.code,
+    joinUrl,
+    api: (path, init = {}) =>
+      fetch(`${stack.urls.api}/v1${path}`, {
+        ...init,
+        headers: { authorization: `Bearer ${tech.auth.accessToken}`, ...init.headers },
+      }).then((r) => r.json()),
+    /** What the application was told to do on the customer's computer. */
+    actions: () =>
+      client.page.evaluate(() =>
+        window.testCalls.filter(({ command }) => command === 'manual_input').map(({ event }) => event),
+      ),
+    async close() {
+      const problems = [...tech.page.problems, ...client.page.problems];
+      await Promise.all([tech.context.close(), client.context.close()]);
+      assert.deepEqual(problems, []);
+    },
+  };
+}
+
+/** Where in the technician's window is a point of the customer's screen, both from 0 to 1. */
+export async function placeOf(panel, x, y) {
+  return panel.locator('video').evaluate(
+    (video, [fx, fy]) => {
+      const box = video.getBoundingClientRect();
+      const scale = Math.min(box.width / video.videoWidth, box.height / video.videoHeight);
+      const [width, height] = [video.videoWidth * scale, video.videoHeight * scale];
+      return [
+        box.x + (box.width - width) / 2 + fx * width,
+        box.y + (box.height - height) / 2 + fy * height,
+      ];
+    },
+    [x, y],
+  );
+}
+
+/** Fingers on a phone's screen, one or more at a time. */
+export async function hand(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, points) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+    });
+  return {
+    down: (...points) => touch('touchStart', points),
+    move: (...points) => touch('touchMove', points),
+    up: () => touch('touchEnd', []),
+  };
+}
+
+/** Plays a recording and tells what it is like. */
+export async function watchVideo(page, bytes) {
+  return page.evaluate(async (encoded) => {
+    const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    const element = document.createElement('video');
+    element.muted = true;
+    element.src = URL.createObjectURL(new Blob([data]));
+    await element.play();
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    const at = element.currentTime;
+    // Recorded as it happens, a file does not know how long it is until its end is looked for.
+    element.pause();
+    element.currentTime = 1e6;
+    await new Promise((resolve) => element.addEventListener('seeked', resolve, { once: true }));
+    return {
+      width: element.videoWidth,
+      height: element.videoHeight,
+      at,
+      length: element.currentTime,
+      error: element.error?.message,
+    };
+  }, bytes.toString('base64'));
+}
+
+export async function until(what, condition, timeout = 10_000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const last = await condition();
+    if (last) return last;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`${what} never happened`);
+}
+
 /** Our page inside another program's, the way FABBRO has it. */
 export async function framedBy(site, page, stack, code) {
   await page.context().route(`${site}/**`, (route) =>
@@ -249,7 +352,8 @@ export async function allow(client, question) {
 export async function say(from, to, text) {
   for (const page of [from, to]) {
     const chat = page.getByRole('button', { name: /^Chat/ });
-    if ((await chat.getAttribute('aria-pressed')) === 'false') await chat.click();
+    const open = await chat.evaluate(({ ariaPressed, ariaExpanded }) => ariaPressed ?? ariaExpanded);
+    if (open === 'false') await chat.click();
   }
   await from.getByLabel('Mensaje', { exact: true }).fill(text);
   await from.getByRole('button', { name: 'Enviar mensaje' }).click();

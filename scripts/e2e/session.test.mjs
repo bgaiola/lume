@@ -10,14 +10,16 @@ import { after, before, test } from 'node:test';
 import {
   allow,
   customer,
-  enterSharing,
-  enterSharingDesktop,
   framedBy,
   launch,
+  meet as meetIn,
   openSession,
   pictureMoves,
+  placeOf,
   say,
   technician,
+  until,
+  watchVideo,
 } from './actors.mjs';
 import { startStack } from './stack.mjs';
 
@@ -30,47 +32,10 @@ after(async () => {
   await stack?.stop();
 });
 
-async function meet({ desktop = false, name, tech: techOptions, client: clientOptions } = {}) {
-  const [tech, client] = await Promise.all([
-    technician(browser, stack, { permissions: ['clipboard-read', 'clipboard-write'], ...techOptions }),
-    customer(browser, stack, { desktop, ...clientOptions }),
-  ]);
-  const { joinUrl, session } = await openSession(tech.page, stack, name);
-  await (desktop
-    ? enterSharingDesktop(client.page, stack, session.code)
-    : enterSharing(client.page, joinUrl));
-  await pictureMoves(tech.page, 'first connection');
-  return {
-    panel: tech.page,
-    client: client.page,
-    auth: tech.auth,
-    code: session.code,
-    api: (path, init = {}) =>
-      fetch(`${stack.urls.api}/v1${path}`, {
-        ...init,
-        headers: { authorization: `Bearer ${tech.auth.accessToken}`, ...init.headers },
-      }).then((r) => r.json()),
-    async close() {
-      const problems = [...tech.page.problems, ...client.page.problems];
-      await Promise.all([tech.context.close(), client.context.close()]);
-      assert.deepEqual(problems, []);
-    },
-  };
-}
+const meet = (options) => meetIn(browser, stack, options);
 
 /** Bytes that are easy to compare. */
 const sample = (size) => Buffer.from(Array.from({ length: size }, (_, i) => (i * 31 + 7) % 251));
-
-async function until(what, condition, timeout = 10_000) {
-  const end = Date.now() + timeout;
-  let last;
-  while (Date.now() < end) {
-    last = await condition();
-    if (last) return last;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`${what} never happened`);
-}
 
 test('files reach the other side whole, in both directions', async () => {
   const s = await meet({ name: 'Ana Prieto' });
@@ -137,16 +102,7 @@ test('a capture and a recording need permission, and end up in the downloads', a
     s.client.getByRole('button', { name: 'Parar la grabación' }).click(),
   ]);
   assert.match(video.suggestedFilename(), /\.(mp4|webm)$/);
-  const bytes = await readFile(await video.path());
-  const playable = await s.panel.evaluate(async (encoded) => {
-    const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
-    const element = document.createElement('video');
-    element.muted = true;
-    element.src = URL.createObjectURL(new Blob([data]));
-    await element.play();
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    return { width: element.videoWidth, at: element.currentTime, error: element.error?.message };
-  }, bytes.toString('base64'));
+  const playable = await watchVideo(s.panel, await readFile(await video.path()));
   assert.equal(playable.error, undefined);
   assert.equal(playable.width, 960);
   assert.ok(playable.at > 0.3, `it plays: ${JSON.stringify(playable)}`);
@@ -160,22 +116,14 @@ test('a capture and a recording need permission, and end up in the downloads', a
 
 test('the technician works on the customer\'s computer', async () => {
   const s = await meet({ desktop: true, name: 'Ana Prieto' });
-  const told = (command) =>
-    s.client.evaluate((name) => window.testCalls.filter((call) => call.command === name), command);
-  const events = async () => (await told('manual_input')).map(({ event }) => event);
+  const events = s.actions;
   await s.panel.getByRole('button', { name: 'Controlar' }).click();
   await allow(s.client, 'use el ratón y el teclado');
   await s.panel.getByRole('button', { name: 'Dejar el control' }).waitFor();
   await s.client.getByText('Puede usar el ratón y el teclado').waitFor();
 
   // A click lands where the technician sees it, whatever the size of their window.
-  const video = await s.panel.locator('video').boundingBox();
-  const scale = Math.min(video.width / 1920, video.height / 1080);
-  const [left, top] = [
-    video.x + (video.width - 1920 * scale) / 2,
-    video.y + (video.height - 1080 * scale) / 2,
-  ];
-  await s.panel.mouse.click(left + 480 * scale, top + 270 * scale);
+  await s.panel.mouse.click(...(await placeOf(s.panel, 0.25, 0.25)));
   const down = await until('the click', async () => (await events()).find(({ kind }) => kind === 'down'));
   assert.ok(Math.abs(down.x - 0.25) < 0.004 && Math.abs(down.y - 0.25) < 0.004, JSON.stringify(down));
 

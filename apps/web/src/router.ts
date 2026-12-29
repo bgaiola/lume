@@ -1,5 +1,7 @@
+import { BrokenPage } from '@lume/ui';
 import { createRouter } from '@tanstack/react-router';
 
+import { MissingPage } from './components/layout/missing-page';
 import { Route as RootRoute } from './routes/__root';
 import { Route as SettingsRoute } from './routes/ajustes';
 import { Route as AuthCallbackRoute } from './routes/auth.callback';
@@ -29,6 +31,8 @@ export const router = createRouter({
   routeTree,
   defaultPreload: false,
   scrollRestoration: true,
+  defaultErrorComponent: BrokenPage,
+  defaultNotFoundComponent: MissingPage,
 });
 
 declare module '@tanstack/react-router' {

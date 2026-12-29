@@ -1,7 +1,7 @@
 import { type KeyModifier, type ManualInput, type MouseButtonName } from '@lume/protocol';
 
 import { modifiersThere, readKey, type Keyboards } from './keyboard';
-import { placeInPicture, WheelNotches, type Place } from './picture';
+import { placeInPicture, scaleOf, WheelNotches, type Place } from './picture';
 
 export interface RemoteInputOptions {
   /** Receives mouse and fingers. */
@@ -181,8 +181,16 @@ export function listenToTechnician(options: RemoteInputOptions): () => void {
       } else if (gesture.means === 'scroll' && complete) {
         const place = placeAt({ clientX: pair.x, clientY: pair.y }, true);
         if (place) {
-          // The page follows the fingers.
-          wheel.add({ deltaX: last.x - pair.x, deltaY: last.y - pair.y, deltaMode: 0 });
+          // The page follows the fingers, however small it looks on this screen.
+          const scale = scaleOf(video.getBoundingClientRect(), {
+            width: video.videoWidth,
+            height: video.videoHeight,
+          });
+          wheel.add({
+            deltaX: (last.x - pair.x) / scale,
+            deltaY: (last.y - pair.y) / scale,
+            deltaMode: 0,
+          });
           wheelAt = { place, modifiers: [] };
           soon();
         }

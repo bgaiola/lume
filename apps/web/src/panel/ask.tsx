@@ -41,9 +41,9 @@ export function Ask({
     >
       <DialogTrigger className={className}>{label}</DialogTrigger>
       <DialogContent>
-        <DialogTitle className="pr-8">{title}</DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
         <DialogDescription asChild>
-          <div className="grid gap-2 text-base text-ink-secondary">{children}</div>
+          <div className="grid gap-2 text-ink-secondary">{children}</div>
         </DialogDescription>
         {action.error && (
           <p role="alert" className="text-danger">

@@ -1,43 +1,48 @@
-/** Pick recurring topics in a bounded note and keep the chosen sentences in reading order. */
-export function noteHighlights(note: string): string {
-  const sentences = Array.from(
-    new Set(
-      note
-        .match(/[^.!?\n]+[.!?]?/gu)
-        ?.map((s) => s.trim())
+const most = 5;
+const wordless = new Set(
+  'para como este esta estos estas que por con del las los una uno unas unos más muy sin sobre desde hasta cuando donde pero también'.split(
+    ' ',
+  ),
+);
+
+const wordsOf = (sentence: string) =>
+  new Set(
+    (sentence.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !wordless.has(word)),
+  );
+
+/**
+ * The most telling sentences of the notes, in the order they were written. The
+ * beginning says what was wrong and the end how it was left, so those stay.
+ * From the middle, the ones about what comes up most.
+ */
+export function noteHighlights(notes: string): string {
+  const sentences = [
+    ...new Set(
+      notes
+        // A stop inside `3.450` or `lumeapp.es` ends nothing.
+        .split(/(?<=[.!?])\s+|\n+/u)
+        .map((sentence) => sentence.trim())
         .filter(Boolean),
     ),
-  );
-  if (!sentences.length) {
-    return '';
+  ];
+  const words = sentences.map(wordsOf);
+  const times = new Map<string, number>();
+  for (const word of words.flatMap((own) => [...own])) {
+    times.set(word, (times.get(word) ?? 0) + 1);
   }
-  const stop = new Set(
-    'para como este esta esta que por con del una los las uma dos das com foi the and for from this with was were'.split(
-      ' ',
-    ),
-  );
-  const words = sentences.map(
-    (sentence) =>
-      new Set(
-        (sentence.toLocaleLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(
-          (word) => !stop.has(word),
-        ),
-      ),
-  );
-  const counts = new Map<string, number>();
-  for (const sentence of words) {
-    for (const word of sentence) {
-      counts.set(word, (counts.get(word) ?? 0) + 1);
+  const last = sentences.length - 1;
+  const weights = words.map((own, index) => {
+    if (index === 0 || index >= last - 1) {
+      return Infinity;
     }
-  }
-  const ranked = words.map((tokens, index) => {
-    const total = [...tokens].reduce((sum, word) => sum + (counts.get(word) ?? 1) - 1, 0);
-    return { index, weight: total / Math.sqrt(Math.max(tokens.size, 1)) };
+    const repeated = [...own].reduce((sum, word) => sum + (times.get(word) ?? 1) - 1, 0);
+    return repeated / Math.sqrt(Math.max(own.size, 1));
   });
-  return ranked
-    .sort((a, b) => b.weight - a.weight || a.index - b.index)
-    .slice(0, 3)
-    .sort((a, b) => a.index - b.index)
-    .map(({ index }) => '• ' + sentences[index])
+  const chosen = new Set(
+    [...weights.keys()].sort((a, b) => (weights[b] ?? 0) - (weights[a] ?? 0) || a - b).slice(0, most),
+  );
+  return sentences
+    .filter((_, index) => chosen.has(index))
+    .map((sentence) => `• ${sentence}`)
     .join('\n');
 }

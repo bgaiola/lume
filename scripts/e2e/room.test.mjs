@@ -1,0 +1,403 @@
+/**
+ * Everything else within reach during a session: working from a phone, looking
+ * closer, talking, showing a camera, pausing a recording, writing notes, and
+ * leaving with something half done.
+ */
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { after, before, test } from 'node:test';
+
+import {
+  allow,
+  customer,
+  hand,
+  launch,
+  meet as meetIn,
+  openSession,
+  pictureMoves,
+  placeOf,
+  say,
+  technician,
+  until,
+  watchVideo,
+} from './actors.mjs';
+import { startStack } from './stack.mjs';
+
+let stack, browser;
+before(async () => {
+  [stack, browser] = await Promise.all([startStack(), launch()]);
+}, { timeout: 120_000 });
+after(async () => {
+  await browser?.close();
+  await stack?.stop();
+});
+
+const meet = (options) => meetIn(browser, stack, options);
+const phone = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+};
+const phoneAgent =
+  'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36';
+const near = (a, b, slack = 0.02) => Math.abs(a - b) <= slack;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('from a phone, the technician taps, drags, scrolls, writes and looks closer', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto', tech: phone });
+  const { panel } = s;
+  const last = async (kind) => (await s.actions()).findLast((event) => event.kind === kind);
+  await panel.getByRole('button', { name: 'Controlar' }).tap();
+  await allow(s.client, 'use el ratón y el teclado');
+  await panel.getByRole('button', { name: 'Dejar el control' }).waitFor();
+  const fingers = await hand(panel);
+
+  // A tap is a click.
+  await panel.touchscreen.tap(...(await placeOf(panel, 0.3, 0.4)));
+  const click = await until('the tap', () => last('click'));
+  assert.equal(click.button, 'left');
+  assert.ok(near(click.x, 0.3) && near(click.y, 0.4), JSON.stringify(click));
+
+  // Held, it is the other button.
+  await fingers.down(await placeOf(panel, 0.6, 0.5));
+  await wait(650);
+  await fingers.up();
+  await until('the long press', async () => (await last('click')).button === 'right');
+
+  // Held and then moved, it drags.
+  await fingers.down(await placeOf(panel, 0.2, 0.2));
+  await wait(650);
+  for (const x of [0.3, 0.4, 0.5]) await fingers.move(await placeOf(panel, x, 0.2));
+  await fingers.up();
+  const drop = await until('the drop', () => last('up'));
+  const lift = await last('down');
+  assert.ok(near(lift.x, 0.2) && near(drop.x, 0.5), JSON.stringify([lift, drop]));
+
+  // Two fingers together move the page.
+  const [cx, cy] = await placeOf(panel, 0.5, 0.5);
+  await fingers.down([cx - 30, cy], [cx + 30, cy]);
+  for (const up of [20, 50, 90]) await fingers.move([cx - 30, cy - up], [cx + 30, cy - up]);
+  await fingers.up();
+  // As far as the fingers went, on a screen five times as big as this one.
+  await until('the page goes along', async () => {
+    const turns = (await s.actions()).filter(({ kind }) => kind === 'wheel');
+    return turns.reduce((all, { dy }) => all + dy, 0) >= 3;
+  });
+
+  // Apart, they look closer, and that is only for here.
+  const before = (await s.actions()).length;
+  const zoom = () =>
+    panel.locator('video').evaluate((video) => new DOMMatrix(getComputedStyle(video).transform).a);
+  assert.equal(await zoom(), 1);
+  await fingers.down([cx - 20, cy], [cx + 20, cy]);
+  for (const apart of [40, 70, 100]) await fingers.move([cx - apart, cy], [cx + apart, cy]);
+  await fingers.up();
+  await until('the picture gets bigger', async () => (await zoom()) > 2);
+  assert.equal((await s.actions()).length, before, 'nothing reaches the other computer');
+  // And a tap still lands where the finger is.
+  await panel.touchscreen.tap(...(await placeOf(panel, 0.5, 0.5)));
+  await until('the tap on the bigger picture', async () => {
+    const { x, y } = await last('click');
+    return near(x, 0.5) && near(y, 0.5);
+  });
+
+  // The keyboard of the phone, with its own way of deleting.
+  await panel.getByRole('button', { name: 'Teclado', exact: true }).tap();
+  await panel.keyboard.insertText('Señal del 40 %');
+  const written = (text) => () => s.client.evaluate((all) => window.testMachine.text === all, text);
+  await until('the text', written('Señal del 40 %'));
+  await panel.keyboard.press('Backspace');
+  await until('one letter less', written('Señal del 40 '));
+
+  // On this screen the chat takes turns with the picture.
+  await say(s.client, panel, 'Ahora sí');
+  await panel.getByRole('button', { name: /^Chat/ }).tap();
+  await pictureMoves(panel, 'after the chat');
+  await s.close();
+});
+
+test('the technician looks at real size, reaches the edges and uses the whole screen', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto', tech: { viewport: { width: 1000, height: 640 } } });
+  const { panel } = s;
+  const placed = () =>
+    panel.locator('video').evaluate((video) => {
+      const { a, e, f } = new DOMMatrix(getComputedStyle(video).transform);
+      return { zoom: a, x: e, y: f };
+    });
+  const choose = async (name) => {
+    await panel.getByRole('button', { name: 'Vista' }).click();
+    await panel.getByRole('menuitemradio', { name }).click();
+  };
+  await choose('Tamaño real');
+  const { zoom, x } = await until('real size', async () => {
+    const now = await placed();
+    return now.zoom > 1 && now;
+  });
+  const shown = await panel.locator('video').evaluate((video) => {
+    const { width, height } = video.getBoundingClientRect();
+    return Math.min(width / video.videoWidth, height / video.videoHeight);
+  });
+  assert.ok(near(shown, 1), `one pixel is one pixel: ${shown}`);
+
+  // With control, the edge brings in what is beyond it.
+  await panel.getByRole('button', { name: 'Controlar' }).click();
+  await allow(s.client, 'use el ratón y el teclado');
+  await panel.getByRole('button', { name: 'Dejar el control' }).waitFor();
+  const stage = await panel.locator('.stage-surface').boundingBox();
+  await panel.mouse.move(stage.x + stage.width - 4, stage.y + stage.height / 2);
+  await until('the hidden part', async () => (await placed()).x < x - 50);
+  assert.equal((await placed()).zoom, zoom);
+  await choose('Pantalla entera');
+  await until('all of it', async () => (await placed()).zoom === 1);
+
+  await panel.getByRole('button', { name: 'Pantalla completa', exact: true }).click();
+  await panel.getByRole('button', { name: 'Salir de pantalla completa' }).waitFor();
+  assert.ok(await panel.evaluate(() => document.fullscreenElement !== null));
+  await panel.getByRole('button', { name: 'Salir de pantalla completa' }).click();
+  await panel.getByRole('button', { name: 'Pantalla completa', exact: true }).waitFor();
+  await s.close();
+});
+
+/** Whether this page is making a sound with the other person's voice. */
+const hears = (page) =>
+  page.evaluate(async () => {
+    const stream = document.querySelector('audio')?.srcObject;
+    if (!stream) return false;
+    const context = (window.testEar ??= new AudioContext());
+    const source = context.createMediaStreamSource(stream);
+    const ear = context.createAnalyser();
+    source.connect(ear);
+    const wave = new Float32Array(ear.fftSize);
+    for (let i = 0; i < 40; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      ear.getFloatTimeDomainData(wave);
+      if (wave.some((value) => Math.abs(value) > 0.01)) return true;
+    }
+    return false;
+  });
+
+test('they talk to each other, and each one can see whose microphone is open', async () => {
+  const s = await meet({ name: 'Taller Norte' });
+  await s.panel.getByRole('button', { name: 'Hablar' }).click();
+  await s.client.getByText('te está hablando').waitFor();
+  await until('the customer hears', () => hears(s.client));
+  await s.client.getByRole('button', { name: 'Hablar' }).click();
+  await s.panel.getByText('tiene el micrófono abierto').waitFor();
+  await until('the technician hears', () => hears(s.panel));
+
+  await s.client.getByRole('button', { name: 'Cerrar el micrófono' }).click();
+  await s.panel.getByText('tiene el micrófono abierto').waitFor({ state: 'detached' });
+  await s.panel.getByRole('button', { name: 'Silenciar' }).click();
+  await s.client.getByText('te está hablando').waitFor({ state: 'detached' });
+  assert.equal(await s.client.locator('audio').count(), 0);
+  const kinds = (await s.api(`/sessions/${s.code}`)).events.map(({ kind }) => kind);
+  assert.ok(kinds.includes('VOICE_STARTED'), `in the record: ${kinds}`);
+  await s.close();
+});
+
+test('a phone shows a machine with its camera, and sees where to look', async () => {
+  const [tech, client] = await Promise.all([
+    technician(browser, stack),
+    customer(browser, stack, { ...phone, userAgent: phoneAgent, permissions: ['camera'] }),
+  ]);
+  const { joinUrl } = await openSession(tech.page, stack, 'Nave dos');
+  await client.page.goto(joinUrl);
+  assert.equal(await client.page.getByRole('button', { name: 'Entrar y compartir pantalla' }).count(), 0);
+  await client.page.getByLabel('He pedido yo esta ayuda').check();
+  await client.page.getByRole('button', { name: 'Entrar y enseñar con la cámara' }).tap();
+  await pictureMoves(tech.page, 'the camera');
+
+  await tech.page.mouse.move(...(await placeOf(tech.page, 0.7, 0.3)));
+  const mark = client.page.locator('.camera-pointer');
+  await mark.waitFor();
+  await until('the mark is where the technician points', () =>
+    mark.evaluate((element) => {
+      const { left, top } = element.style;
+      return Math.abs(parseFloat(left) - 70) < 3 && Math.abs(parseFloat(top) - 30) < 3;
+    }),
+  );
+  await tech.page.mouse.move(5, 5);
+  await mark.waitFor({ state: 'detached' });
+  assert.deepEqual([...tech.page.problems, ...client.page.problems], []);
+  await Promise.all([tech.context.close(), client.context.close()]);
+});
+
+test('a recording waits when paused, and goes on in another file on another monitor', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto' });
+  const { panel } = s;
+  await panel.getByRole('button', { name: 'Grabar' }).click();
+  await allow(s.client, 'grabe en vídeo');
+  await panel.getByRole('button', { name: 'Parar la grabación' }).waitFor();
+  await wait(2_000);
+  await panel.getByRole('button', { name: 'Pausar' }).click();
+  const clock = () => panel.getByRole('button', { name: 'Parar la grabación' }).innerText();
+  const stopped = await clock();
+  await wait(2_500);
+  assert.equal(await clock(), stopped);
+  await panel.getByRole('button', { name: 'Seguir' }).click();
+  await until('the clock goes on', async () => (await clock()) !== stopped);
+
+  // No player shows a picture that changes size half way. So each size has its file.
+  const files = [];
+  panel.on('download', (download) => files.push(download));
+  await panel.getByRole('button', { name: 'Monitor' }).click();
+  await panel.getByRole('menuitemradio', { name: 'Monitor 2' }).click();
+  await allow(s.client, 'vea también Monitor 2');
+  await until('the first file', () => files.length === 1);
+  await wait(2_500);
+  await panel.getByRole('button', { name: 'Parar la grabación' }).click();
+  await until('the second file', () => files.length === 2);
+  assert.match(files[1].suggestedFilename(), / \(2\)\.mp4$/);
+  const [first, second] = await Promise.all(
+    files.map(async (file) => watchVideo(panel, await readFile(await file.path()))),
+  );
+  assert.deepEqual([first.width, first.height], [1920, 1080]);
+  assert.deepEqual([second.width, second.height], [1280, 1024]);
+  assert.ok(first.length > 1.5 && first.length < 5, `without the pause: ${first.length}`);
+  assert.ok(second.length > 1, `the rest: ${second.length}`);
+
+  // Both are at hand until the session is over.
+  await panel.getByRole('button', { name: /^Archivos/ }).click();
+  const takes = panel.getByRole('list', { name: 'Capturas y grabaciones' });
+  assert.equal(await takes.getByRole('listitem').count(), 2);
+  await Promise.all([
+    panel.waitForEvent('download'),
+    takes.getByRole('button', { name: 'Guardar otra vez' }).first().click(),
+  ]);
+  await s.close();
+});
+
+test('leaving with a recording going on asks first, and does not lose it', async () => {
+  const s = await meet({ name: 'Taller Norte' });
+  const { panel } = s;
+  await panel.getByRole('button', { name: 'Grabar' }).click();
+  await allow(s.client, 'grabe en vídeo');
+  await panel.getByRole('button', { name: 'Parar la grabación' }).waitFor();
+  await wait(1_500);
+  const back = panel.getByRole('link', { name: 'Volver a las sesiones' });
+  await back.click();
+  await panel.getByText('Hay algo a medias').waitFor();
+  await panel.getByRole('button', { name: 'Quedarme' }).click();
+  await panel.getByRole('button', { name: 'Parar la grabación' }).waitFor();
+  await back.click();
+  const [video] = await Promise.all([
+    panel.waitForEvent('download'),
+    panel.getByRole('button', { name: 'Salir igualmente' }).click(),
+  ]);
+  await panel.waitForURL('**/dashboard');
+  const { width, at } = await watchVideo(panel, await readFile(await video.path()));
+  assert.ok(width === 960 && at > 0.3, 'it can be played');
+  // The customer keeps the session, and is told that nobody is recording any more.
+  await s.client.getByText('Está grabando en vídeo').waitFor({ state: 'detached' });
+  await s.close();
+});
+
+test('whoever shares from a browser is told how to be helped with the mouse', async () => {
+  const s = await meet({ name: 'Ana Prieto' });
+  await s.panel.getByRole('button', { name: 'Controlar' }).click();
+  await s.panel.getByText('necesita la aplicación de Lume').waitFor();
+  await s.panel.getByRole('button', { name: 'Enviarle cómo abrirla' }).click();
+  const message = s.client.getByRole('log').getByText('abre esta sesión en la aplicación de Lume');
+  await message.waitFor();
+  assert.ok((await message.innerText()).includes(s.joinUrl));
+
+  // They stop showing, and the technician asks for it again.
+  await s.client.getByRole('button', { name: 'Dejar de compartir' }).click();
+  await s.panel.getByText('sin compartir la pantalla').waitFor();
+  await until('nothing of it stays here', () =>
+    s.panel.locator('video').evaluate((video) => video.srcObject === null),
+  );
+  await s.panel.getByRole('button', { name: 'Pedir que comparta' }).click();
+  await s.client.getByText('te pide que compartas la pantalla').waitFor();
+  await s.client.getByRole('button', { name: 'Compartir pantalla' }).click();
+  await pictureMoves(s.panel, 'shared again');
+
+  // They change what they show without stopping in between.
+  await s.client.getByRole('button', { name: 'Compartir otra cosa' }).click();
+  await until('the other picture', () => s.client.evaluate(() => window.testShares === 3));
+  await pictureMoves(s.panel, 'something else');
+  // And the browser's own button to stop is as good as ours.
+  await s.client.evaluate(() => {
+    window.testTrack.stop();
+    window.testTrack.dispatchEvent(new Event('ended'));
+  });
+  await s.client.getByText('Ahora mismo no compartes nada').waitFor();
+  await s.panel.getByText('sin compartir la pantalla').waitFor();
+  await s.close();
+});
+
+test('the invitation is copied, and the notes are kept until the summary', async () => {
+  const { page, context } = await technician(browser, stack, {
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  const { joinUrl, session } = await openSession(page, stack, 'Nuria, compras');
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.getByRole('button', { name: 'Copiar enlace' }).click();
+  await page.getByText('Enlace copiado.').waitFor();
+  assert.equal(await copied(), joinUrl);
+  await page.getByRole('button', { name: 'Copiar código' }).click();
+  await page.getByText('Código copiado.').waitFor();
+  assert.equal(await copied(), session.code);
+  for (const name of ['WhatsApp', 'Correo']) {
+    const href = await page.getByRole('link', { name }).getAttribute('href');
+    assert.ok(decodeURIComponent(href).includes(joinUrl), `${name}: ${href}`);
+  }
+
+  await page.getByRole('button', { name: /^Notas/ }).click();
+  const notes = page.getByLabel('Notas del técnico');
+  await notes.fill('No imprimía desde el jueves. Era el controlador antiguo. Queda instalado el nuevo.');
+  await page.getByText('Guardado.').waitFor();
+  await page.reload();
+  await page.getByRole('button', { name: /^Notas/ }).click();
+  await until('the notes are back', async () => (await notes.inputValue()).startsWith('No imprimía'));
+
+  // The last words count, even without waiting for them to be saved.
+  await notes.press('Control+End');
+  await notes.pressSequentially(' Avisar a compras.');
+  await page.getByRole('button', { name: 'Finalizar' }).click();
+  await page.getByRole('button', { name: 'Finalizar sesión' }).click();
+  await page.getByText('Sesión finalizada').waitFor();
+  await page.getByRole('button', { name: /mis notas/ }).click();
+  const summary = page.getByLabel('Resumen para el historial');
+  await until('a draft', async () => (await summary.inputValue()).length > 20);
+  await page.getByLabel('Queda algo pendiente').check();
+  await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await page.getByText('Guardado en el historial.').waitFor();
+  await page.getByRole('link', { name: 'Ir a las sesiones' }).click();
+  await page.getByRole('link', { name: /Nuria, compras/ }).click();
+  await until('the summary', async () =>
+    (await page.getByLabel('Resumen').inputValue()).includes('Avisar a compras'),
+  );
+  assert.ok(await page.getByLabel('Queda algo pendiente').isChecked());
+  assert.deepEqual(page.problems, []);
+  await context.close();
+});
+
+test('an address that leads nowhere says so, and a page from an older version renews itself', async () => {
+  const { page, context } = await technician(browser, stack);
+  await page.goto(stack.urls.panel + '/no-existe');
+  await page.getByText('Esta página no existe').waitFor();
+  await page.getByRole('link', { name: 'Ir a las sesiones' }).click();
+  await page.getByRole('heading', { name: 'Sesiones' }).waitFor();
+
+  // The piece with the room is gone: a new version has other names.
+  const { session } = await openSession(page, stack);
+  await page.goto(stack.urls.panel + '/login');
+  let missing = 0;
+  await page.route('**/assets/room-*.js', (route) => {
+    missing += 1;
+    return missing === 1 ? route.fulfill({ status: 404, body: '' }) : route.continue();
+  });
+  await page.goto(`${stack.urls.panel}/session/${session.code}`);
+  await page.getByText('Esperando al cliente').first().waitFor();
+  assert.ok(missing >= 2);
+
+  // If it is not that, it does not go round and round.
+  await page.unroute('**/assets/room-*.js');
+  await page.route('**/assets/room-*.js', (route) => route.fulfill({ status: 404, body: '' }));
+  await page.reload();
+  await page.getByText('Esta página ha fallado').waitFor();
+  await page.getByRole('button', { name: 'Volver a cargar' }).waitFor();
+  await context.close();
+});

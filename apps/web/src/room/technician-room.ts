@@ -4,7 +4,7 @@ import {
   type HostTokenResponse,
   type ManualInput,
 } from '@lume/protocol';
-import { ReceivedFiles } from '@lume/ui';
+import { ReceivedFiles, saveFile } from '@lume/ui';
 import {
   ChatLog,
   emptyStats,
@@ -23,6 +23,7 @@ import {
   type Transfer,
 } from '@lume/webrtc';
 
+import { takeName } from './capture';
 import { Recording } from './recording';
 
 /**
@@ -36,6 +37,13 @@ const statsEveryMs = 2_000;
 /** Time the other computer needs to put what was copied on its clipboard. */
 const copyMs = 300;
 
+/** A capture or a recording made in this session. */
+export interface Take {
+  id: string;
+  name: string;
+  file: Blob;
+}
+
 export interface RoomState {
   link: LumePeerState;
   presence: LumePresence;
@@ -48,6 +56,7 @@ export interface RoomState {
   /** When the connection was last lost, while it is. */
   lostAt: number | null;
   stats: ConnectionStats;
+  takes: readonly Take[];
 }
 
 type RoomHappenings = {
@@ -82,6 +91,7 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
       since: null,
       lostAt: null,
       stats: emptyStats,
+      takes: [],
     });
     this.host = new LumeHost({
       signalingUrl,
@@ -104,7 +114,10 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     this.statsTimer = setInterval(() => void this.readStats(), statsEveryMs);
   }
 
-  /** The technician goes away. The session stays open for coming back. */
+  /**
+   * The technician goes away. The session stays open for coming back, and what
+   * was being recorded still ends in the downloads.
+   */
   leave(): void {
     this.recording.stop();
     this.close();
@@ -156,6 +169,12 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
     this.desk.stop(kind);
   }
 
+  /** To the downloads, and at hand while the page is open. */
+  keep(file: Blob, name: string): void {
+    this.update({ takes: [...this.getState().takes, { id: crypto.randomUUID(), name, file }] });
+    saveFile(file, name);
+  }
+
   private takesQuietly({ size, risky }: Transfer): boolean {
     const received = this.files.getState().transfers.filter(({ direction }) => direction === 'in');
     const kept = received.filter(({ state }) => state === 'done' || state === 'moving');
@@ -194,6 +213,9 @@ export class TechnicianRoom extends Observable<RoomState, RoomHappenings> {
       this.update({ ended: reason });
     });
 
+    recording.on('saved', ({ file, extension, part }) =>
+      this.keep(file, takeName(sessionCode, extension, new Date(), part)),
+    );
     // A permission to record that is over ends the recording, whoever ended it.
     desk.on('ended', ({ kind }) => {
       if (kind === 'record') {

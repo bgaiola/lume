@@ -1,5 +1,6 @@
 import './styles/globals.css';
 
+import { reloadWhenOutdated, Safe } from '@lume/ui';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 
@@ -10,8 +11,12 @@ if (!rootElement) {
   throw new Error('Missing #root element in index.html');
 }
 
+reloadWhenOutdated();
+
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
-    <App />
+    <Safe>
+      <App />
+    </Safe>
   </React.StrictMode>,
 );

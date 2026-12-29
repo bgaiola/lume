@@ -1,4 +1,5 @@
 export * from './text';
+export { BrokenPage, reloadWhenOutdated, Safe } from './broken-page';
 export { ChatPanel } from './chat-panel';
 export { FileList } from './file-list';
 export { LumeMark, Wordmark } from './lume-mark';
