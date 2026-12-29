@@ -2,7 +2,7 @@
 use crate::{
     board::{self, NAME, RED},
     common::*,
-    system,
+    probe, system,
 };
 use lume_engine::{Button, ManualInput, Modifier, Rect};
 use objc2::MainThreadMarker;
@@ -59,6 +59,7 @@ fn try_all(arguments: &[String]) -> bool {
             signs_are_where_this_keyboard_has_them,
             what_was_copied_goes_both_ways,
             a_shared_window_is_only_seen_and_touched_in_front,
+            about_windows_that_are_gone,
             what_nobody_sees_receives_no_keys,
             what_no_monitor_shows_of_a_window_is_not_touched,
             a_window_that_is_only_for_the_person_can_be_seen,
@@ -655,6 +656,46 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
         let answer = mac.engine.share_frame(SESSION, 0);
         answer.is_err_and(|why| why.starts_with("Session ended"))
     });
+}
+
+/// Only prints what the system knows of each one.
+fn about_windows_that_are_gone() {
+    let mac = Mac::start(NOBODY);
+    let board = &mac.board;
+    let program = board.pid();
+    let windows = mac.engine.share_windows().unwrap();
+    let shared = windows.iter().find(|window| window.title == "Tablero");
+    let number = shared.unwrap_or_else(|| panic!("{windows:?}")).id;
+    probe::watch(number);
+    let look = |what: &str| {
+        thread::sleep(Duration::from_secs(2));
+        probe::describe(what, number, program);
+    };
+    look("in front");
+    board.tell("minimise");
+    look("minimised");
+    board.tell("restore");
+    look("restored");
+    board.tell("conceal");
+    look("hidden with its program");
+    system::bring(program);
+    board.tell("front");
+    look("in front again");
+    board.tell("hide");
+    look("hidden by its program");
+    board.tell("front");
+    look("in front once more");
+    let other = Board::open("Otra", PLACE);
+    other.tell("whole");
+    look("in another space");
+    drop(other);
+    thread::sleep(Duration::from_secs(1));
+    board.front();
+    look("back in its space");
+    board.tell("close");
+    look("closed and kept");
+    drop(mac);
+    look("without its program");
 }
 
 /// A window that has the keyboard can be out of sight, and then neither the technician nor the person in
