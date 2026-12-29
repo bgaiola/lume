@@ -24,9 +24,9 @@ export function Notice({
   return (
     <Page>
       <main className="frame narrow">
-        <h1 className="section-title" role="status">
-          {title}
-        </h1>
+        <div role="status">
+          <h1 className="section-title">{title}</h1>
+        </div>
         {text && <p className="mt-3 text-ink-secondary">{text}</p>}
         {children}
         {(onRetry ?? another) && (

@@ -41,7 +41,7 @@ export function AppShell({ children }: { children: ReactNode }): JSX.Element {
               <span>{user.name ?? user.email}</span>
               <button
                 type="button"
-                aria-label={t('Cerrar sesión')}
+                aria-label={t('Salir de tu cuenta')}
                 onClick={() => {
                   leaving.current = true;
                   void signOut();

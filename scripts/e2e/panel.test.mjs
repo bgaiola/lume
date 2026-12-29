@@ -121,7 +121,7 @@ test('whoever comes back is still in, and whoever leaves is out', async () => {
   await page.goto(stack.urls.panel + '/login');
   await page.waitForURL('**/dashboard');
 
-  await page.getByRole('button', { name: 'Cerrar sesión' }).click();
+  await page.getByRole('button', { name: 'Salir de tu cuenta' }).click();
   await page.getByLabel('Tu correo').waitFor();
   await page.goto(stack.urls.panel + '/dashboard');
   await page.getByLabel('Tu correo').waitFor();

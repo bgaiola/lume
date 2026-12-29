@@ -4,7 +4,6 @@
   "Sesiones": "Sessões",
   "Equipo": "Equipe",
   "Ajustes": "Configurações",
-  "Cerrar sesión": "Encerrar a sessão da conta",
   "Salir": "Sair",
   "Esta página no existe": "Esta página não existe",
   "Ir a las sesiones": "Ir para as sessões",
@@ -412,5 +411,7 @@
   "La sesión {code} ya ha terminado, o el código no es correcto.": "A sessão {code} já terminou, ou o código não está correto.",
   "No tienes acceso a esta sesión, o el enlace ha caducado.": "Você não tem acesso a esta sessão, ou o link venceu.",
   "Abriendo la sesión…": "Abrindo a sessão…",
-  "Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.": "Você terá um código curto para o seu cliente. Ele é escrito em lumeapp.es, ou se entra com o seu link."
+  "Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.": "Você terá um código curto para o seu cliente. Ele é escrito em lumeapp.es, ou se entra com o seu link.",
+  "Salir de tu cuenta": "Sair da sua conta",
+  "Herramientas y paneles": "Ferramentas e painéis"
 }

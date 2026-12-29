@@ -461,19 +461,22 @@ function LiveRoom({
               {code}
             </span>
           </h1>
-          <p className="room-status" role="status" data-live={ready || undefined}>
-            <span>{status}</span>
+          <div className="room-status" data-live={ready || undefined}>
+            <span role="status">{status}</span>
+            {/* A clock inside what is read aloud would be read aloud every second. */}
             {since !== null && <Elapsed since={since} />}
             {quality && link === 'connected' && (
               <span data-quality={quality}>{qualityWords[quality]()}</span>
             )}
-            {customerTalks && (
-              <span className="inline-flex items-center gap-1">
-                <Volume2 size={14} aria-hidden />
-                {t('{peer} tiene el micrófono abierto', { peer })}
-              </span>
-            )}
-          </p>
+            <span role="status">
+              {customerTalks && (
+                <span className="inline-flex items-center gap-1">
+                  <Volume2 size={14} aria-hidden />
+                  {t('{peer} tiene el micrófono abierto', { peer })}
+                </span>
+              )}
+            </span>
+          </div>
         </div>
         <button
           type="button"
@@ -488,7 +491,7 @@ function LiveRoom({
         </button>
       </header>
 
-      <div className="room-row">
+      <section className="room-row" aria-label={t('Herramientas y paneles')}>
         <Toolbar
           ready={ready}
           permissions={permissions}
@@ -545,9 +548,9 @@ function LiveRoom({
             />
           ))}
         </div>
-      </div>
+      </section>
 
-      <div
+      <main
         className="room-stage"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
@@ -683,7 +686,7 @@ function LiveRoom({
             </div>
           )}
         </Stage>
-      </div>
+      </main>
 
       <aside
         id="room-panel"
@@ -786,7 +789,7 @@ function Elapsed({ since }: { since: number }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <span className="tabular-nums" aria-label={t('Tiempo de sesión')}>
+    <span className="tabular-nums" role="timer" aria-label={t('Tiempo de sesión')}>
       {formatClock((now - since) / 1000)}
     </span>
   );

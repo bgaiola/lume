@@ -77,9 +77,11 @@ export function SessionScreen({
     >
       <main className="frame visit">
         <section className="visit-now">
-          <h1 className="text-xl font-semibold [overflow-wrap:anywhere]" role="status">
-            {connectionWords(state, technician)}
-          </h1>
+          <div role="status">
+            <h1 className="text-xl font-semibold [overflow-wrap:anywhere]">
+              {connectionWords(state, technician)}
+            </h1>
+          </div>
           <PermissionQuestion desk={desk} technician={technician} />
           <Sharing session={session} state={state} device={device} technician={technician} />
           {active.length > 0 && (

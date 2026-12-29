@@ -4,7 +4,6 @@
   "Sesiones": "Sessions",
   "Equipo": "Team",
   "Ajustes": "Settings",
-  "Cerrar sesión": "Sign out",
   "Salir": "Sign out",
   "Esta página no existe": "This page does not exist",
   "Ir a las sesiones": "Go to sessions",
@@ -412,5 +411,7 @@
   "La sesión {code} ya ha terminado, o el código no es correcto.": "Session {code} has already ended, or the code is not right.",
   "No tienes acceso a esta sesión, o el enlace ha caducado.": "You do not have access to this session, or the link has expired.",
   "Abriendo la sesión…": "Opening the session…",
-  "Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.": "You will get a short code for your customer. They type it at lumeapp.es, or join with your link."
+  "Tendrás un código corto para tu cliente. Lo escribe en lumeapp.es, o entra con tu enlace.": "You will get a short code for your customer. They type it at lumeapp.es, or join with your link.",
+  "Salir de tu cuenta": "Sign out of your account",
+  "Herramientas y paneles": "Tools and panels"
 }

@@ -13,10 +13,10 @@ export default {
     destructive: { DEFAULT: hsl('danger'), foreground: '#ffffff' },
     surface: { deep: hsl('background'), base: hsl('card'), elev: hsl('muted'), hover: '#e6ebe7' },
     line: { DEFAULT: hsl('border'), bright: '#89958f' },
-    ink: { primary: hsl('foreground'), secondary: hsl('secondary'), tertiary: '#56635c' },
+    ink: { primary: hsl('foreground'), secondary: hsl('secondary'), tertiary: '#4a5650' },
     lime: { DEFAULT: '#30662c', dim: '#507248' },
     danger: hsl('danger'),
-    warm: '#854600',
+    warm: '#7c4100',
   },
   fontFamily: {
     sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],

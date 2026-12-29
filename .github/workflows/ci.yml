@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [session, room, panel, resilience]
+        suite: [session, room, panel, resilience, access]
     services:
       postgres: *postgres
     steps:

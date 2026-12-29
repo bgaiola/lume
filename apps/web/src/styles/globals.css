@@ -179,7 +179,7 @@
   color: hsl(var(--foreground));
 }
 .past-outcome[data-outcome='PENDING'] {
-  color: #854600;
+  color: #7c4100;
   font-weight: 600;
 }
 .past-outcome[data-outcome='UNRESOLVED'] {
@@ -389,7 +389,7 @@
   font-weight: 650;
 }
 .room-status [data-quality='poor'] {
-  color: #854600;
+  color: #7c4100;
   font-weight: 650;
 }
 .room-row {
@@ -446,7 +446,7 @@
 }
 .tool[data-asked] {
   background: #fff3df;
-  color: #854600;
+  color: #7c4100;
 }
 .tool[data-recording] {
   color: hsl(var(--danger));

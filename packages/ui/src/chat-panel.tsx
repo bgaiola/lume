@@ -59,7 +59,7 @@ export function ChatPanel({
   const { entries, status, typing } = useObservable(chat);
   const [draft, setDraft] = useState('');
   const fieldId = useId();
-  const list = useRef<HTMLOListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
 
   useEffect(() => {
@@ -86,7 +86,7 @@ export function ChatPanel({
 
   return (
     <div className="chat">
-      <ol
+      <div
         ref={list}
         className="chat-list"
         role="log"
@@ -97,22 +97,24 @@ export function ChatPanel({
         }}
       >
         {entries.length === 0 && (
-          <li className="chat-empty">
+          <p className="chat-empty">
             {t(
               'Aquí podéis escribiros durante la sesión. Los mensajes van cifrados y Lume no los guarda.',
             )}
-          </li>
+          </p>
         )}
-        {entries.map((entry) => (
-          <li key={entry.id} className={entry.mine ? 'chat-entry chat-mine' : 'chat-entry'}>
-            <span className="sr-only">{entry.mine ? t('Tú') : peer}: </span>
-            <p>
-              <Text links={links}>{entry.text}</Text>
-            </p>
-            <small>{note(entry)}</small>
-          </li>
-        ))}
-      </ol>
+        <ol>
+          {entries.map((entry) => (
+            <li key={entry.id} className={entry.mine ? 'chat-entry chat-mine' : 'chat-entry'}>
+              <span className="sr-only">{entry.mine ? t('Tú') : peer}: </span>
+              <p>
+                <Text links={links}>{entry.text}</Text>
+              </p>
+              <small>{note(entry)}</small>
+            </li>
+          ))}
+        </ol>
+      </div>
       <p className="chat-status" role="status">
         {typing
           ? t('{peer} está escribiendo…', { peer })

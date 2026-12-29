@@ -36,9 +36,9 @@ export function EndedScreen({
   return (
     <Page>
       <main className="frame narrow">
-        <h1 className="section-title" role="status">
-          {moved ? t('Sigue en la aplicación') : title()}
-        </h1>
+        <div role="status">
+          <h1 className="section-title">{moved ? t('Sigue en la aplicación') : title()}</h1>
+        </div>
         <p className="mt-3 text-ink-secondary">
           {moved
             ? rich(
