@@ -154,6 +154,117 @@
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }
+  /* Conversation */
+  .chat {
+    display: grid;
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+  }
+  .chat-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem;
+  }
+  .chat-empty {
+    color: hsl(var(--secondary));
+    font-size: 0.9375rem;
+  }
+  .chat-entry {
+    max-width: 85%;
+    align-self: flex-start;
+  }
+  .chat-entry p {
+    border: 1px solid hsl(var(--border));
+    background: hsl(var(--background));
+    padding: 0.5rem 0.75rem;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .chat-entry small {
+    display: block;
+    margin-top: 0.2rem;
+    color: hsl(var(--secondary));
+    font-size: 0.75rem;
+  }
+  .chat-mine {
+    align-self: flex-end;
+    text-align: right;
+  }
+  .chat-mine p {
+    border-color: #9db58a;
+    background: #eaf6dc;
+    text-align: left;
+  }
+  .chat-status {
+    min-height: 1.5rem;
+    padding-inline: 1rem;
+    color: hsl(var(--secondary));
+    font-size: 0.8125rem;
+  }
+  .chat-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-top: 1px solid hsl(var(--border));
+  }
+  .chat-form .field {
+    min-height: 3.25rem;
+    max-height: 9rem;
+    border: 0;
+    padding-block: 0.85rem;
+    resize: none;
+    field-sizing: content;
+  }
+  .chat-form .action-secondary {
+    border: 0;
+    border-left: 1px solid hsl(var(--border));
+    min-width: 3.25rem;
+  }
+
+  /* Files */
+  .file-list > li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.65rem;
+    border-top: 1px solid hsl(var(--border));
+    padding-block: 0.85rem;
+  }
+  .file-list > li:last-child {
+    border-bottom: 1px solid hsl(var(--border));
+  }
+  .file-list > li > svg {
+    margin-top: 0.2rem;
+  }
+  .file-list > li > div {
+    display: grid;
+    gap: 0.35rem;
+  }
+  .file-list > li > div:only-child {
+    grid-column: 1 / -1;
+  }
+  .file-list button {
+    justify-self: start;
+  }
+  progress {
+    width: 100%;
+    height: 0.4rem;
+    appearance: none;
+    border: 0;
+    background: hsl(var(--border));
+  }
+  progress::-webkit-progress-bar {
+    background: hsl(var(--border));
+  }
+  progress::-webkit-progress-value {
+    background: hsl(var(--primary));
+  }
+  progress::-moz-progress-bar {
+    background: hsl(var(--primary));
+  }
+
   @media (min-width: 48rem) {
     .frame {
       width: min(calc(100% - 5rem), 75rem);

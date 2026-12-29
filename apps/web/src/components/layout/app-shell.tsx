@@ -1,9 +1,9 @@
+import { LumeMark } from '@lume/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { LogOut } from 'lucide-react';
 import { type ReactNode } from 'react';
 
-import { LumeMark } from '@/components/ui/lume-mark';
 import { useAuthStore } from '@/stores/auth-store';
 
 export function AppShell({ children }: { children: ReactNode }) {

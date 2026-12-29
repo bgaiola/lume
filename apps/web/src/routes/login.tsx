@@ -10,6 +10,7 @@ import {
   type DesktopPlatform,
   type RequestMagicLinkRequest,
 } from '@lume/protocol';
+import { LumeMark } from '@lume/ui';
 import { useMutation } from '@tanstack/react-query';
 import { createRoute, useNavigate } from '@tanstack/react-router';
 import { Check, Download } from 'lucide-react';
@@ -20,7 +21,6 @@ import { Route as RootRoute } from './__root';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { LumeMark } from '@/components/ui/lume-mark';
 import { ApiClientError, apiRequest } from '@/lib/api';
 import { env } from '@/lib/env';
 import { useAuthStore } from '@/stores/auth-store';

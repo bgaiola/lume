@@ -1,88 +1,91 @@
-import { type IceServers, type SessionInfoResponse } from '@lume/protocol';
+import { sessionCodeSchema } from '@lume/protocol';
+import { t, Wordmark } from '@lume/ui';
 import { useQuery } from '@tanstack/react-query';
-import { createRoute, redirect, useParams } from '@tanstack/react-router';
+import { createRoute, Link, redirect, useParams } from '@tanstack/react-router';
+import { useState } from 'react';
 
 import { Route as RootRoute } from './__root';
 
-import { AppShell } from '@/components/layout/app-shell';
-import { LiveSessionView } from '@/components/sessions/live-session-view';
-import { apiRequest } from '@/lib/api';
-import { env } from '@/lib/env';
+import { ApiClientError } from '@/lib/api';
+import { enterSession, type RoomAccess } from '@/room/access';
+import { readLinkAccess } from '@/room/link-access';
+import { Room } from '@/room/room';
 import { useAuthStore } from '@/stores/auth-store';
 
-function SessionLivePage() {
+const account: RoomAccess = {
+  scope: 'account',
+  token: () => useAuthStore.getState().accessToken,
+};
+
+function SessionPage() {
   const { code } = useParams({ from: Route.id });
-  const userId = useAuthStore((s) => s.user?.id);
-  const accessToken = useAuthStore((s) => s.accessToken);
+  // Another session is another room: nothing from this one stays behind.
+  return <SessionEntrance key={code} code={code} />;
+}
 
-  const { data } = useQuery({
-    queryKey: ['sessions', 'info', code],
-    queryFn: () =>
-      apiRequest<SessionInfoResponse>(`/sessions/${code}/info`, { token: accessToken }),
-    staleTime: 60_000,
+function SessionEntrance({ code }: { code: string }) {
+  const [access] = useState<RoomAccess>(() => readLinkAccess(code) ?? account);
+  const { data, error, refetch, isFetching } = useQuery({
+    queryKey: ['sessions', 'entry', code],
+    queryFn: () => enterSession(code, access),
+    // One entry for the whole visit. The next one asks for its own.
+    staleTime: Infinity,
+    gcTime: 0,
   });
-
-  // The credential that authorises hosting THIS session, plus the relay
-  // servers for our own side of the call. Both are session-scoped and
-  // short-lived, so they are fetched here rather than kept in the store.
-  const {
-    data: credentials,
-    isPending: credentialsPending,
-    error: credentialsError,
-  } = useQuery({
-    queryKey: ['sessions', 'host-token', userId, code],
-    enabled: Boolean(accessToken),
-    queryFn: () =>
-      apiRequest<{
-        hostToken: string;
-        hostTokenExpiresAt: string;
-        iceServers: IceServers;
-        signalingUrl: string;
-        joinUrl?: string;
-      }>(`/sessions/${code}/host-token`, { method: 'POST', token: accessToken }),
-    // Reuse the creation response on first entry. Older rooms fetch a fresh credential.
-    staleTime: 5 * 60_000,
-    retry: 1,
-  });
-
+  if (data) {
+    return <Room entry={data} access={access} />;
+  }
+  const status = error instanceof ApiClientError ? error.statusCode : null;
+  const gone = status === 404 || status === 410 || status === 409 || status === 400;
   return (
-    <AppShell>
-      <div className="min-w-0">
-        {credentialsError && (
-          <div className="mx-auto mt-10 max-w-md border border-destructive/40 bg-destructive/10 p-6 text-center">
-            <p className="text-sm font-medium">No se ha podido abrir esta sesión.</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Puede que haya caducado o que pertenezca a otro técnico. Crea una nueva sesión para
-              seguir.
-            </p>
+    <main className="frame flex min-h-dvh flex-col items-start justify-center gap-4">
+      <Wordmark />
+      {!error ? (
+        <p role="status">{t('Abriendo la sesión…')}</p>
+      ) : (
+        <>
+          <h1 className="section-title">{t('No se ha podido abrir la sesión')}</h1>
+          <p role="alert" className="max-w-lg text-ink-secondary">
+            {gone
+              ? t('La sesión {code} ya ha terminado, o el código no es correcto.', { code })
+              : status === 401 || status === 403
+                ? t('No tienes acceso a esta sesión, o el enlace ha caducado.')
+                : t('No hay conexión con Lume. Comprueba tu red y vuelve a intentarlo.')}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {!gone && (
+              <button
+                type="button"
+                className="action-primary"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                {t('Reintentar')}
+              </button>
+            )}
+            {access.scope === 'account' && (
+              <Link to="/dashboard" className="action-secondary">
+                {t('Ir a las sesiones')}
+              </Link>
+            )}
           </div>
-        )}
-        {credentialsPending && !credentialsError && (
-          <p className="m-auto text-sm text-muted-foreground">Preparando la sesión...</p>
-        )}
-        {credentials && (
-          <LiveSessionView
-            sessionCode={code}
-            joinUrl={credentials.joinUrl ?? new URL('/' + code, env.clientPublicUrl).href}
-            hostToken={credentials.hostToken}
-            signalingUrl={credentials.signalingUrl}
-            iceServers={credentials.iceServers}
-            hostName={data?.hostName}
-            organizationName={data?.organizationName ?? null}
-          />
-        )}
-      </div>
-    </AppShell>
+        </>
+      )}
+    </main>
   );
 }
 
 export const Route = createRoute({
   getParentRoute: () => RootRoute,
   path: '/session/$code',
-  beforeLoad: () => {
-    if (!useAuthStore.getState().isAuthenticated()) {
-      throw redirect({ to: '/login' });
+  params: {
+    parse: ({ code }) => ({ code: sessionCodeSchema.catch('').parse(code.toUpperCase()) }),
+    stringify: ({ code }) => ({ code }),
+  },
+  beforeLoad: ({ params, location }) => {
+    if (!readLinkAccess(params.code) && !useAuthStore.getState().isAuthenticated()) {
+      throw redirect({ to: '/login', search: { next: location.pathname } });
     }
   },
-  component: SessionLivePage,
+  component: SessionPage,
 });

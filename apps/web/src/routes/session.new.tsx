@@ -3,6 +3,7 @@ import {
   createSessionRequestSchema,
   type CreateSessionRequest,
   type CreateSessionResponse,
+  type HostTokenResponse,
 } from '@lume/protocol';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createRoute, redirect, useNavigate } from '@tanstack/react-router';
@@ -20,7 +21,6 @@ function NewSessionPage() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const userId = useAuthStore((s) => s.user?.id);
 
   const form = useForm<CreateSessionRequest>({
     resolver: zodResolver(createSessionRequestSchema),
@@ -34,23 +34,18 @@ function NewSessionPage() {
         body: input,
         token: accessToken,
       }),
-    onSuccess: async ({
-      session,
-      joinUrl,
-      hostToken,
-      hostTokenExpiresAt,
-      iceServers,
-      signalingUrl,
-    }) => {
-      queryClient.setQueryData(['sessions', 'host-token', userId, session.code], {
-        hostToken,
-        hostTokenExpiresAt,
-        iceServers,
-        signalingUrl,
-        joinUrl,
-      });
+    onSuccess: async (created) => {
+      // Everything needed to go in is already here: no second trip.
+      queryClient.setQueryData<HostTokenResponse>(
+        ['sessions', 'entry', created.session.code],
+        created,
+      );
       void queryClient.invalidateQueries({ queryKey: ['sessions', 'list'] });
-      await navigate({ to: '/session/$code', params: { code: session.code }, replace: true });
+      await navigate({
+        to: '/session/$code',
+        params: { code: created.session.code },
+        replace: true,
+      });
     },
   });
 

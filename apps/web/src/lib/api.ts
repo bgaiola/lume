@@ -27,11 +27,13 @@ interface RequestOptions {
   body?: unknown;
   token?: string | null;
   signal?: AbortSignal;
+  /** Let it finish even if the page is closing. */
+  keepalive?: boolean;
 }
 
 export async function apiRequest<T>(
   path: string,
-  { method = 'GET', body, token, signal }: RequestOptions = {},
+  { method = 'GET', body, token, signal, keepalive }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -46,6 +48,7 @@ export async function apiRequest<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: signal ?? AbortSignal.timeout(75_000),
     credentials: 'include',
+    keepalive,
   });
 
   const isJson = response.headers.get('content-type')?.includes('application/json');

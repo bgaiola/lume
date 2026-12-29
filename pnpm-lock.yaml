@@ -326,6 +326,9 @@ importers:
       vite:
         specifier: ^5.4.8
         version: 5.4.21(@types/node@20.19.39)(terser@5.46.2)
+      vitest:
+        specifier: ^2.1.0
+        version: 2.1.9(@types/node@20.19.39)(terser@5.46.2)
 
   packages/protocol:
     dependencies:
@@ -366,13 +369,28 @@ importers:
       '@lume/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@lume/webrtc':
+        specifier: workspace:*
+        version: link:../webrtc
+      lucide-react:
+        specifier: ^0.453.0
+        version: 0.453.0(react@18.3.1)
     devDependencies:
+      '@types/node':
+        specifier: ^20.14.10
+        version: 20.19.39
       '@types/react':
         specifier: ^18.3.11
         version: 18.3.28
       react:
         specifier: ^18.3.1
         version: 18.3.1
+      typescript:
+        specifier: ^5.5.4
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.0
+        version: 2.1.9(@types/node@20.19.39)(terser@5.46.2)
 
   packages/webrtc:
     dependencies:
