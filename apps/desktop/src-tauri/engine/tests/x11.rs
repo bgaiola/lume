@@ -1,14 +1,18 @@
 //! The real thing on Linux: a computer with two monitors that only exists for each test, with a window
 //! manager and a terminal, seen and controlled the way a technician would.
 #![cfg(target_os = "linux")]
-use lume_engine::{Button, Engine, ManualInput, Modifier, Rect};
+mod common;
+
+use common::*;
+use lume_engine::{Button, ManualInput, Modifier, Rect};
 use std::{
     fs,
     io::Read,
+    ops::Deref,
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -26,8 +30,6 @@ use x11rb::{
     CURRENT_TIME,
 };
 
-const SESSION: &str = "11111111-1111-4111-8111-111111111111";
-const CONTROL: &str = "22222222-2222-4222-8222-222222222222";
 const LEFT: Rect = Rect {
     x: 0,
     y: 0,
@@ -51,7 +53,7 @@ const RED: u32 = 0xC8_1E_1E;
 const BLUE: u32 = 0x1E_1E_C8;
 
 struct Computer {
-    engine: Arc<Engine>,
+    viewer: Viewer,
     x: RustConnection,
     root: Window,
     folder: PathBuf,
@@ -73,14 +75,6 @@ fn run(command: &mut Command) -> Option<Child> {
         .spawn()
         .ok()
 }
-fn until(what: &str, mut ready: impl FnMut() -> bool) {
-    let limit = Instant::now() + Duration::from_secs(10);
-    while !ready() {
-        assert!(Instant::now() < limit, "Never happened: {what}");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
 impl Computer {
     /// Nothing, after saying so, when this machine cannot run the tests.
     fn start(screen: &str) -> Option<Self> {
@@ -113,7 +107,7 @@ impl Computer {
         let (x, _) = x11rb::connect(None).unwrap();
         let root = x.setup().roots[0].root;
         let mut computer = Self {
-            engine: Arc::new(Engine::new(std::process::id())),
+            viewer: Viewer::new(std::process::id()),
             x,
             root,
             folder,
@@ -374,53 +368,11 @@ impl Computer {
             i32::from(place.dst_y) + 2 + row * height + height / 2,
         )
     }
-
-    fn share_monitor(&self, title: &str) -> u32 {
-        let monitors = self.engine.share_displays().unwrap();
-        let monitor = monitors.iter().find(|m| m.title.starts_with(title));
-        let id = monitor.expect("the monitor").id;
-        self.engine.begin_display_share(true, SESSION, id).unwrap();
-        id
-    }
-    fn control(&self) -> Technician {
-        self.engine.grant_control(true, SESSION, CONTROL).unwrap();
-        self.technician()
-    }
-    /// Once the window manager has finished: what is aimed at a picture that is no longer there is ignored.
-    fn technician(&self) -> Technician {
-        self.calm();
-        let frame = self.picture(0);
-        Technician {
-            engine: self.engine.clone(),
-            generation: frame.generation,
-        }
-    }
-
-    fn frame(&self, after: u32) -> Frame {
-        Frame::read(&self.engine.share_frame(SESSION, after).unwrap())
-    }
-    /// The next picture.
-    fn picture(&self, mut after: u32) -> Frame {
-        let limit = Instant::now() + Duration::from_secs(5);
-        loop {
-            let frame = self.frame(after);
-            if frame.kind == 1 {
-                return frame;
-            }
-            after = frame.version;
-            assert!(Instant::now() < limit, "No picture");
-        }
-    }
-    /// Reads until nothing more changes, and gives the number of the last thing.
-    fn calm(&self) -> u32 {
-        let mut after = 0;
-        loop {
-            let frame = self.frame(after);
-            if frame.kind == 2 && frame.version == after {
-                return after;
-            }
-            after = frame.version;
-        }
+}
+impl Deref for Computer {
+    type Target = Viewer;
+    fn deref(&self) -> &Viewer {
+        &self.viewer
     }
 }
 impl Drop for Computer {
@@ -450,103 +402,6 @@ impl Terminal {
     }
 }
 
-struct Frame {
-    kind: u8,
-    version: u32,
-    pointer: (f32, f32),
-    generation: u32,
-    jpeg: Vec<u8>,
-}
-impl Frame {
-    fn read(bytes: &[u8]) -> Self {
-        let four = |at: usize| bytes[at..at + 4].try_into().unwrap();
-        Self {
-            kind: bytes[0],
-            version: u32::from_le_bytes(four(1)),
-            pointer: (f32::from_le_bytes(four(5)), f32::from_le_bytes(four(9))),
-            generation: u32::from_le_bytes(four(13)),
-            jpeg: bytes[17..].to_vec(),
-        }
-    }
-    fn size(&self) -> (u32, u32) {
-        let mut decoder = jpeg_decoder::Decoder::new(self.jpeg.as_slice());
-        decoder.read_info().unwrap();
-        let info = decoder.info().unwrap();
-        (info.width.into(), info.height.into())
-    }
-    fn has(&self, (x, y): (u32, u32), colour: u32) -> bool {
-        let mut decoder = jpeg_decoder::Decoder::new(self.jpeg.as_slice());
-        let pixels = decoder.decode().unwrap();
-        let at = ((y * self.size().0 + x) * 3) as usize;
-        let expected = colour.to_be_bytes();
-        let near = |(a, b): (&u8, &u8)| a.abs_diff(*b) < 12;
-        pixels[at..at + 3].iter().zip(&expected[1..]).all(near)
-    }
-}
-
-/// Acts looking at the picture there was when it began.
-struct Technician {
-    engine: Arc<Engine>,
-    generation: u32,
-}
-impl Technician {
-    fn act(&self, action: &ManualInput) -> Result<(), String> {
-        self.engine
-            .manual_input(SESSION, CONTROL, self.generation, action)
-    }
-    fn does(&self, action: ManualInput) {
-        self.act(&action).unwrap();
-    }
-    fn presses(&self, key: &str, modifiers: &[Modifier]) {
-        self.does(ManualInput::Press {
-            key: key.into(),
-            modifiers: modifiers.into(),
-        });
-    }
-    fn types(&self, text: &str) {
-        self.does(ManualInput::Text { text: text.into() });
-    }
-}
-
-/// A place of the screen as a fraction of a monitor.
-fn within(area: Rect, (x, y): (i32, i32)) -> (f64, f64) {
-    let along =
-        |start: i32, length: u32, value: i32| f64::from(value - start) / f64::from(length - 1);
-    (along(area.x, area.width, x), along(area.y, area.height, y))
-}
-fn click(area: Rect, place: (i32, i32)) -> ManualInput {
-    let (x, y) = within(area, place);
-    let button = Button::Left;
-    ManualInput::Click { x, y, button }
-}
-fn go(area: Rect, place: (i32, i32)) -> ManualInput {
-    let (x, y) = within(area, place);
-    ManualInput::Move { x, y }
-}
-fn down(area: Rect, place: (i32, i32), modifiers: &[Modifier]) -> ManualInput {
-    let (x, y) = within(area, place);
-    ManualInput::Down {
-        x,
-        y,
-        button: Button::Left,
-        modifiers: modifiers.into(),
-    }
-}
-fn up(area: Rect, place: (i32, i32)) -> ManualInput {
-    let (x, y) = within(area, place);
-    let button = Button::Left;
-    ManualInput::Up { x, y, button }
-}
-fn wheel(area: Rect, place: (i32, i32), dx: i32, dy: i32) -> ManualInput {
-    let (x, y) = within(area, place);
-    ManualInput::Wheel {
-        x,
-        y,
-        dx,
-        dy,
-        modifiers: Vec::new(),
-    }
-}
 /// What is selected in a program, or copied from it.
 fn selection(which: &str) -> String {
     let output = Command::new("xclip")
@@ -1313,40 +1168,9 @@ fn measure() {
     let geometry = format!("{}x{}+0+0", size.width / 6 - 4, size.height / 13 - 1);
     computer.terminal(&geometry, pages);
     computer.share_monitor("Pantalla 1");
-    let mut last = computer.picture(0);
-    println!("{screen} is seen as {:?}", last.size());
-    let time = Duration::from_secs(8);
-    let (began, used) = (Instant::now(), processor());
-    let (mut pictures, mut bytes) = (0, 0);
-    while began.elapsed() < time {
-        let frame = computer.frame(last.version);
-        if frame.kind == 1 {
-            pictures += 1;
-            bytes += frame.jpeg.len();
-        }
-        last = frame;
-    }
-    let seconds = began.elapsed().as_secs_f64();
-    println!(
-        "Moving: {:.1} pictures a second, {:.0} % of one processor, {} KiB each",
-        f64::from(pictures) / seconds,
-        (processor() - used) / seconds * 100.0,
-        bytes / pictures as usize / 1024,
-    );
-
-    let terminal = computer.running.last_mut().unwrap();
-    terminal.kill().unwrap();
-    let mut after = computer.calm();
-    let (began, used) = (Instant::now(), processor());
-    let mut answers = 0;
-    while began.elapsed() < time {
-        after = computer.frame(after).version;
-        answers += 1;
-    }
-    let seconds = began.elapsed().as_secs_f64();
-    println!(
-        "Still: {:.1} answers a second, {:.1} % of one processor",
-        f64::from(answers) / seconds,
-        (processor() - used) / seconds * 100.0,
-    );
+    let mut terminal = computer.running.pop().unwrap();
+    common::measure(&computer, processor, || {
+        terminal.kill().unwrap();
+        terminal.wait().unwrap();
+    });
 }

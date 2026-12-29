@@ -26,6 +26,8 @@ pub(crate) struct World {
     pub grabs: usize,
     /// The driver paints without saying so.
     pub silent: bool,
+    /// It cannot tell, so it always says that something changed.
+    pub unsure: bool,
     pub broken: Option<Lost>,
 }
 
@@ -74,6 +76,7 @@ impl Default for Fake {
                 log: Vec::new(),
                 grabs: 0,
                 silent: false,
+                unsure: false,
                 broken: None,
             }),
             locked: AtomicBool::new(false),
@@ -203,7 +206,7 @@ impl Capture for Eye {
     }
     fn changed(&mut self) -> bool {
         let world = self.fake.world.lock().unwrap();
-        !world.silent && self.colour != Some(world.colour)
+        world.unsure || (!world.silent && self.colour != Some(world.colour))
     }
     fn grab(&mut self, receive: &mut dyn FnMut(Pixels)) -> Result<(), Lost> {
         let bounds = self.fake.bounds(self.source).ok_or("Gone")?;

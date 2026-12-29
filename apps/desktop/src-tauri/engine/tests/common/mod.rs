@@ -1,0 +1,216 @@
+//! What the tests of every system share: somebody who looks at the pictures and acts on them.
+use lume_engine::{Button, Engine, ManualInput, Modifier, Rect};
+use std::{
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+pub const SESSION: &str = "11111111-1111-4111-8111-111111111111";
+pub const CONTROL: &str = "22222222-2222-4222-8222-222222222222";
+
+pub fn until(what: &str, mut ready: impl FnMut() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while !ready() {
+        assert!(Instant::now() < limit, "Never happened: {what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub struct Viewer {
+    pub engine: Arc<Engine>,
+}
+impl Viewer {
+    /// `owner`: whose windows are the ones of Lume.
+    pub fn new(owner: u32) -> Self {
+        Self {
+            engine: Arc::new(Engine::new(owner)),
+        }
+    }
+
+    pub fn share_monitor(&self, title: &str) -> u32 {
+        let monitors = self.engine.share_displays().unwrap();
+        let monitor = monitors.iter().find(|m| m.title.starts_with(title));
+        let id = monitor.expect("the monitor").id;
+        self.engine.begin_display_share(true, SESSION, id).unwrap();
+        id
+    }
+    pub fn control(&self) -> Technician {
+        self.engine.grant_control(true, SESSION, CONTROL).unwrap();
+        self.technician()
+    }
+    /// Once the window manager has finished: what is aimed at a picture that is no longer there is ignored.
+    pub fn technician(&self) -> Technician {
+        self.calm();
+        let frame = self.picture(0);
+        Technician {
+            engine: self.engine.clone(),
+            generation: frame.generation,
+        }
+    }
+
+    pub fn frame(&self, after: u32) -> Frame {
+        Frame::read(&self.engine.share_frame(SESSION, after).unwrap())
+    }
+    /// The next picture.
+    pub fn picture(&self, mut after: u32) -> Frame {
+        let limit = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = self.frame(after);
+            if frame.kind == 1 {
+                return frame;
+            }
+            after = frame.version;
+            assert!(Instant::now() < limit, "No picture");
+        }
+    }
+    /// Reads until nothing more changes, and gives the number of the last thing.
+    pub fn calm(&self) -> u32 {
+        let mut after = 0;
+        loop {
+            let frame = self.frame(after);
+            if frame.kind == 2 && frame.version == after {
+                return after;
+            }
+            after = frame.version;
+        }
+    }
+}
+
+pub struct Frame {
+    pub kind: u8,
+    pub version: u32,
+    pub pointer: (f32, f32),
+    pub generation: u32,
+    pub jpeg: Vec<u8>,
+}
+impl Frame {
+    pub fn read(bytes: &[u8]) -> Self {
+        let four = |at: usize| bytes[at..at + 4].try_into().unwrap();
+        Self {
+            kind: bytes[0],
+            version: u32::from_le_bytes(four(1)),
+            pointer: (f32::from_le_bytes(four(5)), f32::from_le_bytes(four(9))),
+            generation: u32::from_le_bytes(four(13)),
+            jpeg: bytes[17..].to_vec(),
+        }
+    }
+    pub fn size(&self) -> (u32, u32) {
+        let mut decoder = jpeg_decoder::Decoder::new(self.jpeg.as_slice());
+        decoder.read_info().unwrap();
+        let info = decoder.info().unwrap();
+        (info.width.into(), info.height.into())
+    }
+    pub fn has(&self, (x, y): (u32, u32), colour: u32) -> bool {
+        let mut decoder = jpeg_decoder::Decoder::new(self.jpeg.as_slice());
+        let pixels = decoder.decode().unwrap();
+        let at = ((y * self.size().0 + x) * 3) as usize;
+        let expected = colour.to_be_bytes();
+        let near = |(a, b): (&u8, &u8)| a.abs_diff(*b) < 12;
+        pixels[at..at + 3].iter().zip(&expected[1..]).all(near)
+    }
+}
+
+/// Acts looking at the picture there was when it began.
+pub struct Technician {
+    engine: Arc<Engine>,
+    pub generation: u32,
+}
+impl Technician {
+    pub fn act(&self, action: &ManualInput) -> Result<(), String> {
+        self.engine
+            .manual_input(SESSION, CONTROL, self.generation, action)
+    }
+    pub fn does(&self, action: ManualInput) {
+        self.act(&action).unwrap();
+    }
+    pub fn presses(&self, key: &str, modifiers: &[Modifier]) {
+        self.does(ManualInput::Press {
+            key: key.into(),
+            modifiers: modifiers.into(),
+        });
+    }
+    pub fn types(&self, text: &str) {
+        self.does(ManualInput::Text { text: text.into() });
+    }
+}
+
+/// A place of the screen as a fraction of a monitor.
+pub fn within(area: Rect, (x, y): (i32, i32)) -> (f64, f64) {
+    let along =
+        |start: i32, length: u32, value: i32| f64::from(value - start) / f64::from(length - 1);
+    (along(area.x, area.width, x), along(area.y, area.height, y))
+}
+pub fn click(area: Rect, place: (i32, i32)) -> ManualInput {
+    let (x, y) = within(area, place);
+    let button = Button::Left;
+    ManualInput::Click { x, y, button }
+}
+pub fn go(area: Rect, place: (i32, i32)) -> ManualInput {
+    let (x, y) = within(area, place);
+    ManualInput::Move { x, y }
+}
+pub fn down(area: Rect, place: (i32, i32), modifiers: &[Modifier]) -> ManualInput {
+    let (x, y) = within(area, place);
+    ManualInput::Down {
+        x,
+        y,
+        button: Button::Left,
+        modifiers: modifiers.into(),
+    }
+}
+pub fn up(area: Rect, place: (i32, i32)) -> ManualInput {
+    let (x, y) = within(area, place);
+    let button = Button::Left;
+    ManualInput::Up { x, y, button }
+}
+pub fn wheel(area: Rect, place: (i32, i32), dx: i32, dy: i32) -> ManualInput {
+    let (x, y) = within(area, place);
+    ManualInput::Wheel {
+        x,
+        y,
+        dx,
+        dy,
+        modifiers: Vec::new(),
+    }
+}
+
+/// Prints what it costs to follow a screen that changes all the time, and then one that is still.
+/// `processor`: the seconds of it that this program has used.
+pub fn measure(viewer: &Viewer, processor: fn() -> f64, stop_painting: impl FnOnce()) {
+    const TIME: Duration = Duration::from_secs(8);
+    let share = |used: f64, seconds: f64| (processor() - used) / seconds * 100.0;
+    let mut last = viewer.picture(0);
+    println!("Seen as {:?}", last.size());
+    let (began, used) = (Instant::now(), processor());
+    let (mut pictures, mut bytes) = (0, 0);
+    while began.elapsed() < TIME {
+        last = viewer.frame(last.version);
+        if last.kind == 1 {
+            pictures += 1;
+            bytes += last.jpeg.len();
+        }
+    }
+    let seconds = began.elapsed().as_secs_f64();
+    println!(
+        "Moving: {:.1} pictures a second, {:.0} % of one processor, {} KiB each",
+        f64::from(pictures) / seconds,
+        share(used, seconds),
+        bytes / pictures.max(1) as usize / 1024,
+    );
+
+    stop_painting();
+    let mut after = viewer.calm();
+    let (began, used) = (Instant::now(), processor());
+    let mut answers = 0;
+    while began.elapsed() < TIME {
+        after = viewer.frame(after).version;
+        answers += 1;
+    }
+    let seconds = began.elapsed().as_secs_f64();
+    println!(
+        "Still: {:.1} answers a second, {:.1} % of one processor",
+        f64::from(answers) / seconds,
+        share(used, seconds),
+    );
+}

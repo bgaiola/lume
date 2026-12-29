@@ -178,16 +178,16 @@ pub(crate) struct Stroke {
     pub third: bool,
 }
 
-/// Everything the steps press, for when they could not be completed.
-pub(crate) fn pressed(steps: &[Step]) -> Held {
+/// Everything the steps press, or let go of.
+pub(crate) fn touched(steps: &[Step], pressed: bool) -> Held {
     let mut held = Held::default();
     for step in steps {
         match step {
-            Step::Button(button, true) => held.add(&Held {
+            Step::Button(button, down) if *down == pressed => held.add(&Held {
                 buttons: vec![*button],
                 ..Held::default()
             }),
-            Step::Modifier(modifier, true) => held.add(&Held {
+            Step::Modifier(modifier, down) if *down == pressed => held.add(&Held {
                 modifiers: vec![*modifier],
                 ..Held::default()
             }),
@@ -427,12 +427,17 @@ mod tests {
             ]
         );
         assert!(after.is_empty());
-        assert_eq!(pressed(&steps).modifiers, [Control, Shift]);
+        assert_eq!(touched(&steps, true).modifiers, [Control, Shift]);
     }
 
     #[test]
     fn shift_belongs_to_letters_and_not_to_signs() {
-        let modifiers = |key| pressed(&press(key, &[Control, Shift]).steps(&Held::default()).0);
+        let modifiers = |key| {
+            touched(
+                &press(key, &[Control, Shift]).steps(&Held::default()).0,
+                true,
+            )
+        };
         for key in ["a", "Ñ", " ", "F5"] {
             assert_eq!(modifiers(key).modifiers, [Control, Shift], "{key}");
         }

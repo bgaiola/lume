@@ -2448,6 +2448,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "windows",
  "x11rb",
  "xkeysym",
 ]

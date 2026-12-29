@@ -189,6 +189,23 @@ fn a_driver_that_paints_in_silence_is_noticed() {
 }
 
 #[test]
+fn a_system_that_cannot_tell_is_not_asked_all_the_time() {
+    let (fake, engine) = computer();
+    fake.world.lock().unwrap().unsure = true;
+    engine.begin_display_share(true, SESSION, LEFT).unwrap();
+    let first = until(&engine, 1, 0).number;
+    thread::sleep(Duration::from_millis(800));
+    fake.world.lock().unwrap().grabs = 0;
+    thread::sleep(Duration::from_millis(1_000));
+    let grabs = fake.world.lock().unwrap().grabs;
+    assert!((3..=9).contains(&grabs), "{grabs}");
+    let changed = Instant::now();
+    fake.world.lock().unwrap().colour = 90;
+    until(&engine, 1, first);
+    assert!(changed.elapsed() < Duration::from_millis(400));
+}
+
+#[test]
 fn a_pause_hides_everything_and_ends_with_a_new_picture() {
     let (fake, engine, generation) = controlled();
     let before = until(&engine, 1, 0);

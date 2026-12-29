@@ -305,6 +305,8 @@ mod tests {
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().into_string().unwrap())
                 .collect();
+            // The marks of Windows are not files, except in Wine.
+            names.retain(|name| !name.contains(':'));
             names.sort();
             names
         }
@@ -452,9 +454,10 @@ mod tests {
     #[test]
     fn windows_knows_the_file_came_from_outside() {
         let (folder, downloads) = Folder::new("zone");
-        fs::create_dir_all(folder.0.join("Downloads")).unwrap();
-        if fs::write(folder.0.join("Downloads/prueba:flujo"), "x").is_err() {
-            eprintln!("SKIPPED: this disk cannot keep the mark");
+        fs::write(folder.0.join("prueba:marca"), "x").unwrap();
+        let mut names = fs::read_dir(&folder.0).unwrap();
+        if names.any(|entry| entry.unwrap().file_name() == "prueba:marca") {
+            eprintln!("SKIPPED: Wine does not keep the marks with the files");
             return;
         }
         let path = receive(&downloads, "programa.exe", b"MZ");

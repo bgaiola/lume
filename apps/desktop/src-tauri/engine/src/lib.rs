@@ -14,10 +14,9 @@ mod request;
 mod share;
 mod shortcuts;
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux::System;
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(windows, path = "windows/mod.rs")]
+mod system;
 
 #[cfg(test)]
 mod fake;
@@ -28,6 +27,8 @@ pub use action::{Button, ManualInput, Modifier};
 pub use desktop::Rect;
 pub use links::{code_in_arguments, code_in_link, may_open, session_code};
 pub use request::{Answer, Request};
+#[cfg(windows)]
+pub use system::is_elevated;
 
 use clipboard::Clipboard;
 use desktop::{Desktop, Source};
@@ -38,6 +39,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
 };
+use system::System;
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct WindowChoice {

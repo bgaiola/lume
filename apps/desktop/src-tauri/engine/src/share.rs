@@ -3,7 +3,7 @@
 //! Everything is behind one lock that is only held for an instant. Whoever wants to stop never waits
 //! for a slow capture nor for another program.
 use crate::{
-    action::{pressed, Held, ManualInput, Step, Stroke},
+    action::{touched, Held, ManualInput, Step, Stroke},
     desktop::{Aim, Desktop, Rect, Refusal, Sight, Source},
     shortcuts::Platform,
 };
@@ -469,7 +469,7 @@ impl Permit<'_> {
             Err(Refusal::Ignored) => {}
             Err(Refusal::Failed(_)) => {
                 // Perhaps half way, with the modifiers of a combination down.
-                control.held.add(&pressed(&steps));
+                control.held.add(&touched(&steps, true));
                 self.share.let_go(&mut state);
             }
         }

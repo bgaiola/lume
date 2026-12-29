@@ -12,7 +12,7 @@ pub struct Rect {
     pub height: u32,
 }
 impl Rect {
-    pub(crate) fn size(&self) -> (u32, u32) {
+    pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
     pub(crate) fn contains(&self, (x, y): (i32, i32)) -> bool {
