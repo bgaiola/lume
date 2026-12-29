@@ -1,6 +1,7 @@
 // Talks to the native helper, a child process that only knows this pipe. The shape of the messages is
 // at the beginning of src-tauri/linux-helper/src/main.rs.
 const { spawn } = require('node:child_process');
+const { isUint8Array } = require('node:util/types');
 
 /** Far more than the page ever has on its way. */
 const busy = 64;
@@ -23,9 +24,15 @@ class Helper {
     return this.#ask(asks.application, request);
   }
 
-  /** `focused`: the person is using the window. `bytes`: the content of a file goes apart. */
-  page(request, focused, bytes) {
-    return this.#ask(focused ? asks.focusedPage : asks.page, request, bytes);
+  /** `focused`: the person is using the window. `bytes`: a piece of a file, that goes apart. */
+  page(request, focused, bytes = nobody) {
+    // Other arrays have fewer elements than bytes, and what is left over would be read as a message.
+    if (!isUint8Array(bytes) || (bytes.length > 0 && request.command !== 'file_write')) {
+      return Promise.reject(new Error('Unknown action'));
+    }
+    const { buffer, byteOffset, byteLength } = bytes;
+    const content = Buffer.from(buffer, byteOffset, byteLength);
+    return this.#ask(focused ? asks.focusedPage : asks.page, request, content);
   }
 
   #ask(who, request, bytes = nobody) {

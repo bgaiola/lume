@@ -846,7 +846,9 @@ fn changing_the_monitor_keeps_the_permission_and_lets_go() {
         .contains(KeyButMask::BUTTON1 | KeyButMask::CONTROL));
 
     let monitors = engine.share_displays().unwrap();
-    engine.switch_display(SESSION, monitors[1].id).unwrap();
+    engine
+        .switch_display(true, SESSION, monitors[1].id)
+        .unwrap();
     assert_eq!(computer.pointer().1, KeyButMask::from(0u16));
     // What was aimed at the first monitor does not land on the second.
     before.does(click(LEFT, (400, 400)));
@@ -926,7 +928,7 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
     technician.does(click(area, computer.letter(&terminal, 3, 3)));
     technician.types("dentro");
     terminal.written("dentro");
-    assert!(engine.switch_display(SESSION, 1).is_err());
+    assert!(engine.switch_display(true, SESSION, 1).is_err());
 
     // Another window on top, half over it.
     let place = Rect {

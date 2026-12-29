@@ -140,7 +140,7 @@ impl Engine {
             Request::SwitchDisplay {
                 session,
                 display_id,
-            } => self.switch_display(&session, display_id)?,
+            } => self.switch_display(focused, &session, display_id)?,
             Request::EndShare { session } => self.end_share(&session),
             Request::GrantControl { session, id } => self.grant_control(focused, &session, &id)?,
             Request::RevokeControl { session } => self.revoke_control(&session),
@@ -173,7 +173,9 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake::Handle;
     use serde_json::json;
+    use std::sync::Arc;
 
     #[derive(Deserialize)]
     struct Sample {
@@ -185,12 +187,14 @@ mod tests {
         shell: bool,
     }
 
+    fn samples() -> Vec<Sample> {
+        serde_json::from_str(include_str!("../tests/commands.json")).unwrap()
+    }
+
     #[test]
     fn understands_everything_the_interface_sends() {
-        let samples: Vec<Sample> =
-            serde_json::from_str(include_str!("../tests/commands.json")).unwrap();
-        assert!(samples.len() > 20);
-        for sample in samples {
+        assert!(samples().len() > 20);
+        for sample in samples() {
             let request = Request::read(&sample.command, sample.args);
             assert_eq!(request.is_err(), sample.shell, "{}", sample.command);
         }
@@ -216,20 +220,31 @@ mod tests {
     }
 
     #[test]
-    fn what_the_person_decides_keeps_its_order() {
-        let decided = |command: &str, arguments| {
-            let request = Request::read(command, arguments).unwrap();
-            request.is_decision()
-        };
-        let both = json!({ "session": "a", "id": "b" });
-        assert!(decided("grant_control", both.clone()));
-        assert!(decided("revoke_control", json!({ "session": "a" })));
-        assert!(decided("grant_clipboard", both.clone()));
-        assert!(decided("end_share", json!({ "session": "a" })));
-        assert!(!decided("clipboard_read", both));
-        assert!(!decided(
-            "share_frame",
-            json!({ "session": "a", "after": 0 })
-        ));
+    fn the_person_decides_with_a_click_and_their_decisions_keep_their_order() {
+        const GIVES: [&str; 5] = [
+            "begin_share",
+            "begin_display_share",
+            "switch_display",
+            "grant_control",
+            "grant_clipboard",
+        ];
+        const TAKES: [&str; 3] = ["end_share", "revoke_control", "revoke_clipboard"];
+        let mut decisions = 0;
+        for Sample { command, args, .. } in samples().into_iter().filter(|s| !s.shell) {
+            let ask = || Request::read(&command, args.clone()).unwrap();
+            let engine = Engine::with(Arc::new(Handle(Arc::default())));
+            let without_a_click = engine.answer(ask(), false, b"");
+            let approval = Err("Local approval required".into());
+            if GIVES.contains(&command.as_str()) {
+                assert_eq!(without_a_click, approval, "{command}");
+                assert_ne!(engine.answer(ask(), true, b""), approval, "{command}");
+            } else {
+                assert_ne!(without_a_click, approval, "{command}");
+            }
+            let decides = [&GIVES[..], &TAKES].concat().contains(&command.as_str());
+            assert_eq!(ask().is_decision(), decides, "{command}");
+            decisions += usize::from(decides);
+        }
+        assert_eq!(decisions, GIVES.len() + TAKES.len());
     }
 }

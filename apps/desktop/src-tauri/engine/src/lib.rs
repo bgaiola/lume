@@ -168,7 +168,9 @@ impl Engine {
         self.share(session)?.frame(after)
     }
 
-    pub fn switch_display(&self, session: &str, display: u32) -> Result<(), String> {
+    /// The person answers in Lume's window to whoever asked for another monitor.
+    pub fn switch_display(&self, focused: bool, session: &str, display: u32) -> Result<(), String> {
+        approve(focused, session)?;
         let share = self.share(session)?;
         if matches!(share.source(), Source::Window { .. }) {
             return Err("Only a window is being shared".into());

@@ -223,7 +223,7 @@ fn an_action_aimed_at_one_monitor_never_lands_on_another() {
     act(left).unwrap();
     assert_eq!(fake.log(), ["(32, 20)", "+Left", "-Left"]);
 
-    engine.switch_display(SESSION, RIGHT).unwrap();
+    engine.switch_display(true, SESSION, RIGHT).unwrap();
     act(left).unwrap();
     let right = until(&engine, 1, 0).generation;
     assert_ne!(left, right);
@@ -233,7 +233,7 @@ fn an_action_aimed_at_one_monitor_never_lands_on_another() {
     assert_eq!(fake.log(), ["(114, 25)", "+Left", "-Left"]);
 
     // Back to the first one: what was aimed at it before is still old.
-    engine.switch_display(SESSION, LEFT).unwrap();
+    engine.switch_display(true, SESSION, LEFT).unwrap();
     until(&engine, 1, 0);
     act(left).unwrap();
     act(right).unwrap();
@@ -282,7 +282,7 @@ fn an_action_on_its_way_when_the_monitor_changes_is_dropped() {
     thread::scope(|scope| {
         let action = scope.spawn(|| engine.manual_input(SESSION, GRANT, left, &click()));
         was_asked.recv().unwrap();
-        engine.switch_display(SESSION, RIGHT).unwrap();
+        engine.switch_display(true, SESSION, RIGHT).unwrap();
         until(&engine, 1, 0);
         answer.send(()).unwrap();
         assert_eq!(action.join().unwrap(), Ok(()));
@@ -296,18 +296,18 @@ fn changing_the_monitor_lets_go_and_only_a_monitor_can_be_changed() {
     engine.manual_input(SESSION, GRANT, left, &down()).unwrap();
     fake.log();
     assert_eq!(
-        engine.switch_display(SESSION, 99),
+        engine.switch_display(true, SESSION, 99),
         Err("Monitor disconnected".into())
     );
     assert!(fake.log().is_empty());
-    engine.switch_display(SESSION, RIGHT).unwrap();
+    engine.switch_display(true, SESSION, RIGHT).unwrap();
     assert_eq!(fake.log(), ["-Left", "-Shift"]);
     assert_eq!(engine.shared_area().map(|area| area.x), Some(64));
 
     engine.begin_share(true, OTHER, WINDOW).unwrap();
-    assert!(engine.switch_display(OTHER, LEFT).is_err());
+    assert!(engine.switch_display(true, OTHER, LEFT).is_err());
     assert_eq!(
-        engine.switch_display(SESSION, LEFT),
+        engine.switch_display(true, SESSION, LEFT),
         Err("Session ended".into())
     );
 }
