@@ -613,6 +613,7 @@ function LiveRoom({
         <Stage
           ref={stage}
           stream={sharing ? picture : null}
+          arriving={(stats.fps ?? 0) > 0}
           visible={!covered}
           stale={reconnecting && sharing}
           control={

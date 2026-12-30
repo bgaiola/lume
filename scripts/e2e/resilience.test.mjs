@@ -1,7 +1,7 @@
 /**
  * A support session has to outlive the network it runs on. Each case cuts one
  * path the way it happens at a customer's: the service restarts, the Wi-Fi
- * drops, the technician reloads the page.
+ * drops, the technician reloads the page, the browser stops drawing.
  */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -15,6 +15,7 @@ import {
   pictureMoves,
   say,
   technician,
+  until,
 } from './actors.mjs';
 import { startStack } from './stack.mjs';
 
@@ -80,6 +81,16 @@ test('the picture comes back after a network cut, with the same chat', async () 
   await pictureMoves(s.panel, 'after the network returned', 30_000);
   await say(s.client, s.panel, 'La red ha vuelto');
   assert.ok(await s.panel.getByText('Antes de perder la red', { exact: true }).isVisible());
+  await s.close();
+});
+
+test('a picture that stays still while others arrive goes on by itself', async () => {
+  const s = await liveSession();
+  const video = s.panel.locator('video');
+  // A call leaves it like this on a phone, and Safari's engine does something alike once in a while.
+  await video.evaluate((element) => element.pause());
+  await until('the picture goes on', () => video.evaluate((element) => !element.paused), 15_000);
+  await pictureMoves(s.panel, 'after staying still');
   await s.close();
 });
 

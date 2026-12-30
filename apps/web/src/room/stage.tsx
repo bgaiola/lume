@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
+import { keepDrawing } from './keep-drawing';
 import { lettingGo, type Keyboards } from './keyboard';
 import { placeInPicture, type Place } from './picture';
 import { listenToTechnician, readPair, type RemoteInputOptions } from './remote-input';
@@ -33,6 +34,8 @@ export type PictureSize = 'whole' | 'actual' | 'custom';
 
 interface StageProps {
   stream: MediaStream | null;
+  /** New pictures come in, drawn or not. */
+  arriving: boolean;
   /** False while the shared window or monitor cannot be seen. */
   visible: boolean;
   /** The last picture stays, dimmed, while the connection comes back. */
@@ -56,6 +59,7 @@ interface StageProps {
 export const Stage = forwardRef<StageHandle, StageProps>(function Stage(
   {
     stream,
+    arriving,
     visible,
     stale,
     control,
@@ -119,6 +123,13 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(
       alive = false;
     };
   }, [stream]);
+
+  const coming = useRef(arriving);
+  coming.current = arriving;
+  useEffect(
+    () => (video.current && stream ? keepDrawing(video.current, () => coming.current) : undefined),
+    [stream],
+  );
 
   const shown = drawn && (stream !== null || stale);
   useEffect(() => {
