@@ -1,6 +1,6 @@
 # Builds what people install. A tag leaves it in the draft of a release, so that somebody tries it before
-# anybody receives it. Until the secrets of a signature exist, the installers of that system come out without it.
-# What each secret is: apps/desktop/README.md.
+# anybody receives it. An installer comes out without a signature while its secrets do not exist, and always from
+# a branch that is not main. What has to be set up in GitHub: apps/desktop/README.md.
 name: desktop-release
 
 on:
@@ -30,9 +30,13 @@ jobs:
     defaults:
       run:
         shell: bash
+    # Where the secrets are. Only what can be published gets there.
+    environment: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')) && 'desktop-signing' || '' }}
     env:
-      SIGN_MACOS: ${{ secrets.APPLE_CERTIFICATE != '' }}
-      SIGN_WINDOWS: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
+      # Otherwise it leaves the image for macOS without arranging what is in it.
+      TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+      SIGN_MACOS: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')) && secrets.APPLE_CERTIFICATE != '' }}
+      SIGN_WINDOWS: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/desktop-v')) && secrets.AZURE_CLIENT_SECRET != '' }}
       BUNDLE: apps/desktop/src-tauri/target/release/bundle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,8 +62,16 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm -w desktop:web && bash apps/desktop/linux/package.sh
 
-      - name: Build it for macOS
-        if: runner.os == 'macOS'
+      # What others wrote is compiled here, where there is no secret yet.
+      - name: Build the program
+        if: runner.os != 'Linux'
+        run: pnpm --filter @lume/desktop exec tauri build --no-bundle
+
+      - name: Build the image for macOS
+        if: runner.os == 'macOS' && env.SIGN_MACOS == 'false'
+        run: pnpm --filter @lume/desktop exec tauri bundle
+      - name: Build the image for macOS, signed and taken to Apple
+        if: runner.os == 'macOS' && env.SIGN_MACOS == 'true'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -69,28 +81,20 @@ jobs:
           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
           APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
         run: |
+          export APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8
+          trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY_PATH")
           options=()
-          if [[ $SIGN_MACOS == true ]]; then
-            export APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8
-            trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
-            (umask 077 && printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY_PATH")
-          else
-            # Empty is not the same as missing for Tauri.
-            unset "${!APPLE_@}"
-          fi
           if [[ -n $APPLE_PROVISIONING_PROFILE ]]; then
-            mkdir -p apps/desktop/src-tauri/gen
             printf '%s' "$APPLE_PROVISIONING_PROFILE" | base64 --decode > apps/desktop/src-tauri/gen/embedded.provisionprofile
             options+=(--config src-tauri/persistent-capture.conf.json)
           fi
-          pnpm --filter @lume/desktop bundle "${options[@]}"
-          if [[ $SIGN_MACOS == true ]]; then
-            # Tauri takes the application to Apple. The image goes apart.
-            image=$(echo "$BUNDLE"/dmg/Lume_*_aarch64.dmg)
-            xcrun notarytool submit "$image" --wait \
-              --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
-            xcrun stapler staple "$image"
-          fi
+          pnpm --filter @lume/desktop exec tauri bundle "${options[@]}"
+          # Tauri takes the application to Apple. The image goes apart.
+          image=$(echo "$BUNDLE"/dmg/Lume_*_aarch64.dmg)
+          xcrun notarytool submit "$image" --wait \
+            --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+          xcrun stapler staple "$image"
       - name: What macOS says of the signature
         if: runner.os == 'macOS' && env.SIGN_MACOS == 'true'
         run: |
@@ -103,9 +107,6 @@ jobs:
           spctl --assess --type open --context context:primary-signature --verbose=2 "$BUNDLE"/dmg/Lume_*_aarch64.dmg
 
       # The program is signed before it goes into the installer, and the installer afterwards.
-      - name: Build the program for Windows
-        if: runner.os == 'Windows'
-        run: pnpm --filter @lume/desktop exec tauri build --no-bundle
       - name: Sign the program
         if: runner.os == 'Windows' && env.SIGN_WINDOWS == 'true'
         uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
@@ -121,7 +122,7 @@ jobs:
           description-url: https://lumeapp.es
       - name: Build the installer for Windows
         if: runner.os == 'Windows'
-        run: pnpm --filter @lume/desktop exec tauri bundle --bundles msi --no-binary-patching
+        run: pnpm --filter @lume/desktop exec tauri bundle --no-binary-patching
       - name: Sign the installer
         if: runner.os == 'Windows' && env.SIGN_WINDOWS == 'true'
         uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
