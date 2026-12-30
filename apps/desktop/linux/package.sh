@@ -18,6 +18,7 @@ version=$(sed -n '/^\[workspace\.package\]/,/^version/s/^version = "\([0-9.]*\)"
 target=x86_64-unknown-linux-musl
 test -n "$version"
 test -s "$page/index.html"
+test -s "$page/licencias.txt"
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
