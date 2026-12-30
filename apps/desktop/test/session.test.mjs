@@ -256,6 +256,30 @@ test('somebody is helped with the application, from its link to closing it', opt
     await until('what the technician wrote is in the file', () => written() === first);
     await picture('5 written');
 
+    // Only here there is another monitor. Seeing it takes an answer once, and then the technician comes and
+    // goes with the program they are working on in front of Lume.
+    if (platform === 'linux') {
+      const see = async (number, proportion) => {
+        await tech.getByRole('button', { name: 'Monitor', exact: true }).click();
+        await tech.getByRole('menuitemradio', { name: `Monitor ${number}` }).click();
+        if (proportion === undefined) return;
+        await until(`monitor ${number} is seen`, () =>
+          tech.locator('video').evaluate((video, expected) => {
+            return Math.abs(video.videoWidth / video.videoHeight - expected) < 0.02;
+          }, proportion),
+        );
+      };
+      const [wide, tall] = [1600 / 900, 1280 / 1024];
+      await see(2);
+      await person.sees('vea también Monitor 2');
+      await person.press('Permitir');
+      await see(1, wide);
+      await tech.mouse.click(...onTheDocument);
+      await see(2, tall);
+      await see(1, wide);
+      await picture('6 monitors');
+    }
+
     if (system.ask) {
       // Only the person can see what the system asks, and answer. Afterwards everything goes on.
       await system.ask();

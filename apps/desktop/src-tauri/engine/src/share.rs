@@ -8,6 +8,7 @@ use crate::{
     shortcuts::Platform,
 };
 use std::{
+    collections::HashSet,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
@@ -42,6 +43,8 @@ pub(crate) struct Share {
 
 struct State {
     source: Source,
+    /// The monitors the customer has shown. Each one took a click in Lume's window.
+    shown: HashSet<u32>,
     /// Where it was seen last.
     area: Rect,
     /// Why it finished.
@@ -90,6 +93,7 @@ impl Share {
             desktop,
             state: Mutex::new(State {
                 source,
+                shown: source.display().into_iter().collect(),
                 area,
                 over: None,
                 changes: 0,
@@ -135,6 +139,9 @@ impl Share {
     pub fn area(&self) -> Rect {
         self.lock().area
     }
+    pub fn has_shown(&self, display: u32) -> bool {
+        self.lock().shown.contains(&display)
+    }
 
     /// Kind, version, pointer, generation and, for a picture, its JPEG. Waits for something newer
     /// than `after`, or a moment if there is nothing.
@@ -169,6 +176,7 @@ impl Share {
         let mut state = self.running()?;
         self.let_go(&mut state);
         state.source = source;
+        state.shown.extend(source.display());
         state.area = area;
         state.changes += 1;
         state.version += 1;

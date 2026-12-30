@@ -62,6 +62,14 @@ pub(crate) enum Source {
     Window { id: u32, pid: u32 },
     Display { id: u32 },
 }
+impl Source {
+    pub fn display(self) -> Option<u32> {
+        match self {
+            Self::Display { id } => Some(id),
+            Self::Window { .. } => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Monitor {

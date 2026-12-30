@@ -105,6 +105,21 @@ fn nothing_begins_without_a_click_in_the_window() {
 }
 
 #[test]
+fn a_monitor_already_shown_comes_back_with_lume_behind() {
+    let (_, engine, _) = controlled();
+    let refused = Err("Local approval required".into());
+    assert_eq!(engine.switch_display(false, SESSION, RIGHT), refused);
+    engine.switch_display(true, SESSION, RIGHT).unwrap();
+    // Whoever controls has clicked on another window since then.
+    for display in [LEFT, RIGHT] {
+        assert_eq!(engine.switch_display(false, SESSION, display), Ok(()));
+    }
+    // What was shown in one share says nothing about the next.
+    engine.begin_display_share(true, SESSION, LEFT).unwrap();
+    assert_eq!(engine.switch_display(false, SESSION, RIGHT), refused);
+}
+
+#[test]
 fn lists_what_can_be_shared_with_names_people_understand() {
     let (_, engine) = computer();
     let displays = engine.share_displays().unwrap();

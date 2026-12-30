@@ -173,10 +173,13 @@ impl Engine {
         self.share(session)?.frame(after)
     }
 
-    /// The person answers in Lume's window to whoever asked for another monitor.
+    /// Another monitor takes an answer in Lume's window. Going back to one already shown does not, and
+    /// Lume is seldom in front by then: whoever controls has clicked on something else.
     pub fn switch_display(&self, focused: bool, session: &str, display: u32) -> Result<(), String> {
-        approve(focused, session)?;
-        let share = self.share(session)?;
+        let share = self.share(session);
+        let shown = share.as_ref().is_ok_and(|s| s.has_shown(display));
+        approve(focused || shown, session)?;
+        let share = share?;
         if matches!(share.source(), Source::Window { .. }) {
             return Err("Only a window is being shared".into());
         }
