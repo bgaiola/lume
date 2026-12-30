@@ -94,7 +94,7 @@ The one that holds a session starts the servers, so it also needs what `scripts/
 
 ### In GitHub
 
-`desktop-check` does all of that on Ubuntu 24.04, Windows Server 2025 and macOS 15, 26 and 27 when something here changes. On the Macs it also signs the image, with a certificate that only that computer knows. It keeps what the screen showed for three days, and writes in its log how fast each system goes. Started by hand, it also leaves the installers, without a signature.
+`desktop-check` does all of that on Ubuntu 24.04, Windows Server 2022 and 2025 and macOS 15, 26 and 27 when something here changes. On Linux and Windows it installs it over the version that is published. On the Macs it also signs the image, with a certificate that only that computer knows. It keeps what the screen showed for three days, and writes in its log how fast each system goes. Started by hand, it also leaves the installers, without a signature.
 
 ## What has been run, and where
 

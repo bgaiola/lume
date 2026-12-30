@@ -34,7 +34,8 @@ jobs:
       matrix:
         include:
           - { system: linux, runner: ubuntu-24.04, packages: --workspace }
-          - { system: windows, runner: windows-latest, packages: -p lume-engine }
+          - { system: windows 2022, runner: windows-2022, packages: -p lume-engine }
+          - { system: windows 2025, runner: windows-2025, packages: -p lume-engine }
           - { system: macos 15, runner: macos-15, packages: -p lume-engine }
           - { system: macos 26, runner: macos-26, packages: -p lume-engine }
           - { system: macos 27, runner: xcode-27, packages: -p lume-engine }
@@ -98,7 +99,8 @@ jobs:
       matrix:
         include:
           - { system: linux, runner: ubuntu-24.04 }
-          - { system: windows, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { system: windows 2022, runner: windows-2022, target: x86_64-pc-windows-msvc }
+          - { system: windows 2025, runner: windows-2025, target: x86_64-pc-windows-msvc }
           - { system: macos 15, runner: macos-15, target: aarch64-apple-darwin }
           - { system: macos 26, runner: macos-26, target: aarch64-apple-darwin }
           - { system: macos 27, runner: xcode-27, target: aarch64-apple-darwin }
@@ -139,7 +141,15 @@ jobs:
       - name: Install it
         if: runner.os == 'Windows'
         shell: pwsh
+        env: &published
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # Over the one that is published, as whoever has it would do.
+          gh release download --pattern 'Lume_*_x64_es-ES.msi' --dir before
+          $done = Start-Process msiexec -Wait -PassThru -ArgumentList '/i', (Get-Item before/*.msi).FullName, '/qn'
+          if ($done.ExitCode) { exit $done.ExitCode }
+          # As in the computers that do not have what shows the page. Lume brings it.
+          apps/desktop/test/without-webview2.ps1
           $package = Get-Item apps/desktop/src-tauri/target/release/bundle/msi/Lume_*_x64_es-ES.msi
           # What the person sees, for whoever looks at the pictures of this run.
           $shown = Start-Process msiexec -PassThru -ArgumentList '/i', $package.FullName
@@ -151,6 +161,9 @@ jobs:
           if ($done.ExitCode) { Get-Content $log -Tail 60; exit $done.ExitCode }
           Get-ChildItem "$env:ProgramFiles\Lume"
           Get-ItemProperty HKLM:\Software\Classes\lume\shell\open\command
+          $listed = Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -EQ Lume
+          $listed | Format-List DisplayVersion, Publisher
+          if (@($listed).Count -ne 1) { exit 1 }
           "LUME_APPLICATION=$env:ProgramFiles\Lume\lume-desktop.exe" >> $env:GITHUB_ENV
           # The first time, the browser would show how to set it up before any page.
           $rules = New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge
@@ -181,8 +194,12 @@ jobs:
           echo 'LUME_APPLICATION=/Applications/Lume.app/Contents/MacOS/lume-desktop' >> "$GITHUB_ENV"
       - name: Install it
         if: runner.os == 'Linux'
+        env: *published
         run: |
           sudo apt-get update
+          # Over the one that is published, as whoever has it would do.
+          gh release download --pattern 'Lume_*_amd64.deb' --dir before
+          sudo apt-get install --yes ./before/*.deb
           sudo apt-get install --yes \
             imagemagick mousepad openbox wmctrl x11-xserver-utils xdotool xserver-xorg-video-dummy xterm \
             ./apps/desktop/src-tauri/target/release/bundle/deb/Lume_*_amd64.deb

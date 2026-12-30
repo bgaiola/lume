@@ -623,7 +623,9 @@ fn stopping_lets_go_at_once() {
         let technician = computer.control();
         computer.board.received();
         technician.does(computer.down(40, 40, &[Modifier::Control]));
-        assert!(is_down(VK_LBUTTON) && is_down(VK_CONTROL));
+        until("what is held", || {
+            is_down(VK_LBUTTON) && is_down(VK_CONTROL)
+        });
         way(&computer);
         assert!(!is_down(VK_LBUTTON) && !is_down(VK_CONTROL));
         assert_eq!(computer.board.received()[0], "Control+down");
