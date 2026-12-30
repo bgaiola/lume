@@ -5,6 +5,8 @@
   <dict>
     <key>NSMicrophoneUsageDescription</key>
     <string>Lume usa el micrófono para que puedas hablar con el técnico que te atiende. Solo se enciende cuando tú lo activas.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Lume guarda ahí los archivos que recibes del técnico que te atiende.</string>
     <!-- Both computers talk to each other without anybody in between when they can. -->
     <key>NSLocalNetworkUsageDescription</key>
     <string>Lume conecta directamente con el técnico que te atiende cuando está en la misma red que tú.</string>
