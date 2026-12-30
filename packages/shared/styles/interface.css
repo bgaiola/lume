@@ -48,6 +48,12 @@
   summary {
     touch-action: manipulation;
   }
+  /* A finger that stays on it presses, instead of choosing its words. */
+  button,
+  summary {
+    -webkit-user-select: none;
+    user-select: none;
+  }
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

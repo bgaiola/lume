@@ -448,7 +448,7 @@
   grid-area: row;
   display: flex;
   min-width: 0;
-  overflow-x: auto;
+  overflow: auto hidden;
   border-top: 1px solid hsl(var(--border));
   background: hsl(var(--card));
   scrollbar-width: thin;
@@ -790,7 +790,7 @@ kbd {
   }
   .room-row {
     display: grid;
-    overflow-x: visible;
+    overflow: visible;
   }
   .room-tools {
     overflow-x: auto;
