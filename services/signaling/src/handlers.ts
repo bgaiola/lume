@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 
 import {
   iceCandidateMessageSchema,
@@ -45,6 +46,20 @@ export interface PresenceTimings {
  */
 const allowance = { messages: 400, bytes: 256 * 1024 };
 const windowMs = 10_000;
+
+/** What a browser closes a connection with when its page is not there any more. */
+const goingAway = 1001;
+
+/** Tells the code with which a connection closes, before anybody hears that it has. */
+function onClosing({ conn }: SignalingSocket, hear: (code: number) => void): void {
+  const listen = (transport: object): void => {
+    if ('socket' in transport && transport.socket instanceof EventEmitter) {
+      transport.socket.prependOnceListener('close', hear);
+    }
+  };
+  listen(conn.transport);
+  conn.once('upgrade', listen);
+}
 
 /**
  * Who is present, who is told about it, and what may be relayed to whom.
@@ -118,7 +133,11 @@ export class SessionPresence {
       this.sayLeft(seat, unheard.who, unheard.reason);
     }
     this.relay(socket, room, seat);
-    socket.on('disconnect', (reason) => this.dropped(room, seat, socket.id, reason));
+    let pageGone = false;
+    onClosing(socket, (code) => (pageGone = code === goingAway));
+    socket.on('disconnect', (reason) =>
+      this.dropped(room, seat, socket.id, pageGone ? 'page gone' : reason),
+    );
   }
 
   /**
@@ -230,10 +249,12 @@ export class SessionPresence {
       return;
     }
     this.log.info({ sessionId: room.sessionId, role: seat.role, reason }, 'connection dropped');
-    // Closing the socket in good order is how the SDK says goodbye. A page that
-    // is reloaded, a lid that closes or a cable never get to say it. An
-    // application from before resuming existed has given up either way.
-    if (reason === 'client namespace disconnect' || !seat.instance) {
+    // Closing the socket in good order is how the SDK says goodbye. When the
+    // page has no time for it, as when the whole browser closes, the browser
+    // still says that it is gone. A lid that closes or a cable never say
+    // anything. An application from before resuming existed has given up either
+    // way.
+    if (['client namespace disconnect', 'page gone'].includes(reason) || !seat.instance) {
       this.leave(room, seat, 'left');
       return;
     }

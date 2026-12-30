@@ -410,6 +410,19 @@ test('the customer can leave, come back and reload without asking for another co
   await s.close();
 });
 
+test('whoever closes the whole browser is gone at once', async () => {
+  const theirs = await launch();
+  const s = await meet({ name: 'Ana Prieto', elsewhere: theirs });
+  // Stopped like this, its page has no time to say goodbye.
+  await theirs.close();
+  await s.panel
+    .getByText(/ha salido|Esperando/)
+    .first()
+    .waitFor();
+  assert.deepEqual(s.panel.problems, []);
+  await s.panel.context().close();
+});
+
 test('after turning the computer off and on, the session is one click away', async () => {
   const s = await meet({ desktop: true, name: 'Ana Prieto' });
   // The application opens again by itself, without the link that brought them.

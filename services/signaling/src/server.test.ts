@@ -123,6 +123,11 @@ const connected = ({ socket }: Person): Promise<void> =>
 const cut = (person: Person): void => {
   person.socket.io.engine.close();
 };
+/** What a browser does by itself with the connections of a page that is not there any more. */
+const goAway = ({ socket }: Person): void => {
+  const { transport } = socket.io.engine;
+  (transport as unknown as { ws: { close: (code: number) => void } }).ws.close(1001);
+};
 const tell = (id: string, what: string, body: unknown, key = webhookSecret) =>
   fetch(`${url}/internal/sessions/${id}/${what}`, {
     method: 'POST',
@@ -203,6 +208,18 @@ it('tells at once when somebody leaves on purpose', async () => {
   customer.socket.disconnect();
   expect(await technician.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({ reason: 'left' });
   expect(Date.now() - started).toBeLessThan(graceMs);
+});
+
+it('tells at once when a page goes away without the time to say it', async () => {
+  const technician = join('host');
+  const customer = join('client', { reconnection: false });
+  await technician.next(SIGNALING_EVENTS.peerJoined);
+  await connected(customer);
+  const started = Date.now();
+  goAway(customer);
+  expect(await technician.next(SIGNALING_EVENTS.peerLeft)).toMatchObject({ reason: 'left' });
+  expect(Date.now() - started).toBeLessThan(graceMs);
+  expect(technician.heard.map((h) => h.event)).not.toContain(SIGNALING_EVENTS.peerAway);
 });
 
 it('waits for whoever left last to come back, because reloading a page looks like leaving', async () => {
