@@ -41,6 +41,7 @@ addEventListener('securitypolicyviolation', ({ violatedDirective, blockedURI }) 
 const facts = async () => ({
   address: location.href,
   size: [innerWidth, innerHeight],
+  screen: { width: screen.width, bottom: (screen.availTop ?? 0) + screen.availHeight },
   secure: isSecureContext,
   languages: [...navigator.languages],
   agent: navigator.userAgent,
@@ -148,7 +149,6 @@ async function check(found) {
   }
   step('has been small');
   found.sizes = sizes;
-  found.screen = { width: screen.width, bottom: (screen.availTop ?? 0) + screen.availHeight };
   const other = found.displays.find(({ id }) => id !== display.id);
   if (other) {
     await lume.setCompactWindow(true);
@@ -269,16 +269,25 @@ async function handOver(found) {
   found.opened = await opened();
 }
 
+/** Leaves everything on, for whoever wants to see how it ends. */
+async function leaveOn() {
+  const { share } = await shareMonitor();
+  await inFront();
+  await share.allowControl(somebody);
+  await lume.setCompactWindow(true);
+  return share;
+}
+
 /** What each code means. The rest only want to know what this window is. */
 const tasks = {
   CHECK: check,
   HANDS: handOver,
-  /** Leaves everything on, for whoever wants to see how it ends. */
-  async SHARE() {
-    const { share } = await shareMonitor();
-    await inFront();
-    await share.allowControl(somebody);
-    await lume.setCompactWindow(true);
+  SHARE: leaveOn,
+  /** And then the technician clicks on the desktop, which on a Mac sends every other window away. */
+  async DESKS() {
+    const share = await leaveOn();
+    await share.input(somebody, { kind: 'click', x: 0, y: 1, button: 'left' });
+    await wait(1_000);
   },
   async RUNAS() {
     await inFront();

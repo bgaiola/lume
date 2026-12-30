@@ -64,6 +64,7 @@ const system = {
     language: () => 'pt-BR',
     visit: (link) => follow(link),
     find: () => run('pgrep', ['-x', 'lume-desktop']),
+    place: ({ pid }) => run('swift', [beside('place.swift'), pid]),
     close: ({ pid }) => run('swift', [beside('close.swift'), pid]),
     photograph: (file) => run('screencapture', ['-x', file]),
     stopPage: () => run('pkill', ['-KILL', '-f', 'com.apple.WebKit.WebContent']),
@@ -254,8 +255,15 @@ test('does what the page of the customer needs, and nothing else', async () => {
 });
 
 test('when its page stops, another one starts from the beginning', async () => {
-  await follow('lume://SHARE');
-  const { size } = await heard('SHARE');
+  await follow('lume://DESKS');
+  const { size, screen } = await heard('DESKS');
+  if (system.place) {
+    const { stdout } = await system.place(window);
+    const [x, y, width, height] = stdout.split(' ').map(Number);
+    const right = screen.width - x - width;
+    const stays = right >= 0 && right < 40 && y >= 0 && y + height <= screen.bottom;
+    assert.ok(stays, `the small window is not in its corner any more, but in ${stdout}`);
+  }
   await system.stopPage();
   const next = await heard('FACTS');
   assert.equal(next.how, 'start');
