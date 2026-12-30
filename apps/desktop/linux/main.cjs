@@ -1,7 +1,7 @@
 // The customer application for Linux. The page is local and complete, so nothing that arrives from the
 // network can bring code. Everything that touches the computer is in the helper.
 const { app, BrowserWindow, ipcMain, net, protocol, screen, session, shell } = require('electron');
-const { join, resolve, sep } = require('node:path');
+const { dirname, join, resolve, sep } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Helper } = require('./helper.cjs');
 const { isStart, policy, start } = require('./page.cjs');
@@ -141,7 +141,10 @@ function openWindow(code) {
       await shell.openExternal(url);
     },
     file_reveal: async ({ token }) => {
-      shell.showItemInFolder(await helper.own({ command: 'file_path', token }));
+      const file = await helper.own({ command: 'file_path', token });
+      // Without a desktop environment, Electron would open the folder above.
+      if (process.env.XDG_CURRENT_DESKTOP) shell.showItemInFolder(file);
+      else if (await shell.openPath(dirname(file))) throw new Error('Folder unavailable');
     },
   };
   ipcMain.handle('lume:assistance', (event, command, given) => {
