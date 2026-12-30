@@ -458,6 +458,25 @@ fn a_real_window_is_seen_and_controlled() {
     }
 }
 
+#[test]
+fn the_wheel_arrives_with_what_is_held() {
+    let computer = Computer::start(NOBODY);
+    computer.share_monitor("Monitor 1");
+    let technician = computer.control();
+    let arrived = || {
+        let notes = notes();
+        let turn = notes.written.iter().find(|what| what.ends_with("wheel 1"));
+        turn.cloned()
+    };
+    for _ in 0..100 {
+        notes().written.clear();
+        technician.does(computer.wheel(0, 3, &[]));
+        technician.does(computer.wheel(0, -1, &[Modifier::Control]));
+        until("the wheel", || arrived().is_some());
+        assert_eq!(arrived().unwrap(), "Control+wheel 1");
+    }
+}
+
 struct LeftHanded;
 impl LeftHanded {
     fn new() -> Self {

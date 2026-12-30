@@ -37,6 +37,9 @@ use windows::Win32::{
 /// Letters sent at once. Between one group and the next there is time to stop.
 const GROUP: usize = 24;
 const BREATH: Duration = Duration::from_millis(4);
+/// What a turn of the wheel takes to arrive. In Windows 10 it goes by a way of its own, and the keys that were
+/// let go of behind it could arrive before.
+const TURN: Duration = Duration::from_millis(4);
 
 const ELEVATED: &str = "Elevated window";
 
@@ -101,7 +104,12 @@ impl Hands {
         let point = goal.pointer.map(|(point, _)| point);
         permit.post(goal, key.map(|key| key.stroke), |steps| {
             if !deaf {
+                let (steps, letting_go) = steps.split_at(up_to_the_wheel(steps));
                 send(&inputs(steps, point, key))?;
+                if !letting_go.is_empty() {
+                    thread::sleep(TURN);
+                    send(&inputs(letting_go, point, key))?;
+                }
             }
             // What could not be let go of now is let go of as soon as it can be.
             if action.lets_go() && (deaf || !are_up(&touched(steps, false))) {
@@ -249,6 +257,15 @@ fn are_up(held: &Held) -> bool {
         }
         keys.iter().all(up)
     })
+}
+
+/// How many steps there are until the wheel turns, or all of them.
+fn up_to_the_wheel(steps: &[Step]) -> usize {
+    let wheel = |step: &Step| matches!(step, Step::Wheel(..));
+    steps
+        .iter()
+        .position(wheel)
+        .map_or(steps.len(), |at| at + 1)
 }
 
 fn inputs(steps: &[Step], point: Option<(i32, i32)>, key: Option<Found>) -> Vec<INPUT> {
