@@ -3,6 +3,8 @@ use super::screen::{self, RealPixels, Screens};
 use crate::desktop::{Capture, Lost, Pixels, Rect, Sight, Source};
 use std::{
     slice,
+    sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender},
+    thread,
     time::{Duration, Instant},
 };
 use windows::{
@@ -32,12 +34,14 @@ use windows::{
             },
         },
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
-        UI::WindowsAndMessaging::{GetCursorPos, IsHungAppWindow, PW_RENDERFULLCONTENT},
+        UI::WindowsAndMessaging::{GetCursorPos, PW_RENDERFULLCONTENT},
     },
 };
 
 /// Before asking again for what this computer did not have.
 const RETRY: Duration = Duration::from_secs(5);
+/// How long a window is waited for. Meanwhile not even the pointer moves.
+const PATIENCE: Duration = Duration::from_millis(250);
 
 pub(super) struct Eye {
     source: Source,
@@ -47,6 +51,7 @@ pub(super) struct Eye {
     /// When it can be asked for again.
     retry: Instant,
     canvas: Option<Canvas>,
+    printer: Option<Printer>,
     _pixels: RealPixels,
 }
 
@@ -63,6 +68,7 @@ impl Eye {
             duplicate: None,
             retry: Instant::now(),
             canvas: None,
+            printer: None,
             _pixels: RealPixels::here(),
         }
     }
@@ -85,18 +91,9 @@ impl Eye {
         }
     }
 
-    fn canvas(&mut self, (width, height): (u32, u32)) -> Result<&Canvas, Lost> {
-        let fits = |canvas: &Canvas| canvas.size == (width as usize, height as usize);
-        if !self.canvas.as_ref().is_some_and(fits) {
-            self.canvas = None;
-            self.canvas = Canvas::new(width as i32, height as i32);
-        }
-        self.canvas.as_ref().ok_or_else(|| trouble(()))
-    }
-
     fn copy_monitor(&mut self, receive: &mut dyn FnMut(Pixels)) -> Result<(), Lost> {
         let Rect { x, y, .. } = self.bounds;
-        let canvas = self.canvas(self.bounds.size())?;
+        let canvas = Canvas::with(&mut self.canvas, self.bounds.size())?;
         let (width, height) = (canvas.size.0 as i32, canvas.size.1 as i32);
         // SAFETY: both contexts are alive, and the one of the screen is given back.
         unsafe {
@@ -119,28 +116,29 @@ impl Eye {
         Ok(())
     }
 
-    /// The window draws itself apart, so nothing that covers it is ever captured.
-    fn print(&mut self, window: HWND, receive: &mut dyn FnMut(Pixels)) -> Result<(), Lost> {
-        // SAFETY: only a question.
-        if unsafe { IsHungAppWindow(window) }.as_bool() {
-            // It would not answer. What was seen of it is still what there is.
+    fn print(&mut self, window: u32, receive: &mut dyn FnMut(Pixels)) -> Result<(), Lost> {
+        let printer = self.printer.get_or_insert_with(Printer::start);
+        let Some(print) = printer.print(window) else {
+            // What was seen of it is still what there is.
             return Ok(());
-        }
-        let (all, seen) = screen::frame(window).ok_or("Window closed")?;
+        };
+        let Print { seen, data } = print?;
         if seen != self.bounds {
             return Err("The window is moving".into());
         }
-        let canvas = self.canvas(all.size())?;
-        // The first one also gets what the graphics card draws.
-        let ways = [PW_RENDERFULLCONTENT, 0].map(PRINT_WINDOW_FLAGS);
-        // SAFETY: draws in the memory of the context, which is alive.
-        let print = |way| unsafe { PrintWindow(window, canvas.context, way) }.as_bool();
-        if !ways.into_iter().any(print) {
-            return Err(trouble(()));
-        }
-        let corner = ((seen.x - all.x) as usize, (seen.y - all.y) as usize);
-        canvas.show(corner, (seen.width as usize, seen.height as usize), receive);
+        let (width, height) = (seen.width as usize, seen.height as usize);
+        receive(Pixels {
+            width,
+            height,
+            stride: width * 4,
+            data: &data,
+        });
         Ok(())
+    }
+
+    /// Whether a window has been asked for its picture and has not answered yet.
+    fn is_waiting(&self) -> bool {
+        self.printer.as_ref().is_some_and(|printer| printer.waiting)
     }
 }
 
@@ -182,7 +180,7 @@ impl Capture for Eye {
 
     fn changed(&mut self) -> bool {
         match self.duplicate.as_mut().map(Duplicate::listen) {
-            Some(Ok(painted)) => painted,
+            Some(Ok(painted)) => painted || self.is_waiting(),
             Some(Err(_)) => {
                 // Normal after a change of resolution or the secure screen. Another one can be had at once.
                 self.duplicate = None;
@@ -194,15 +192,17 @@ impl Capture for Eye {
     }
 
     fn grab(&mut self, receive: &mut dyn FnMut(Pixels)) -> Result<(), Lost> {
+        // What a window was asked for earlier can be from before the last thing it painted.
+        let late = self.is_waiting();
         if let Some(duplicate) = &mut self.duplicate {
-            duplicate.painted = false;
+            duplicate.painted &= late;
             if duplicate.show(self.bounds.size(), receive).is_ok() {
                 return Ok(());
             }
         }
         match self.source {
             Source::Display { .. } => self.copy_monitor(receive),
-            Source::Window { id, .. } => self.print(screen::window(id), receive),
+            Source::Window { id, .. } => self.print(id, receive),
         }
     }
 }
@@ -343,7 +343,78 @@ impl Duplicate {
     }
 }
 
-/// Memory where the system draws, four bytes for each point.
+/// Asks a window to draw itself. A program that is busy does not answer until it finishes, and the question
+/// cannot be taken back, so what waits is a thread apart.
+struct Printer {
+    orders: Sender<u32>,
+    prints: Receiver<Result<Print, Lost>>,
+    /// It was asked for one that has not come yet.
+    waiting: bool,
+}
+/// What was seen of a window, and where.
+struct Print {
+    seen: Rect,
+    data: Vec<u8>,
+}
+impl Printer {
+    fn start() -> Self {
+        let (orders, ordered) = channel();
+        let (finished, prints) = channel();
+        thread::spawn(move || {
+            let _pixels = RealPixels::here();
+            let mut canvas = None;
+            // Until nobody can ask for more.
+            for window in ordered {
+                let print = Print::of(screen::window(window), &mut canvas);
+                let _ = finished.send(print);
+            }
+        });
+        Self {
+            orders,
+            prints,
+            waiting: false,
+        }
+    }
+    /// Nothing while the window does not answer. It is only asked again when it does.
+    fn print(&mut self, window: u32) -> Option<Result<Print, Lost>> {
+        let mut patience = Duration::ZERO;
+        if !self.waiting {
+            patience = PATIENCE;
+            // If nobody is there to do it, neither will anything come.
+            let _ = self.orders.send(window);
+        }
+        let print = match self.prints.recv_timeout(patience) {
+            Err(RecvTimeoutError::Timeout) => None,
+            finished => Some(finished.unwrap_or_else(|gone| Err(trouble(gone)))),
+        };
+        self.waiting = print.is_none();
+        print
+    }
+}
+impl Print {
+    /// The window draws itself apart, so nothing that covers it is ever captured.
+    fn of(window: HWND, canvas: &mut Option<Canvas>) -> Result<Self, Lost> {
+        let (all, seen) = screen::frame(window).ok_or("Window closed")?;
+        let canvas = Canvas::with(canvas, all.size())?;
+        // The first one also gets what the graphics card draws.
+        let ways = [PW_RENDERFULLCONTENT, 0].map(PRINT_WINDOW_FLAGS);
+        // SAFETY: draws in the memory of the context, which is alive.
+        let print = |way| unsafe { PrintWindow(window, canvas.context, way) }.as_bool();
+        if !ways.into_iter().any(print) {
+            return Err(trouble(()));
+        }
+        let corner = ((seen.x - all.x) as usize, (seen.y - all.y) as usize);
+        let size = (seen.width as usize, seen.height as usize);
+        let mut data = Vec::with_capacity(size.0 * size.1 * 4);
+        canvas.show(corner, size, &mut |pixels| {
+            let rows = pixels.data.chunks(pixels.stride).take(pixels.height);
+            rows.for_each(|row| data.extend_from_slice(&row[..pixels.width * 4]));
+        });
+        Ok(Self { seen, data })
+    }
+}
+
+/// Memory where the system draws, four bytes for each point. It belongs to the thread that made it.
 struct Canvas {
     context: HDC,
     bitmap: HBITMAP,
@@ -352,6 +423,15 @@ struct Canvas {
     size: (usize, usize),
 }
 impl Canvas {
+    /// The one there was, if it has that size.
+    fn with(canvas: &mut Option<Self>, (width, height): (u32, u32)) -> Result<&Self, Lost> {
+        let size = (width as usize, height as usize);
+        if canvas.as_ref().is_none_or(|canvas| canvas.size != size) {
+            *canvas = None;
+            *canvas = Self::new(width as i32, height as i32);
+        }
+        canvas.as_ref().ok_or_else(|| trouble(()))
+    }
     fn new(width: i32, height: i32) -> Option<Self> {
         let about = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {

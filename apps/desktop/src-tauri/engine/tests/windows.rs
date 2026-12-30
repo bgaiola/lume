@@ -55,6 +55,7 @@ use windows::{
 const RED: u32 = 0xC8_1E_1E;
 const TITLE: &str = "Pedido 1024";
 const OPEN_MENU: u32 = WM_APP;
+const BE_BUSY: u32 = WM_APP + 1;
 /// Belongs to no program: the window of the test is then of somebody else.
 const NOBODY: u32 = 1;
 
@@ -143,6 +144,7 @@ unsafe extern "system" fn board(window: HWND, what: u32, w: WPARAM, l: LPARAM) -
                 let _ = DestroyMenu(menu);
             }
         }
+        (BE_BUSY, _) => thread::sleep(Duration::from_millis(w.0 as u64)),
         // How Wine asks for a picture of a window.
         (WM_PRINTCLIENT, _) => paint(HDC(w.0 as *mut c_void)),
         // SAFETY: ends the loop of this thread.
@@ -747,6 +749,48 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
         let answer = computer.engine.share_frame(SESSION, 0);
         answer.is_err_and(|why| why.starts_with("Session ended"))
     });
+}
+
+/// A program that opens something heavy neither paints nor listens for a while. It is seen as it was, like
+/// the person in front sees it, and what is around goes on.
+#[test]
+fn a_busy_window_is_only_still() {
+    let computer = Computer::start(NOBODY);
+    let board = &computer.board;
+    let shared = board.window().0 as usize as u32;
+    computer.engine.begin_share(true, SESSION, shared).unwrap();
+    let technician = computer.control();
+    let area = computer.engine.shared_area().unwrap();
+    let in_the_box = board.place(200, -60);
+    technician.does(click(area, in_the_box));
+    technician.types("a");
+    board.writes("a");
+    let seen = computer.calm();
+
+    let began = Instant::now();
+    // SAFETY: to a window of this program.
+    unsafe { PostMessageW(Some(board.window()), BE_BUSY, WPARAM(4_500), LPARAM(0)) }.unwrap();
+    technician.types("b");
+    let aside = (300, 200);
+    technician.does(go(area, (area.x + aside.0, area.y + aside.1)));
+    let mut last = computer.frame(seen);
+    while began.elapsed() < Duration::from_secs(4) {
+        let answer = computer.engine.share_frame(SESSION, last.version);
+        last = Frame::read(&answer.expect("it goes on"));
+    }
+    let pointer = (
+        area.width as f32 * last.pointer.0,
+        area.height as f32 * last.pointer.1,
+    );
+    let near = |a: f32, b: i32| (a - b as f32).abs() < 2.0;
+    assert!(
+        near(pointer.0, aside.0) && near(pointer.1, aside.1),
+        "{pointer:?}"
+    );
+
+    // What was written meanwhile arrives when it listens again, and is seen.
+    board.writes("ab");
+    computer.picture(last.version);
 }
 
 /// Leaves a window in front wherever it is told, also where nobody sees it.
