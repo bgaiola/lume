@@ -40,7 +40,7 @@ addEventListener('securitypolicyviolation', ({ violatedDirective, blockedURI }) 
 /** What this window is, before asking anything of it. */
 const facts = async () => ({
   address: location.href,
-  size: [outerWidth, outerHeight],
+  size: [innerWidth, innerHeight],
   secure: isSecureContext,
   languages: [...navigator.languages],
   agent: navigator.userAgent,
@@ -56,11 +56,16 @@ async function connect(stream, video) {
     video.srcObject = new MediaStream([track]);
     video.play().catch(() => undefined);
   };
-  stream.getTracks().forEach((track) => here.addTrack(track, stream));
+  const [track] = stream.getTracks();
+  const sender = here.addTrack(track, stream);
   await here.setLocalDescription();
   await there.setRemoteDescription(here.localDescription);
   await there.setLocalDescription();
   await here.setRemoteDescription(there.localDescription);
+  // With what the page of the customer asks for: that it can be read.
+  const parameters = sender.getParameters();
+  parameters.degradationPreference = 'maintain-resolution';
+  await sender.setParameters(parameters);
   return () => [here, there].forEach((peer) => peer.close());
 }
 async function through(stream, { width, height }) {
@@ -103,7 +108,13 @@ function look(video) {
   };
 }
 
-const place = () => ({ x: screenX, y: screenY, width: outerWidth, height: outerHeight });
+/** A Mac does not tell the page where its window is. */
+const place = () => ({
+  x: outerWidth ? screenX : undefined,
+  y: outerWidth ? screenY : undefined,
+  width: innerWidth,
+  height: innerHeight,
+});
 
 /** The click of the person brings the window to the front, and here nobody presses. */
 const inFront = () => until('the window is in front', () => document.hasFocus());
@@ -123,7 +134,10 @@ async function check(found) {
   found.windows = await lume.shareWindows();
   const { video, close } = await through(share.stream, display);
   step('has connected');
+  const { width } = share.stream.getVideoTracks()[0].getSettings();
+  await until('all the detail', () => video.videoWidth === width).catch(() => undefined);
   await wait(1_000);
+  step('has been seen');
   found.received = look(video);
 
   const sizes = [place()];
@@ -134,7 +148,7 @@ async function check(found) {
   }
   step('has been small');
   found.sizes = sizes;
-  found.screen = { width: screen.width, height: screen.height };
+  found.screen = { width: screen.width, bottom: (screen.availTop ?? 0) + screen.availHeight };
   const other = found.displays.find(({ id }) => id !== display.id);
   if (other) {
     await lume.setCompactWindow(true);
@@ -159,8 +173,8 @@ async function check(found) {
   await inFront();
   await share.allowControl(somebody);
   step('can be controlled');
-  const x = (screenX + outerWidth / 2) / screen.width;
-  const y = (screenY + outerHeight / 2) / screen.height;
+  // Wherever it opens, it is so large that it is always in the middle of the screen.
+  const [x, y] = [0.5, 0.5];
   found.control = [];
   for (const event of [
     { kind: 'move', x, y },

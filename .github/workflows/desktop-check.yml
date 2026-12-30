@@ -149,6 +149,9 @@ jobs:
           Get-ChildItem "$env:ProgramFiles\Lume"
           Get-ItemProperty HKLM:\Software\Classes\lume\shell\open\command
           "LUME_APPLICATION=$env:ProgramFiles\Lume\lume-desktop.exe" >> $env:GITHUB_ENV
+          # The first time, the browser would show how to set it up before any page.
+          $rules = New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge
+          New-ItemProperty $rules.PSPath HideFirstRunExperience -Value 1 -PropertyType DWord
       - name: Install it
         if: runner.os == 'macOS'
         run: |

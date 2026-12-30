@@ -221,8 +221,11 @@ test('does what the page of the customer needs, and nothing else', async () => {
   else assert.ok(found.received.own < 0.001, `${found.received.own} of the picture is this window`);
 
   const [before, small, back] = found.sizes;
+  const bottom = (before.y ?? 0) + before.height;
+  assert.ok(bottom <= found.screen.bottom, 'the bar of the system covers a part of it');
   assert.ok(Math.abs(small.width - 380) < 24 && Math.abs(small.height - 560) < 48);
-  assert.ok(found.screen.width - small.x - small.width < 40, 'it is not in the corner');
+  if (small.x)
+    assert.ok(found.screen.width - small.x - small.width < 40, 'it is not in the corner');
   assert.deepEqual(back, before);
   if (found.aside) {
     const [first, second] = found.aside;
