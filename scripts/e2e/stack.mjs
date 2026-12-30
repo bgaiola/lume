@@ -189,7 +189,7 @@ async function waitForHealth(url, child, log) {
   throw new Error(`No answer from ${url}:\n${log.join('')}`);
 }
 
-/** `secure`: every address is HTTPS, as in production. Some browsers do less without it. */
+/** `secure`: every address is HTTPS, as in production. Safari does less without it. */
 export async function startStack({ relay = false, secure = false, env: extraEnv = {} } = {}) {
   if (!process.env.LUME_E2E_REUSE_BUILD) await buildApps();
   const certificate = secure ? await ownCertificate() : undefined;

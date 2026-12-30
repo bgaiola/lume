@@ -148,7 +148,8 @@ export async function openNativeShare(source: NativeSource): Promise<NativeShare
   const session = crypto.randomUUID();
   const invoke = <T>(name: string, args = {}) => call<T>(name, { session, ...args });
   const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d', { alpha: false });
+  // In memory, because every picture is read to be sent. From any other, Safari 27 sends nothing.
+  const context = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
   if (!context || typeof canvas.captureStream !== 'function') {
     throw new Error('UNSUPPORTED');
   }

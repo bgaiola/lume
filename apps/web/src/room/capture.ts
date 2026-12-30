@@ -6,7 +6,8 @@ export async function capture(video: HTMLVideoElement): Promise<Blob | null> {
   const canvas = document.createElement('canvas');
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
-  const context = canvas.getContext('2d');
+  // In memory, because all of it is read next. From any other, Safari 27 gives nothing.
+  const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) {
     return null;
   }

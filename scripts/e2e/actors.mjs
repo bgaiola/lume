@@ -58,7 +58,8 @@ export function fakeScreen() {
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
-      const ctx = canvas.getContext('2d');
+      // In memory: from any other, the real Safari hands over no pictures.
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       window.testShares = (window.testShares ?? 0) + 1;
       const hue = window.testShares === 1 ? '#164b45' : '#5a2a68';
       const draw = () => {
