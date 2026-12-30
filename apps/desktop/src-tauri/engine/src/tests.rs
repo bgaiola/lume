@@ -194,14 +194,14 @@ fn a_system_that_cannot_tell_is_not_asked_all_the_time() {
     fake.world.lock().unwrap().unsure = true;
     engine.begin_display_share(true, SESSION, LEFT).unwrap();
     let first = until(&engine, 1, 0).number;
-    thread::sleep(Duration::from_millis(800));
-    fake.world.lock().unwrap().grabs = 0;
-    let began = Instant::now();
+    let grabs = || fake.world.lock().unwrap().grabs;
+    // A computer that is busy takes longer to be sure, and sleeps for longer.
+    soon("enough equal pictures", || grabs() > 20);
+    let (began, before) = (Instant::now(), grabs());
     thread::sleep(Duration::from_millis(1_000));
-    let grabs = fake.world.lock().unwrap().grabs;
-    // A computer that is busy sleeps for longer.
+    let after = grabs() - before;
     let most = began.elapsed().as_millis() as usize / 120 + 1;
-    assert!((3..=most).contains(&grabs), "{grabs}, {most}");
+    assert!((3..=most).contains(&after), "{after}, {most}");
     let changed = Instant::now();
     fake.world.lock().unwrap().colour = 90;
     until(&engine, 1, first);
