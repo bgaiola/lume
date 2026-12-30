@@ -29,6 +29,8 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const beside = (file) => fileURLToPath(new URL(file, import.meta.url));
+const script = (file, ...options) =>
+  run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside(file), ...options]);
 const program = env.LUME_APPLICATION;
 const downloads = join(homedir(), 'Downloads');
 const settings = beside('../src-tauri/Cargo.toml');
@@ -46,9 +48,9 @@ const system = {
     visit: (link) => run('powershell', ['Start-Process', link]),
     // With a link, Windows opens it by its short name: LUME-D~1.EXE.
     find: () => run('powershell', ["(Get-Process | Where-Object Name -Match '^lume-d').Id"]),
+    press: ({ pid }) => script('press.ps1', pid),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
-    photograph: (file) =>
-      run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside('photograph.ps1'), file]),
+    photograph: (file) => script('photograph.ps1', file),
     stopPage: () =>
       run('powershell', [
         '-Command',
@@ -178,11 +180,14 @@ async function closeThatOne() {
   }
 }
 
-/** With its page started, unless it already was. */
+/** In front, and with its page started. */
 async function ready() {
-  if (window) return;
-  await open();
-  await heard('FACTS');
+  if (!window) {
+    await open();
+    await heard('FACTS');
+  }
+  // While somebody was using something else, Windows opens it behind and leaves the rest to the person.
+  await system.press?.(window);
 }
 /** Leaves nothing open and nothing said, whatever happened. */
 async function giveUp() {
