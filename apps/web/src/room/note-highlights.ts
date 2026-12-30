@@ -26,7 +26,8 @@ export function noteHighlights(notes: string): string {
     ...new Set(
       notes
         // A stop inside `3.450` or `lumeapp.es` ends nothing.
-        .split(/(?<=[.!?])\s+|\n+/u)
+        .replace(/([.!?])\s+/gu, '$1\n')
+        .split(/\n+/u)
         .map((sentence) => sentence.trim())
         .filter(Boolean),
     ),

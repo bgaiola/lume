@@ -130,15 +130,18 @@ export function t(spanish: string, values?: Values): string {
   const text = texts[spanish] ?? spanish;
   return values
     ? text.replace(
-        /((?<!\p{L})(?:a|de) )?\{(\w+)\}/gu,
-        (whole, before: string | undefined, name: string, at: number) => {
+        // With what goes before the preposition, because Safari cannot look behind until 16.4.
+        /(?:(^|[^\p{L}])((?:a|de) ))?\{(\w+)\}/gu,
+        (whole, start = '', before = '', name: string, at: number) => {
           const value = values[name];
           if (value === undefined) {
             return whole;
           }
-          return value === someone() || value === someTechnician()
-            ? placed(before ?? '', value, !before && /(?:^|[.:] )$/.test(text.slice(0, at)))
-            : `${before ?? ''}${value}`;
+          const words =
+            value === someone() || value === someTechnician()
+              ? placed(before, value, !before && /(?:^|[.:] )$/.test(text.slice(0, at)))
+              : `${before}${value}`;
+          return `${start}${words}`;
         },
       )
     : text;

@@ -37,6 +37,21 @@ module.exports = {
       },
     ],
   },
+  overrides: [
+    {
+      // What is for a browser. See scripts/site/browsers.mjs for the oldest ones.
+      files: ['apps/{web,client-web}/src/**', 'packages/*/src/**'],
+      rules: {
+        'no-restricted-syntax': [
+          'error',
+          {
+            selector: 'Literal[regex.pattern=/\\(\\?<[=!]/]',
+            message: 'Safari cannot read an expression that looks behind until 16.4.',
+          },
+        ],
+      },
+    },
+  ],
   ignorePatterns: [
     'node_modules',
     'dist',

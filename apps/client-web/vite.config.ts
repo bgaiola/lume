@@ -3,6 +3,7 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
+import { oldestBrowsers } from '../../scripts/site/browsers.mjs';
 import { siteHtml } from '../../scripts/site/html.mjs';
 import { licenses } from '../../scripts/site/licenses.mjs';
 
@@ -64,9 +65,7 @@ export default defineConfig({
     port: 5174,
     strictPort: true,
   },
-  build: {
-    target: 'es2022',
-  },
+  build: { target: oldestBrowsers },
   optimizeDeps: {
     include: ['@lume/protocol', '@lume/shared'],
   },
