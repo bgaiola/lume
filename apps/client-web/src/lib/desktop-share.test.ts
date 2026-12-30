@@ -550,8 +550,7 @@ describe('the other native commands', () => {
   });
 
   it('announces the code of a session link until told otherwise', async () => {
-    const { hearLinks, onOpenCode } = await load();
-    hearLinks();
+    const { onOpenCode } = await load();
     const listener = vi.fn();
     const silence = onOpenCode(listener);
     const link = Object.assign(new Event('lume:open-code'), { detail: 'K7M2P' });
@@ -562,8 +561,7 @@ describe('the other native commands', () => {
   });
 
   it('keeps the link that arrived before anybody asked', async () => {
-    const { hearLinks, onOpenCode } = await load();
-    hearLinks();
+    const { onOpenCode } = await load();
     for (const detail of ['K7M2P', 'Q4R8T']) {
       page.dispatchEvent(Object.assign(new Event('lume:open-code'), { detail }));
     }

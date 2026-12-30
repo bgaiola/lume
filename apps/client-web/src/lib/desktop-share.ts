@@ -463,11 +463,8 @@ export async function openNativeFile(name: string, size: number): Promise<Native
 let receive: ((code: string) => void) | null = null;
 let unheard: string | null = null;
 
-/**
- * Session links opened while Lume was already running, with a code that the shell has checked. It
- * hands them over once the page has loaded, which is before there is anything on the screen.
- */
-export function hearLinks(): void {
+// The shell hands a link over once the page has loaded, and nothing is on the screen until later.
+if (isDesktop) {
   window.addEventListener('lume:open-code', (event) => {
     const code = String((event as CustomEvent<string>).detail);
     if (receive) {
@@ -478,7 +475,10 @@ export function hearLinks(): void {
   });
 }
 
-/** Also the last one that arrived before this. */
+/**
+ * A session link opened while Lume was already running, or the last one that nobody has heard yet.
+ * The shell has checked the code.
+ */
 export function onOpenCode(listener: (code: string) => void): () => void {
   receive = listener;
   if (unheard) {
