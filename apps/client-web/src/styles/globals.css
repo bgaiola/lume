@@ -341,29 +341,6 @@
   top: 0;
   z-index: 10;
 }
-/* The small window of the application, or a frame inside another program. */
-@media (max-height: 36rem) {
-  .page .masthead-inner {
-    min-height: 3.1rem;
-  }
-  .page .masthead .action-stop,
-  .page .masthead .action-secondary {
-    min-height: 2.5rem;
-    padding-block: 0.3rem;
-  }
-  .narrow {
-    padding-block: 1.1rem;
-  }
-  .narrow .page-title {
-    font-size: 1.6rem;
-  }
-  .visit {
-    padding-block: 0.85rem;
-  }
-  .question {
-    scroll-margin-top: 4rem;
-  }
-}
 .other-link {
   display: flex;
   flex-wrap: wrap;
@@ -464,8 +441,12 @@
   align-content: start;
   gap: 1rem;
 }
+.question,
+.trouble,
+.visit-talk {
+  scroll-margin-block: 5.25rem 1rem;
+}
 .question {
-  scroll-margin: 5.25rem 1rem;
   display: grid;
   gap: 0.75rem;
   border: 2px solid hsl(var(--foreground));
@@ -604,7 +585,7 @@
   outline: 3px solid hsl(var(--ring));
   outline-offset: 2px;
 }
-/* The small window of the application, and the frame inside other programs. */
+/* Narrow: a phone, and the small window of the application. */
 @media (max-width: 30rem) {
   .page .frame {
     width: calc(100% - 2rem);
@@ -622,6 +603,34 @@
   .visit-talk {
     height: calc(100dvh - 9rem);
     max-height: 44rem;
+  }
+}
+/* Low: that same window, and a frame inside another program. */
+@media (max-height: 36rem) {
+  .page .masthead-inner {
+    min-height: 3.1rem;
+  }
+  .page .masthead .action-stop,
+  .page .masthead .action-secondary {
+    min-height: 2.5rem;
+    padding-block: 0.3rem;
+  }
+  .narrow {
+    padding-block: 1.1rem;
+  }
+  .narrow .page-title {
+    font-size: 1.6rem;
+  }
+  .visit {
+    padding-block: 0.85rem;
+  }
+  .question,
+  .trouble,
+  .visit-talk {
+    scroll-margin-block: 4rem 0.85rem;
+  }
+  .visit-talk {
+    max-height: 20rem;
   }
 }
 @media (min-width: 48rem) {

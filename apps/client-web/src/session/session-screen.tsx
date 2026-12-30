@@ -1,7 +1,7 @@
 import { type SessionInfoResponse } from '@lume/protocol';
 import { ChatPanel, FileList, rich, t, useObservable, VoiceOutput } from '@lume/ui';
 import { Camera, FilePlus, LogOut, Mic, MicOff, Monitor, MonitorX } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 
 import { chime, unattended } from './attention';
 import { CameraView } from './camera-view';
@@ -38,6 +38,22 @@ function connectionWords({ link, presence }: CustomerState, technician: string):
   }
 }
 
+/** In a small window, what has just arrived can be out of sight. A question goes first. */
+function useInSight<Place extends HTMLElement>(
+  arrival: unknown,
+  asked: string | undefined,
+): RefObject<Place> {
+  const place = useRef<Place>(null);
+  const last = useRef(arrival);
+  useEffect(() => {
+    if (!asked && arrival !== last.current) {
+      last.current = arrival;
+      place.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [arrival, asked]);
+  return place;
+}
+
 /** The session as the customer lives it: what is seen, what is allowed, and how to stop it. */
 export function SessionScreen({
   session,
@@ -64,6 +80,7 @@ export function SessionScreen({
       chime();
     }
   }, [asked]);
+  const trouble = useInSight<HTMLDivElement>(state.trouble, asked);
 
   return (
     <Page
@@ -99,7 +116,7 @@ export function SessionScreen({
             </ul>
           )}
           {state.trouble && (
-            <div role="alert" className="trouble">
+            <div ref={trouble} role="alert" className="trouble">
               <p>{state.trouble.text}</p>
               {state.trouble.elevate && isDesktop && device.platform === 'windows' && (
                 <button
@@ -169,7 +186,7 @@ export function SessionScreen({
             </p>
           )}
         </section>
-        <Talk session={session} technician={technician} chat={chat} files={files} />
+        <Talk session={session} technician={technician} chat={chat} files={files} asked={asked} />
       </main>
       {state.voice && technicianTalks && <VoiceOutput stream={state.voice} />}
     </Page>
@@ -306,11 +323,14 @@ function Talk({
   technician,
   chat,
   files,
+  asked,
 }: {
   session: CustomerSession;
   technician: string;
   chat: CustomerSession['chat'];
   files: CustomerSession['files'];
+  /** The question about a permission that is on screen. */
+  asked: string | undefined;
 }) {
   const [tab, setTab] = useState<'chat' | 'files'>('chat');
   const { entries } = useObservable(chat);
@@ -318,21 +338,26 @@ function Talk({
   const [seen, setSeen] = useState(entries.length);
   const picker = useRef<HTMLInputElement>(null);
   const [away, setAway] = useState(unattended);
+  const [arrivals, setArrivals] = useState(0);
+  const place = useInSight<HTMLElement>(arrivals, asked);
+  const offered = transfers.find(
+    ({ state, direction }) => state === 'asking' && direction === 'in',
+  );
 
   useEffect(() => {
     const look = () => setAway(unattended());
+    const arrives = () => {
+      setArrivals((before) => before + 1);
+      if (unattended()) {
+        chime();
+      }
+    };
     const undo = [
-      chat.on('message', () => {
-        if (unattended()) {
-          chime();
-        }
-      }),
+      chat.on('message', arrives),
       files.on('offered', () => {
         // It waits for an answer, just like a permission.
         setTab('files');
-        if (unattended()) {
-          chime();
-        }
+        arrives();
       }),
       files.on('finished', (transfer) => {
         // They have already said yes to it. In the application it is already saved.
@@ -365,6 +390,7 @@ function Talk({
 
   return (
     <section
+      ref={place}
       className="visit-talk"
       aria-label={t('Chat y archivos')}
       onDragOver={(event) => {
@@ -392,11 +418,13 @@ function Talk({
         </button>
         <button type="button" aria-pressed={tab === 'files'} onClick={() => setTab('files')}>
           {t('Archivos')}
-          {transfers.some(({ state, direction }) => state === 'asking' && direction === 'in') && (
-            <span className="count">1</span>
-          )}
+          {offered && <span className="count">1</span>}
         </button>
       </div>
+      <p role="status" className="sr-only">
+        {offered &&
+          t('{technician} quiere enviarte un archivo: {name}', { technician, name: offered.name })}
+      </p>
       {tab === 'chat' ? (
         <ChatPanel chat={chat} peer={technician} links={!isDesktop} />
       ) : (

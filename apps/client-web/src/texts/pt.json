@@ -179,6 +179,7 @@
   "Archivos": "Arquivos",
   "Enviar un archivo": "Enviar um arquivo",
   "Podrás enviar archivos cuando estés en contacto con {technician}.": "Você poderá enviar arquivos quando estiver em contato com {technician}.",
+  "{technician} quiere enviarte un archivo: {name}": "{technician} quer enviar um arquivo para você: {name}",
   "Abrir la carpeta": "Abrir a pasta",
   "Guardar otra vez": "Salvar de novo",
   "Todo lo que aparezca en este monitor": "Tudo o que aparecer neste monitor",

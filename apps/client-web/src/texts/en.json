@@ -179,6 +179,7 @@
   "Archivos": "Files",
   "Enviar un archivo": "Send a file",
   "Podrás enviar archivos cuando estés en contacto con {technician}.": "You will be able to send files once you are in contact with {technician}.",
+  "{technician} quiere enviarte un archivo: {name}": "{technician} wants to send you a file: {name}",
   "Abrir la carpeta": "Open the folder",
   "Guardar otra vez": "Save again",
   "Todo lo que aparezca en este monitor": "Everything that appears on this monitor",

@@ -242,6 +242,47 @@ test("the technician works on the customer's computer", async () => {
   await s.close();
 });
 
+test('in the small window of the application, whatever arrives is in sight', async () => {
+  const s = await meet({ desktop: true, client: { viewport: { width: 364, height: 521 } } });
+  const inSight = (what) =>
+    until(`${what} in sight`, () =>
+      what.evaluate((element) => {
+        const { top, bottom } = element.getBoundingClientRect();
+        const bar = document.querySelector('header').getBoundingClientRect();
+        return top >= bar.bottom && bottom <= window.innerHeight;
+      }),
+    );
+  // With this allowed, the chat is further down than what fits.
+  await s.panel.getByRole('button', { name: 'Controlar' }).click();
+  await allow(s.client, 'use el ratón y el teclado');
+  await say(s.panel, s.client, '¿Puedes abrir el presupuesto?');
+  await inSight(s.client.getByText('¿Puedes abrir el presupuesto?'));
+
+  // A question does not move from under the pointer, and the message waits for the answer.
+  await s.panel.getByRole('button', { name: 'Portapapeles', exact: true }).click();
+  const yes = s.client.getByRole('button', { name: 'Permitir', exact: true });
+  await inSight(yes);
+  const before = await yes.boundingBox();
+  await say(s.panel, s.client, 'Ahora te paso el plano.');
+  assert.deepEqual(await yes.boundingBox(), before);
+  await allow(s.client, 'copie y pegue texto');
+  await inSight(s.client.getByText('Ahora te paso el plano.'));
+
+  await s.client.evaluate(() => window.scrollTo(0, 0));
+  await s.panel.getByRole('button', { name: /^Archivos/ }).click();
+  await s.panel.locator('input[type=file]').setInputFiles({
+    name: 'plano cocina.pdf',
+    mimeType: 'application/pdf',
+    buffer: sample(1_000),
+  });
+  await inSight(s.client.getByRole('button', { name: 'Recibir' }));
+  await s.client
+    .getByRole('status')
+    .getByText('Lucía Vidal quiere enviarte un archivo: plano cocina.pdf')
+    .waitFor();
+  await s.close();
+});
+
 test('a window that has been closed is never replaced by another', async () => {
   const tech = await technician(browser, stack);
   const { context, page } = await customer(browser, stack, { desktop: true });
