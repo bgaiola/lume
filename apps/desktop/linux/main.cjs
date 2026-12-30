@@ -10,7 +10,11 @@ const { servers } = require('./package.json');
 const web = join(__dirname, 'web');
 const rules = policy(servers);
 
-const size = { width: 900, height: 720 };
+/** In a small screen, with room for its title. */
+const size = ({ workArea }) => ({
+  width: Math.min(900, workArea.width),
+  height: Math.min(720, workArea.height - 48),
+});
 const smallest = { width: 480, height: 440 };
 /** While sharing: small, always visible and in a corner. */
 const compact = { width: 380, height: 560, margin: 16 };
@@ -70,7 +74,7 @@ const touches = ([ax, ay, aw, ah], [bx, by, bw, bh]) =>
 
 function openWindow(code) {
   const win = new BrowserWindow({
-    ...size,
+    ...size(screen.getPrimaryDisplay()),
     minWidth: smallest.width,
     minHeight: smallest.height,
     title: 'Lume',

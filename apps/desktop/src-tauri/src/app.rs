@@ -22,8 +22,8 @@ use tauri::{
     ipc::{Invoke, InvokeBody, InvokeError, InvokeMessage, InvokeResolver, InvokeResponseBody},
     utils::{config::BackgroundThrottlingPolicy, config::Color},
     webview::{NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse},
-    AppHandle, Manager, Monitor, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+    AppHandle, LogicalSize, Manager, Monitor, RunEvent, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 const WINDOW: &str = "main";
@@ -31,6 +31,7 @@ const WIDTH: f64 = 900.0;
 const HEIGHT: f64 = 720.0;
 const NARROWEST: f64 = 480.0;
 const SHORTEST: f64 = 440.0;
+const MARGIN: f64 = 16.0;
 
 type Task = Box<dyn FnOnce() + Send>;
 
@@ -116,6 +117,9 @@ fn open(app: &AppHandle, code: Option<&str>) -> tauri::Result<()> {
         .title("Lume")
         .inner_size(WIDTH, HEIGHT)
         .min_inner_size(NARROWEST, SHORTEST)
+        // In a small screen, all of it over the bar of the system.
+        .prevent_overflow_with_margin(LogicalSize::new(MARGIN, MARGIN))
+        .center()
         .background_color(Color(0xf6, 0xf5, 0xf3, 0xff))
         // It keeps showing the screen while the person works in another window.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
@@ -344,7 +348,7 @@ fn shrink(window: &WebviewWindow) -> tauri::Result<()> {
         let place = system::place(window)?;
         *before = Some(Before { place, maximised });
     }
-    window.set_min_size(Some(tauri::LogicalSize::new(
+    window.set_min_size(Some(LogicalSize::new(
         place::WIDTH - 40.0,
         place::HEIGHT - 160.0,
     )))?;
@@ -378,7 +382,7 @@ fn restore(window: &WebviewWindow) -> tauri::Result<()> {
     };
     system::float(window, false)?;
     window.set_always_on_top(false)?;
-    window.set_min_size(Some(tauri::LogicalSize::new(NARROWEST, SHORTEST)))?;
+    window.set_min_size(Some(LogicalSize::new(NARROWEST, SHORTEST)))?;
     system::put(window, before.place)?;
     if before.maximised {
         window.maximize()?;
