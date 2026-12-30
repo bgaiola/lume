@@ -2,6 +2,9 @@ import { language } from '@lume/ui';
 
 import { noteHighlights } from './note-highlights';
 
+/** How long the model may think. Phrases are better than more waiting. */
+const patienceMs = 30_000;
+
 type Availability = 'available' | 'downloadable' | 'downloading' | 'unavailable';
 /** A browser without a model for this language says so, and then there are phrases. */
 const settings = () =>
@@ -20,29 +23,22 @@ interface LocalModel {
 }
 interface Summarizer {
   availability(options: Settings): Promise<Availability>;
-  create(
-    options: Settings & { signal: AbortSignal; monitor: (monitor: EventTarget) => void },
-  ): Promise<LocalModel>;
+  create(options: Settings & { signal: AbortSignal }): Promise<LocalModel>;
 }
 
 const engine = (): Summarizer | undefined => (globalThis as { Summarizer?: Summarizer }).Summarizer;
 
 /**
- * Who writes the draft. `model`: the one inside this browser. `download`: it
- * can be brought here first. `phrases`: there is none, so the most telling
- * sentences are picked. The notes never leave this computer for it.
+ * Who writes the draft. `model`: the one inside this browser, when it is
+ * already here. Bringing it takes gigabytes, and nobody expects that from this
+ * button. `phrases`: the most telling sentences are picked. The notes never
+ * leave this computer for it.
  */
-export type SummaryWriter = 'model' | 'download' | 'phrases';
+export type SummaryWriter = 'model' | 'phrases';
 
 export async function summaryWriter(): Promise<SummaryWriter> {
   try {
-    const availability = await engine()?.availability(settings());
-    if (availability === 'available') {
-      return 'model';
-    }
-    return availability === 'downloadable' || availability === 'downloading'
-      ? 'download'
-      : 'phrases';
+    return (await engine()?.availability(settings())) === 'available' ? 'model' : 'phrases';
   } catch {
     return 'phrases';
   }
@@ -62,28 +58,27 @@ export function placeDraft(
   return { summary: placed ? above + placed : summary, placed: placed || before };
 }
 
+/** There is always a draft, unless whoever asked for it stops it with `signal`. */
 export async function draftSummary(
   notes: string,
   writer: SummaryWriter,
-  { signal, onProgress }: { signal: AbortSignal; onProgress: (percent: number) => void },
+  signal: AbortSignal,
 ): Promise<string> {
   const maker = engine();
   if (writer === 'phrases' || !maker) {
     return noteHighlights(notes);
   }
-  const model = await maker.create({
-    ...settings(),
-    signal,
-    monitor: (monitor) =>
-      monitor.addEventListener('downloadprogress', (event) => {
-        const { loaded, total } = event as ProgressEvent;
-        // Newer versions report a fraction with no total.
-        onProgress(Math.round((total ? loaded / total : loaded) * 100));
-      }),
-  });
+  const inTime = AbortSignal.any([signal, AbortSignal.timeout(patienceMs)]);
+  let model: LocalModel | undefined;
   try {
-    return await model.summarize(notes.trim(), { signal });
+    model = await maker.create({ ...settings(), signal: inTime });
+    return await model.summarize(notes.trim(), { signal: inTime });
+  } catch (error) {
+    if (signal.aborted) {
+      throw error;
+    }
+    return noteHighlights(notes);
   } finally {
-    model.destroy();
+    model?.destroy();
   }
 }

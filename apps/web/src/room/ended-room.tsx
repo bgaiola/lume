@@ -214,11 +214,7 @@ function Outcome({
     job.current = run;
     setDraft({ busy: true, note: t('Preparando el resumen…') });
     try {
-      const text = await draftSummary(notes, writer, {
-        signal: run.signal,
-        onProgress: (percent) =>
-          setDraft({ busy: true, note: t('Descargando el modelo: {percent} %', { percent }) }),
-      });
+      const text = await draftSummary(notes, writer, run.signal);
       const next = placeDraft(written.current, {
         before: placed.current,
         draft: text,
@@ -228,10 +224,8 @@ function Outcome({
       edit({ summary: next.summary });
       setDraft({ busy: false, note: t('Revísalo antes de guardarlo.') });
     } catch {
-      setDraft({
-        busy: false,
-        note: run.signal.aborted ? '' : t('No se ha podido redactar. Escríbelo a mano.'),
-      });
+      // Only when they stopped it.
+      setDraft({ busy: false, note: '' });
     }
   };
 

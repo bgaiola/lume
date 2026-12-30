@@ -9,10 +9,10 @@ beforeEach(() => {
 afterEach(() => {
   setTexts('es', {});
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const never = new AbortController().signal;
-const asked = { signal: never, onProgress: () => undefined };
 
 it('asks the model of the browser for the language on screen', async () => {
   setTexts('en', {});
@@ -24,7 +24,7 @@ it('asks the model of the browser for the language on screen', async () => {
 
   expect(await summaryWriter()).toBe('model');
   expect(availability).toHaveBeenCalledWith(expect.objectContaining(inEnglish));
-  expect(await draftSummary('It would not print.', 'model', asked)).toBe('* All good');
+  expect(await draftSummary('It would not print.', 'model', never)).toBe('* All good');
   expect(create).toHaveBeenCalledWith(expect.objectContaining(inEnglish));
   expect(destroy).toHaveBeenCalledOnce();
 });
@@ -39,9 +39,43 @@ it('picks phrases when the browser has no model for that language', async () => 
   unavailable.mockRejectedValue(new Error('NotSupportedError'));
   expect(await summaryWriter()).toBe('phrases');
 
+  // It would have to bring gigabytes first, and nobody has asked for that.
+  unavailable.mockResolvedValue('downloadable');
+  expect(await summaryWriter()).toBe('phrases');
+
   vi.stubGlobal('Summarizer', undefined);
   expect(await summaryWriter()).toBe('phrases');
-  expect(await draftSummary('Não imprimia.', 'phrases', asked)).toBe('• Não imprimia.');
+  expect(await draftSummary('Não imprimia.', 'phrases', never)).toBe('• Não imprimia.');
+});
+
+it('ends in phrases when the model fails or never ends', async () => {
+  const destroy = vi.fn();
+  const create = vi.fn().mockRejectedValue(new Error('out of memory'));
+  vi.stubGlobal('Summarizer', { availability: vi.fn(), create });
+  expect(await draftSummary('No imprimía.', 'model', never)).toBe('• No imprimía.');
+
+  const whenStopped = (_: string, { signal }: { signal: AbortSignal }) =>
+    new Promise((_, reject) => {
+      const stop = () => reject(signal.reason as Error);
+      signal.addEventListener('abort', stop);
+      if (signal.aborted) {
+        stop();
+      }
+    });
+  create.mockResolvedValue({ summarize: whenStopped, destroy });
+  const patience = new AbortController();
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(patience.signal);
+  const slow = draftSummary('No imprimía.', 'model', never);
+  patience.abort();
+  expect(await slow).toBe('• No imprimía.');
+
+  // Whoever gives up does not want phrases either.
+  const run = new AbortController();
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(never);
+  const stopped = draftSummary('No imprimía.', 'model', run.signal);
+  run.abort();
+  await expect(stopped).rejects.toThrow();
+  expect(destroy).toHaveBeenCalledTimes(2);
 });
 
 it('puts the draft under what somebody has written, and never over it', () => {
