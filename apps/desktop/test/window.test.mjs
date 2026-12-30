@@ -44,7 +44,8 @@ const system = {
     name: 'windows',
     language: async () => (await run('powershell', ['(Get-UICulture).Name'])).stdout.trim(),
     visit: (link) => run('powershell', ['Start-Process', link]),
-    find: () => run('tasklist', ['/NH', '/FO', 'CSV', '/FI', 'IMAGENAME eq lume-desktop.exe']),
+    // With a link, Windows opens it by its short name: LUME-D~1.EXE.
+    find: () => run('powershell', ["(Get-Process | Where-Object Name -Match '^lume-d').Id"]),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
     photograph: (file) =>
       run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside('photograph.ps1'), file]),
