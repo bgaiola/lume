@@ -41,6 +41,9 @@ export const system = {
     /** What Windows asks before a program changes the computer. Whoever listens to it waits for the answer. */
     ask: () => once(spawn('powershell', ofScript('question.ps1'), { stdio: 'ignore' }), 'exit'),
     refuse: () => script('question.ps1', '-No'),
+    /** Whether the screen is asked to stay on although nobody touches the computer. */
+    staysOn: async () =>
+      /^DISPLAY:[^:]*lume-desktop/m.test((await run('powercfg', ['/requests'])).stdout),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
     photograph: (file) => script('photograph.ps1', file),
     stopPage: () =>
@@ -70,6 +73,10 @@ export const system = {
     },
     find: () => run('pgrep', ['-x', 'lume-desktop']),
     place: ({ pid }) => run('swift', [beside('place.swift'), pid]),
+    staysOn: async ({ pid }) =>
+      new RegExp(`pid ${pid}\\(.*DisplaySleep`).test(
+        (await run('pmset', ['-g', 'assertions'])).stdout,
+      ),
     close: ({ pid }) => run('swift', [beside('close.swift'), pid]),
     photograph: (file) => run('screencapture', ['-x', file]),
     stopPage: () => run('pkill', ['-KILL', '-f', 'com.apple.WebKit.WebContent']),
@@ -93,6 +100,14 @@ export const system = {
     press: (_, ...place) =>
       run('xdotool', ['mousemove', ...place.map(String), 'sleep', '0.1', 'click', '1']),
     type: (text) => run('xdotool', ['type', '--delay', '20', text]),
+    async staysOn() {
+      // The server does not say who has asked for it, only whether the screen is off.
+      await run('xset', ['s', '2', '0']);
+      await wait(5_000);
+      const { stdout } = await run('xssstate', ['-s']);
+      await run('xset', ['s', 'off']);
+      return stdout.trim() === 'off';
+    },
     close: () => run('wmctrl', ['-x', '-c', 'lume.lume']),
     photograph: (file) => run('import', ['-window', 'root', file]),
     stopPage: () => run('pkill', ['-KILL', '-f', `^${program} --type=renderer`]),

@@ -1,6 +1,16 @@
 // The customer application for Linux. The page is local and complete, so nothing that arrives from the
 // network can bring code. Everything that touches the computer is in the helper.
-const { app, BrowserWindow, ipcMain, net, protocol, screen, session, shell } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  net,
+  powerSaveBlocker,
+  protocol,
+  screen,
+  session,
+  shell,
+} = require('electron');
 const { dirname, join, resolve, sep } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { Helper } = require('./helper.cjs');
@@ -105,6 +115,9 @@ function openWindow(code) {
     restore();
   };
   let before;
+  // While something is shown the screen stays on, although nobody touches this computer. Whoever looks at it is
+  // somewhere else, and when it comes back it can ask for a password.
+  let awake;
   page.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) stop();
   });
@@ -114,6 +127,7 @@ function openWindow(code) {
   });
 
   async function shrink() {
+    awake ??= powerSaveBlocker.start('prevent-display-sleep');
     const shared = await helper.own({ command: 'shared_area' });
     const here = screen.getDisplayMatching(win.getBounds());
     const hidden = [here, ...screen.getAllDisplays()].find(
@@ -135,6 +149,8 @@ function openWindow(code) {
     });
   }
   function restore() {
+    if (awake !== undefined) powerSaveBlocker.stop(awake);
+    awake = undefined;
     if (!before) return;
     win.setAlwaysOnTop(false);
     win.setMinimumSize(smallest.width, smallest.height);

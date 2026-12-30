@@ -1,5 +1,5 @@
 //! Captures a monitor or a window. When the system tells what is painted, a still screen costs nothing.
-use super::screen::{self, RealPixels, Screens};
+use super::screen::{self, Measure, Screens};
 use crate::desktop::{Capture, Lost, Pixels, Rect, Sight, Source};
 use std::{
     slice,
@@ -34,6 +34,9 @@ use windows::{
             },
         },
         Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
+        System::Power::{
+            SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+        },
         UI::WindowsAndMessaging::{GetCursorPos, PW_RENDERFULLCONTENT},
     },
 };
@@ -52,7 +55,8 @@ pub(super) struct Eye {
     retry: Instant,
     canvas: Option<Canvas>,
     printer: Option<Printer>,
-    _pixels: RealPixels,
+    _pixels: Measure,
+    _awake: Awake,
 }
 
 fn trouble<E>(_: E) -> Lost {
@@ -69,7 +73,8 @@ impl Eye {
             retry: Instant::now(),
             canvas: None,
             printer: None,
-            _pixels: RealPixels::here(),
+            _pixels: Measure::in_pixels(),
+            _awake: Awake::here(),
         }
     }
 
@@ -122,11 +127,11 @@ impl Eye {
             // What was seen of it is still what there is.
             return Ok(());
         };
-        let Print { seen, data } = print?;
+        let Print { seen, size, data } = print?;
         if seen != self.bounds {
             return Err("The window is moving".into());
         }
-        let (width, height) = (seen.width as usize, seen.height as usize);
+        let (width, height) = size;
         receive(Pixels {
             width,
             height,
@@ -204,6 +209,25 @@ impl Capture for Eye {
             Source::Display { .. } => self.copy_monitor(receive),
             Source::Window { id, .. } => self.print(id, receive),
         }
+    }
+}
+
+/// While it lives, the screen stays on although nobody touches this computer. Whoever looks at it is somewhere
+/// else, and when it comes back it can ask for a password.
+struct Awake;
+impl Awake {
+    fn here() -> Self {
+        // SAFETY: only asks for it, for as long as this thread lives.
+        unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
+        };
+        Self
+    }
+}
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // SAFETY: takes back what was asked for.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
     }
 }
 
@@ -354,6 +378,8 @@ struct Printer {
 /// What was seen of a window, and where.
 struct Print {
     seen: Rect,
+    /// As the window painted it, which is smaller where the system enlarges it.
+    size: (usize, usize),
     data: Vec<u8>,
 }
 impl Printer {
@@ -361,7 +387,7 @@ impl Printer {
         let (orders, ordered) = channel();
         let (finished, prints) = channel();
         thread::spawn(move || {
-            let _pixels = RealPixels::here();
+            let _pixels = Measure::in_pixels();
             let mut canvas = None;
             // Until nobody can ask for more.
             for window in ordered {
@@ -395,7 +421,8 @@ impl Print {
     /// The window draws itself apart, so nothing that covers it is ever captured.
     fn of(window: HWND, canvas: &mut Option<Canvas>) -> Result<Self, Lost> {
         let (all, seen) = screen::frame(window).ok_or("Window closed")?;
-        let canvas = Canvas::with(canvas, all.size())?;
+        let own = screen::own_size(window).ok_or("Window closed")?;
+        let canvas = Canvas::with(canvas, own)?;
         // The first one also gets what the graphics card draws.
         let ways = [PW_RENDERFULLCONTENT, 0].map(PRINT_WINDOW_FLAGS);
         // SAFETY: draws in the memory of the context, which is alive.
@@ -403,14 +430,25 @@ impl Print {
         if !ways.into_iter().any(print) {
             return Err(trouble(()));
         }
-        let corner = ((seen.x - all.x) as usize, (seen.y - all.y) as usize);
-        let size = (seen.width as usize, seen.height as usize);
+        let along = |length: i32, own: u32, all: u32| {
+            let part = f64::from(length) * f64::from(own) / f64::from(all.max(1));
+            (part.round() as usize).min(own as usize)
+        };
+        let across = |length| along(length, own.0, all.width);
+        let down = |length| along(length, own.1, all.height);
+        let (left, top) = (seen.x - all.x, seen.y - all.y);
+        let corner = (across(left), down(top));
+        let end = (
+            across(left + seen.width as i32),
+            down(top + seen.height as i32),
+        );
+        let size = (end.0 - corner.0, end.1 - corner.1);
         let mut data = Vec::with_capacity(size.0 * size.1 * 4);
         canvas.show(corner, size, &mut |pixels| {
             let rows = pixels.data.chunks(pixels.stride).take(pixels.height);
             rows.for_each(|row| data.extend_from_slice(&row[..pixels.width * 4]));
         });
-        Ok(Self { seen, data })
+        Ok(Self { seen, size, data })
     }
 }
 

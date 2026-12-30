@@ -59,6 +59,11 @@ jobs:
         run: >-
           sudo apt-get update && sudo apt-get install --yes --no-install-recommends
           dbus-daemon i3lock openbox picom x11-xkb-utils xclip xsecurelock xterm xvfb
+      - name: Another monitor, which does not exist
+        if: runner.os == 'macOS'
+        run: |
+          clang -fobjc-arc -framework AppKit ../test/monitor.m -o "$RUNNER_TEMP/monitor"
+          echo "LUME_TEST_MONITOR=$RUNNER_TEMP/monitor" >> "$GITHUB_ENV"
       - run: cargo fmt --check --all
       - run: cargo clippy --locked --all-targets ${{ matrix.packages }} -- -D warnings
       # Without a screen the tests would skip themselves. What is skipped for another reason says so at the end.
@@ -201,7 +206,8 @@ jobs:
           gh release download --pattern 'Lume_*_amd64.deb' --dir before
           sudo apt-get install --yes ./before/*.deb
           sudo apt-get install --yes \
-            imagemagick mousepad openbox wmctrl x11-xserver-utils xdotool xserver-xorg-video-dummy xterm \
+            imagemagick mousepad openbox suckless-tools wmctrl x11-xserver-utils xdotool \
+            xserver-xorg-video-dummy xterm \
             ./apps/desktop/src-tauri/target/release/bundle/deb/Lume_*_amd64.deb
           echo 'LUME_APPLICATION=/opt/lume/lume' >> "$GITHUB_ENV"
 

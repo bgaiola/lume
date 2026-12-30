@@ -13,23 +13,25 @@ use std::{
     mem::size_of,
     sync::{Mutex, PoisonError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, LPARAM, WPARAM},
+    System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-            KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-            MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-            MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
-            MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-            VK_MBUTTON, VK_RBUTTON, VK_RMENU,
+            GetAsyncKeyState, GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+            KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+            KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+            MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+            MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_LBUTTON, VK_LCONTROL, VK_LMENU,
+            VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RMENU,
         },
         WindowsAndMessaging::{
-            GetGUIThreadInfo, GetSystemMetrics, GUITHREADINFO, SM_CXVIRTUALSCREEN,
-            SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
+            GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId, SendMessageTimeoutW,
+            GUITHREADINFO, SMTO_ABORTIFHUNG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
+            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
         },
     },
 };
@@ -37,8 +39,16 @@ use windows::Win32::{
 /// Letters sent at once. Between one group and the next there is time to stop.
 const GROUP: usize = 24;
 const BREATH: Duration = Duration::from_millis(4);
-/// What a turn of the wheel takes to arrive. In Windows 10 it goes by a way of its own, and the keys that were
-/// let go of behind it could arrive before.
+/// The box of Notepad in Windows 11. When a word ends it looks at it, and what comes from the keyboard
+/// meanwhile gets mixed, whoever sends it. The slower the computer, the longer that takes.
+const NOTEPAD: &str = "RichEditD2DPT";
+const EM_REPLACESEL: u32 = 0xC2;
+/// A key that no keyboard has, and that programs do nothing with.
+const SIGN: Found = held(VIRTUAL_KEY(0xE8), 0);
+/// How long a program that is busy is waited for.
+const PATIENCE: Duration = Duration::from_secs(1);
+/// What the mouse takes to arrive. In Windows 10 it goes by a way of its own, and the keys that were let go of
+/// behind it could arrive before.
 const TURN: Duration = Duration::from_millis(4);
 
 const ELEVATED: &str = "Elevated window";
@@ -72,7 +82,7 @@ impl Hands {
         }
         let (mut key, mut goal) = (None, Goal::default());
         if action.uses_keyboard() {
-            let window = self.keyboard_goes_to(aim.source)?;
+            let (window, _) = self.keyboard_goes_to(aim.source)?;
             goal.keyboard = Some(target(window));
             if let Some(wanted) = action.key() {
                 let found = keyboard::find(wanted.unshifted(), keyboard::layout_of(window));
@@ -104,7 +114,7 @@ impl Hands {
         let point = goal.pointer.map(|(point, _)| point);
         permit.post(goal, key.map(|key| key.stroke), |steps| {
             if !deaf {
-                let (steps, letting_go) = steps.split_at(up_to_the_wheel(steps));
+                let (steps, letting_go) = steps.split_at(up_to_the_mouse(steps));
                 send(&inputs(steps, point, key))?;
                 if !letting_go.is_empty() {
                     thread::sleep(TURN);
@@ -140,8 +150,8 @@ impl Hands {
         (shared && !screen::is_lume(under, self.owner)).then_some(under)
     }
 
-    /// The window that would receive the keys, when it is allowed there.
-    fn keyboard_goes_to(&self, source: Source) -> Result<HWND, Refusal> {
+    /// The window that would receive the keys, when it is allowed there, and which part of it.
+    fn keyboard_goes_to(&self, source: Source) -> Result<(HWND, HWND), Refusal> {
         let front = screen::in_front().ok_or(Refusal::Ignored)?;
         // What is written has to be seen by who writes it.
         let seen = match source {
@@ -167,7 +177,7 @@ impl Hands {
         if known.is_err() || (!focus.is_invalid() && screen::is_lume(focus, self.owner)) {
             return Err(Refusal::Ignored);
         }
-        Ok(front)
+        Ok((front, focus))
     }
 
     /// Whether a window belongs to a program that can go further than Lume.
@@ -183,12 +193,27 @@ impl Hands {
     fn write(&self, source: Source, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {
         let mut rest = keys;
         while !rest.is_empty() {
-            let group;
-            (group, rest) = rest.split_at(together(rest, GROUP).len());
             if screen::is_secure() {
                 return Err(Refusal::Ignored);
             }
-            let window = self.keyboard_goes_to(source)?;
+            let (window, focus) = self.keyboard_goes_to(source)?;
+            let goal = Goal {
+                keyboard: Some(target(window)),
+                ..Goal::default()
+            };
+            // The wait takes nothing from whoever wants to stop. If it is too long, only what comes from the
+            // keyboard keeps its turn.
+            if screen::class(focus) == NOTEPAD {
+                let sign = [true, false].map(|down| press(SIGN, down));
+                if has_caught_up(focus, || permit.send(goal, &[], || send(&sign)))? {
+                    return permit.send(goal, &[], || {
+                        insert(focus, rest);
+                        Ok(())
+                    });
+                }
+            }
+            let group;
+            (group, rest) = rest.split_at(together(rest, GROUP).len());
             let layout = keyboard::layout_of(window);
             let mut inputs = Vec::with_capacity(group.len() * 2);
             let mut strokes = Vec::new();
@@ -207,10 +232,6 @@ impl Hands {
                     }
                 }
             }
-            let goal = Goal {
-                keyboard: Some(target(window)),
-                ..Goal::default()
-            };
             permit.send(goal, &strokes, || send(&inputs))?;
             if !rest.is_empty() {
                 permit.rest(group.last(), BREATH);
@@ -225,6 +246,76 @@ impl Hands {
         let modifiers = held.modifiers.iter().map(|m| press(modifier(*m), false));
         let inputs: Vec<_> = buttons.chain(modifiers).collect();
         !screen::is_secure() && !self.is_deaf() && send(&inputs).is_ok() && are_up(held)
+    }
+}
+
+/// Leaves a text in a box as one change, in the place of what is selected there.
+fn insert(focus: HWND, keys: &[Key]) {
+    let mut text = Vec::with_capacity(keys.len() + 1);
+    for key in keys {
+        match key {
+            Key::Character(letter) => text.extend_from_slice(letter.encode_utf16(&mut [0; 2])),
+            Key::Named("Tab") => text.push(u16::from(b'\t')),
+            Key::Named(_) => text.extend("\r\n".encode_utf16()),
+        }
+    }
+    text.push(0);
+    let place = LPARAM(text.as_ptr() as isize);
+    let (how, patience) = (SMTO_ABORTIFHUNG, PATIENCE.as_millis() as u32);
+    // SAFETY: a text that ends in zero, which stays where it is.
+    let heard =
+        unsafe { SendMessageTimeoutW(focus, EM_REPLACESEL, WPARAM(1), place, how, patience, None) };
+    if heard.0 == 0 {
+        // It may be reading it yet.
+        std::mem::forget(text);
+    }
+}
+/// Whether a program has already attended to everything that the mouse and the keyboard did before. What it is
+/// told goes ahead of that. The sign waits its turn behind, and Windows takes note of it when it comes.
+fn has_caught_up(
+    window: HWND,
+    send_the_sign: impl FnOnce() -> Result<(), Refusal>,
+) -> Result<bool, Refusal> {
+    let Some(beside) = Beside::the_program_of(window) else {
+        return Ok(false);
+    };
+    let before = beside.noted();
+    send_the_sign()?;
+    let began = Instant::now();
+    while beside.noted() == before {
+        if began.elapsed() > PATIENCE {
+            return Ok(false);
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(true)
+}
+
+/// While it lives, this thread knows of the keyboard what the one of another program knows.
+struct Beside {
+    own: u32,
+    other: u32,
+}
+impl Beside {
+    fn the_program_of(window: HWND) -> Option<Self> {
+        // SAFETY: only questions, and what `drop` undoes.
+        unsafe {
+            let own = GetCurrentThreadId();
+            let other = GetWindowThreadProcessId(window, None);
+            let together = AttachThreadInput(own, other, true);
+            together.as_bool().then_some(Self { own, other })
+        }
+    }
+    /// It changes each time that the sign arrives.
+    fn noted(&self) -> i16 {
+        // SAFETY: only a question.
+        unsafe { GetKeyState(SIGN.name.0.into()) & 1 }
+    }
+}
+impl Drop for Beside {
+    fn drop(&mut self) {
+        // SAFETY: undoes what was done when it began.
+        let _ = unsafe { AttachThreadInput(self.own, self.other, false) };
     }
 }
 
@@ -259,13 +350,11 @@ fn are_up(held: &Held) -> bool {
     })
 }
 
-/// How many steps there are until the wheel turns, or all of them.
-fn up_to_the_wheel(steps: &[Step]) -> usize {
-    let wheel = |step: &Step| matches!(step, Step::Wheel(..));
-    steps
-        .iter()
-        .position(wheel)
-        .map_or(steps.len(), |at| at + 1)
+/// How many steps there are until the last one of the mouse, or all of them.
+fn up_to_the_mouse(steps: &[Step]) -> usize {
+    let mouse = |step: &Step| matches!(step, Step::Button(..) | Step::Wheel(..));
+    let last = steps.iter().rposition(mouse);
+    last.map_or(steps.len(), |at| at + 1)
 }
 
 fn inputs(steps: &[Step], point: Option<(i32, i32)>, key: Option<Found>) -> Vec<INPUT> {

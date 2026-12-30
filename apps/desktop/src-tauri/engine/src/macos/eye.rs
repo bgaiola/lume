@@ -21,7 +21,9 @@ use objc2_core_video::{
     CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
-use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSError, NSObject, NSObjectProtocol, NSProcessInfo, NSString,
+};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration,
     SCStreamDelegate, SCStreamErrorCode, SCStreamFrameInfoStatus, SCStreamOutput,
@@ -52,6 +54,7 @@ pub(super) struct Eye {
     bounds: Rect,
     stream: Option<Stream>,
     paused: Option<Instant>,
+    _awake: Awake,
 }
 
 impl Eye {
@@ -62,6 +65,7 @@ impl Eye {
             bounds: Rect::default(),
             stream: None,
             paused: None,
+            _awake: Awake::begin(),
         }
     }
 
@@ -133,6 +137,23 @@ impl Capture for Eye {
             Some(stream) => autoreleasepool(|_| stream.last(receive)),
             None => Ok(()),
         }
+    }
+}
+
+/// While it lives, the screen stays on although nobody touches this Mac. Whoever looks at it is somewhere else,
+/// and when it comes back it can ask for a password.
+struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+impl Awake {
+    fn begin() -> Self {
+        let how = NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
+        let why = NSString::from_str("Sharing the screen");
+        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(how, &why))
+    }
+}
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // SAFETY: it is what the system gave when it began.
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
     }
 }
 

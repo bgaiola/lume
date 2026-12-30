@@ -226,6 +226,7 @@ test('somebody is helped with the application, from its link to closing it', opt
     await pictureMoves(tech, 'the monitor');
     const written = await openDocument(person);
     await picture('2 sharing');
+    await until('the screen stays on', () => system.staysOn(window), 30_000);
 
     // They talk.
     await write(tech, '¿Puedes abrir el pedido, por favor?');
@@ -328,6 +329,7 @@ test('somebody is helped with the application, from its link to closing it', opt
     await tech.getByRole('button', { name: 'Finalizar sesión' }).click();
     await person.sees('La sesión ha terminado');
     await picture('10 the end');
+    await until('the screen can turn off', async () => !(await system.staysOn(window)), 30_000);
 
     // Another day, with Lume still open. This time it is the person who closes it.
     const again = await openSession(tech, stack, 'Ana Prieto');

@@ -11,7 +11,7 @@ use crate::{
     share::Permit,
 };
 use hands::Hands;
-use screen::RealPixels;
+use screen::Measure;
 use std::{os::windows::ffi::OsStrExt, path::Path};
 use windows::{
     core::PCWSTR,
@@ -37,7 +37,7 @@ impl System {
 
 impl Desktop for System {
     fn monitors(&self) -> Result<Vec<Monitor>, String> {
-        let _pixels = RealPixels::here();
+        let _pixels = Measure::in_pixels();
         let screens = screen::screens();
         if screens.is_empty() {
             return Err("Monitor list unavailable".into());
@@ -45,7 +45,7 @@ impl Desktop for System {
         Ok(screens.into_iter().map(|screen| screen.monitor).collect())
     }
     fn windows(&self) -> Result<Vec<OpenWindow>, String> {
-        let _pixels = RealPixels::here();
+        let _pixels = Measure::in_pixels();
         screen::windows(self.owner)
     }
     /// Every program can see the others.
@@ -60,7 +60,7 @@ impl Desktop for System {
         Ok(Box::new(eye::Eye::open(source)))
     }
     fn target(&self, point: Option<(i32, i32)>) -> Option<Target> {
-        let _pixels = RealPixels::here();
+        let _pixels = Measure::in_pixels();
         let window = match point {
             Some(point) => screen::window_at(point),
             None => screen::in_front(),
@@ -68,7 +68,7 @@ impl Desktop for System {
         window.map(hands::target)
     }
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal> {
-        let _pixels = RealPixels::here();
+        let _pixels = Measure::in_pixels();
         self.hands.act(aim, action, permit)
     }
     fn let_go(&self, held: &Held) -> bool {

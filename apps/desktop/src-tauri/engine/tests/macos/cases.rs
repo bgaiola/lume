@@ -61,6 +61,7 @@ fn try_all(arguments: &[String]) -> bool {
             a_shared_window_is_only_seen_and_touched_in_front,
             what_nobody_sees_receives_no_keys,
             what_no_monitor_shows_of_a_window_is_not_touched,
+            a_second_monitor_is_seen_and_touched_in_its_place,
             who_is_busy_receives_nothing,
             browsers_are_controlled_too,
             a_window_that_is_only_for_the_person_can_be_seen,
@@ -817,6 +818,117 @@ fn what_no_monitor_shows_of_a_window_is_not_touched() {
     technician.does(go(area, hidden));
     board.hears_nothing();
     assert_eq!(system::pointer(), before);
+}
+
+/// Another monitor, with four pixels for each point like those of the Macs, until it is dropped.
+struct Second {
+    cable: Child,
+    place: Rect,
+}
+impl Second {
+    /// Nothing when these tests were not told who plugs it. See apps/desktop/test/monitor.m.
+    fn plug() -> Option<Self> {
+        let mut cable = Command::new(env::var_os("LUME_TEST_MONITOR")?)
+            .args(["960", "600", "2"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = String::new();
+        let mut lines = BufReader::new(cable.stdout.take().unwrap());
+        lines.read_line(&mut said).unwrap();
+        let place = said.trim().strip_prefix("ready ").expect(&said).split(' ');
+        let place: Vec<i32> = place.map(|part| part.parse().unwrap()).collect();
+        let place = Rect {
+            x: place[0],
+            y: place[1],
+            width: place[2] as u32,
+            height: place[3] as u32,
+        };
+        Some(Self { cable, place })
+    }
+}
+impl Drop for Second {
+    fn drop(&mut self) {
+        drop(self.cable.stdin.take());
+        let _ = self.cable.wait();
+    }
+}
+
+fn a_second_monitor_is_seen_and_touched_in_its_place() {
+    let Some(second) = Second::plug() else {
+        println!("SKIPPED: there is nobody here to plug another monitor");
+        return;
+    };
+    let area = second.place;
+    let mac = Mac::start(NOBODY);
+    let (engine, board, screen) = (&mac.engine, &mac.board, mac.screen);
+    let monitors = engine.share_displays().unwrap();
+    println!("{monitors:?}, the second one in {area:?}");
+    let other = monitors.iter().find(|monitor| !monitor.primary).unwrap();
+    let dense = |(width, height): (u32, u32)| (width * 2, height * 2);
+
+    mac.share_monitor("Monitor 2");
+    assert_eq!(engine.shared_area(), Some(area));
+    assert_eq!(mac.picture(0).size(), dense(area.size()));
+    let technician = mac.control();
+    let last = |start: i32, length: u32| start + length as i32 - 1;
+    for corner in [
+        (area.x, area.y),
+        (last(area.x, area.width), last(area.y, area.height)),
+    ] {
+        technician.does(go(area, corner));
+        until("the pointer in the corner", || system::pointer() == corner);
+    }
+
+    // The same program in one and in the other.
+    let put = |(x, y): (i32, i32)| {
+        let Rect { width, height, .. } = PLACE;
+        board.tell(&format!("move {x} {y} {width} {height}"));
+        let (across, down) = (board.inside.x - PLACE.x + x, board.inside.y - PLACE.y + y);
+        [(20, 20), (280, 340)].map(|(x, y)| (across + x, down + y))
+    };
+    let there = (area.x + 100, area.y + 90);
+    let is_used = |area: Rect, technician: &Technician, places: [(i32, i32); 2]| {
+        until("the board", || {
+            places.iter().all(|place| mac.shows(area, *place, RED))
+        });
+        for place in places {
+            technician.clicks(area, place);
+            board.hears(&["down", "up"]);
+            assert_eq!(system::pointer(), place);
+        }
+    };
+    let places = put(there);
+    is_used(area, &mac.technician(), places);
+    engine
+        .switch_display(true, SESSION, monitors[0].id)
+        .unwrap();
+    let places = put((PLACE.x, PLACE.y));
+    is_used(screen, &mac.technician(), places);
+    engine.switch_display(true, SESSION, other.id).unwrap();
+
+    // Alone, in each of them.
+    for (corner, dense) in [(there, 2), ((PLACE.x, PLACE.y), 1)] {
+        let places = put(corner);
+        mac.share_window("Tablero");
+        let technician = mac.control();
+        let area = engine.shared_area().unwrap();
+        assert_eq!((area.x, area.y), corner);
+        let expected = (area.width * dense, area.height * dense);
+        until("its size", || mac.picture(0).size() == expected);
+        is_used(area, &technician, places);
+    }
+
+    // The cable comes out.
+    mac.share_monitor("Monitor 2");
+    mac.control();
+    drop(second);
+    until("the end", || {
+        let answer = engine.share_frame(SESSION, 0);
+        answer.is_err_and(|why| why == "Session ended: Monitor disconnected")
+    });
+    assert_eq!(engine.share_displays().unwrap().len(), 1);
 }
 
 /// The permissions, the passwords and whatever is another Lume: they can be shown, but not used.

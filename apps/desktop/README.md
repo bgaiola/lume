@@ -31,6 +31,8 @@ apps/desktop/src-tauri/engine                 one library, three systems
 - **The window for Linux** (`linux/*.cjs`) does not touch the computer. It passes each request to `lume-window-helper`, which is the engine as a program of its own and ends when the window does.
 - **The page** is built by `scripts/desktop-web.mjs` and left in `apps/desktop/dist`. Nothing that arrives from the network can bring code.
 
+While something is shown, the screen stays on although nobody touches the computer. The engine asks for it on Windows and macOS, and the window on Linux.
+
 `engine/tests/commands.json` has every request. The bridge, the engine and the window for Windows and macOS are tested against it, so none of them can change alone.
 
 The version is written once, in `src-tauri/Cargo.toml`.
@@ -66,10 +68,10 @@ cargo test -p lume-engine
 
 Two tests open the application once it is installed, and use the real mouse and the real keyboard.
 
-| Test                    | What it does                                                                                                      | What has to be inside                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `test/window.test.mjs`  | The window: its links, its sizes, who can see it, what it leaves when it ends, and Windows without WebView2       | A page that uses everything and writes down what it saw    |
-| `test/session.test.mjs` | A whole session with a technician: the screen, the chat, the control, the clipboard, files both ways, and goodbye | The page of the customer, for the servers of this computer |
+| Test                    | What it does                                                                                                                                                       | What has to be inside                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `test/window.test.mjs`  | The window: its links, its sizes, who can see it, what it leaves when it ends, and Windows without WebView2                                                        | A page that uses everything and writes down what it saw    |
+| `test/session.test.mjs` | A whole session with a technician: the screen, which stays on, the chat, the control, what Windows asks in the middle, the clipboard, files both ways, and goodbye | The page of the customer, for the servers of this computer |
 
 What is inside goes in when it is built:
 
@@ -102,18 +104,23 @@ Version 0.4.0, on 30 December 2026. "Run" means that it happened there and what 
 
 |                                                                                       | Windows                               | macOS                                             | Linux                            |
 | ------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------- | -------------------------------- |
-| Which one                                                                             | Server 2025                           | 15, 26 and 27, Apple silicon                      | Ubuntu 24.04, X11 with Openbox   |
+| Which one                                                                             | Server 2022 and 2025. 11, with ARM    | 15, 26 and 27, Apple silicon                      | Ubuntu 24.04, X11 with Openbox   |
 | Pictures of monitors and windows, and the pointer                                     | Run                                   | Run                                               | Run                              |
 | Mouse, keyboard, combinations, dragging, text of any language                         | Run                                   | Run                                               | Run                              |
 | Clipboard, and files with their mark of where they came from                          | Run                                   | Run                                               | Run, there is no mark            |
 | The installed application: links, small window, its own window out of reach, its ends | Run                                   | Run                                               | Run                              |
 | A whole session with the servers and a technician                                     | Run                                   | Run                                               | Run                              |
-| More than one monitor                                                                 | Compiled                              | Compiled                                          | Run                              |
+| The screen stays on while it is shown                                                 | Run                                   | Run                                               | Run                              |
+| More than one monitor                                                                 | Run, by hand                          | Run                                               | Run                              |
+| Screens that show everything larger, and old programs in them                         | Run, by hand                          | Run, with twice the pixels                        | Not yet                          |
 | Lock screen                                                                           | Run with another desktop in its place | Compiled                                          | Run, with i3lock and xsecurelock |
-| What the system asks the person                                                       | Not yet, it is turned off there       | Local network. The rest was already allowed there | It asks nothing                  |
+| What the system asks the person                                                       | Run, in the middle of a session       | Local network. The rest was already allowed there | It asks nothing                  |
 | A program opened as administrator, and Lume opened again as one                       | Run, without the question             | Does not apply                                    | Does not apply                   |
 | Voice with a real microphone                                                          | Not yet                               | Not yet                                           | Not yet                          |
+| Put over the version that is published                                                | Run, also while that one is open      | Not yet                                           | Run                              |
 | Signed installer                                                                      | Not yet                               | Not yet                                           | It is not signed                 |
+
+Windows 11 was tried by hand and not in `desktop-check`, on a computer with ARM, where the application is translated while it runs. There, and in Server 2022 and 2025, a monitor that does not exist was plugged and unplugged, with each one showing things in a different size, from 100 to 175 %.
 
 On Linux, in the window that asks which file to send, only its button chooses: the Enter key cancels and a double click does nothing. It is what Electron 45 does with GTK, also without Lume.
 

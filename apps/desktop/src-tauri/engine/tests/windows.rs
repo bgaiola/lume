@@ -9,7 +9,11 @@ use std::{
     ffi::c_void,
     ops::Deref,
     process::{Child, Command},
-    sync::{mpsc::channel, Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicU16, Ordering::Relaxed},
+        mpsc::channel,
+        Mutex, MutexGuard, PoisonError,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -41,7 +45,10 @@ use windows::{
             },
         },
         UI::{
-            HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
+            HiDpi::{
+                SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, DPI_AWARENESS_CONTEXT_UNAWARE,
+            },
             Input::KeyboardAndMouse::{
                 GetAsyncKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, SwapMouseButton,
                 INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
@@ -56,8 +63,11 @@ const RED: u32 = 0xC8_1E_1E;
 const TITLE: &str = "Pedido 1024";
 const OPEN_MENU: u32 = WM_APP;
 const BE_BUSY: u32 = WM_APP + 1;
+const BUSY: Duration = Duration::from_millis(400);
 /// Belongs to no program: the window of the test is then of somebody else.
 const NOBODY: u32 = 1;
+/// The program does something else as soon as it knows that this key is down, before what comes after.
+static STOPS_AT: AtomicU16 = AtomicU16::new(0);
 
 /// What the board has received, and the modifiers that were down in that moment.
 #[derive(Default)]
@@ -155,6 +165,15 @@ unsafe extern "system" fn board(window: HWND, what: u32, w: WPARAM, l: LPARAM) -
     LRESULT(0)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Ordinary,
+    /// Its box is like the one of Notepad in Windows 11.
+    LikeNotepad,
+    /// Made before there were screens with larger letters: the system enlarges what it paints.
+    Old,
+}
+
 struct Board {
     window: isize,
     text: isize,
@@ -162,11 +181,17 @@ struct Board {
 }
 impl Board {
     fn open(title: &str, place: Rect) -> Self {
+        Self::start(title, place, Kind::Ordinary)
+    }
+    fn start(title: &str, place: Rect, what: Kind) -> Self {
         let (tell, told) = channel();
         let title = HSTRING::from(title);
         let thread = thread::spawn(move || {
             // SAFETY: an ordinary window with an ordinary child, both of this thread.
             unsafe {
+                if what == Kind::Old {
+                    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+                }
                 let program = GetModuleHandleW(None).unwrap().into();
                 let class = WNDCLASSW {
                     style: CS_DBLCLKS,
@@ -204,12 +229,30 @@ impl Board {
                     width: place.width,
                     height: 80,
                 };
-                let text = open(w!("EDIT"), &HSTRING::new(), style, inside, Some(window));
+                let mut kind = w!("EDIT");
+                if what == Kind::LikeNotepad {
+                    let mut class = WNDCLASSW::default();
+                    GetClassInfoW(None, kind, &mut class).unwrap();
+                    kind = w!("RichEditD2DPT");
+                    class.lpszClassName = kind;
+                    class.hInstance = program;
+                    RegisterClassW(&class);
+                }
+                let text = open(kind, &HSTRING::new(), style, inside, Some(window));
                 tell.send((window.0 as isize, text.0 as isize)).unwrap();
                 let mut message = MSG::default();
                 while GetMessageW(&mut message, None, 0, 0).as_bool() {
                     let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
+                    if what == Kind::LikeNotepad && message.message == WM_CHAR {
+                        look_at_the_word(message.wParam);
+                    }
+                    let key = message.wParam.0 as u16;
+                    if message.message == WM_KEYDOWN
+                        && STOPS_AT.compare_exchange(key, 0, Relaxed, Relaxed).is_ok()
+                    {
+                        thread::sleep(BUSY);
+                    }
                 }
             }
         });
@@ -262,12 +305,51 @@ impl Drop for Board {
     }
 }
 
+/// What Notepad does in Windows 11 when a word ends. It takes a while, and what arrives meanwhile is taken
+/// together: then Windows says of each letter what the last one was.
+fn look_at_the_word(letter: WPARAM) {
+    let letter = char::from_u32(letter.0 as u32);
+    if letter.is_some_and(char::is_alphanumeric) {
+        return;
+    }
+    thread::sleep(Duration::from_millis(5));
+    let mut waiting = vec![MSG::default()];
+    // SAFETY: the messages of the windows of this thread.
+    unsafe {
+        let next = |message| PeekMessageW(message, None, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE);
+        while next(waiting.last_mut().unwrap()).as_bool() {
+            waiting.push(MSG::default());
+        }
+        waiting.pop();
+        for message in &waiting {
+            let _ = TranslateMessage(message);
+            DispatchMessageW(message);
+        }
+    }
+}
+
 /// A point of the board, below the box, on the screen.
 fn place(board: HWND, x: i32, y: i32) -> (i32, i32) {
     let mut point = POINT { x, y: 100 + y };
     // SAFETY: only a question.
     assert!(unsafe { ClientToScreen(board, &mut point) }.as_bool());
     (point.x, point.y)
+}
+/// Two points of the screen, near opposite corners of what the board paints. Below its box, which is not red.
+fn far_apart(board: HWND) -> [(i32, i32); 2] {
+    let mut inside = RECT::default();
+    // SAFETY: only a question.
+    unsafe { GetClientRect(board, &mut inside) }.unwrap();
+    [
+        (12, inside.bottom / 2),
+        (inside.right - 12, inside.bottom - 12),
+    ]
+    .map(|(x, y)| {
+        let mut point = POINT { x, y };
+        // SAFETY: only a question.
+        assert!(unsafe { ClientToScreen(board, &mut point) }.as_bool());
+        (point.x, point.y)
+    })
 }
 /// The main monitor. From then on the test measures like the engine, in real pixels.
 fn screen() -> Rect {
@@ -333,6 +415,14 @@ impl Deref for Computer {
     }
 }
 impl Computer {
+    /// Whether the picture of an area has the colour of the board at a point of the screen.
+    fn shows_the_board(&self, area: Rect, place: (i32, i32)) -> bool {
+        let picture = self.picture(0);
+        let (width, height) = picture.size();
+        let (x, y) = within(area, place);
+        let along = |part: f64, length: u32| (part * f64::from(length - 1)).round() as u32;
+        picture.has((along(x, width), along(y, height)), RED)
+    }
     /// `owner`: whose windows are the ones of Lume.
     fn start(owner: u32) -> Self {
         static ALONE: Mutex<()> = Mutex::new(());
@@ -506,6 +596,29 @@ impl Drop for LeftHanded {
     }
 }
 
+/// Otherwise the last moment of what is drawn with a key down would be as if it was not.
+#[test]
+fn the_button_goes_up_before_what_is_held_with_it() {
+    let computer = Computer::start(NOBODY);
+    computer.share_monitor("Monitor 1");
+    let technician = computer.control();
+    computer.board.received();
+    for turn in 0..60 {
+        technician.does(computer.down(40, 40, &[Modifier::Shift]));
+        technician.does(computer.go(140 + turn, 120));
+        technician.does(computer.up(140 + turn, 120));
+        let limit = Instant::now() + Duration::from_secs(2);
+        while notes().written.len() < 3 && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(2));
+        }
+        let received = std::mem::take(&mut notes().written);
+        assert!(
+            received.len() >= 3 && received.iter().all(|what| what.starts_with("Shift+")),
+            "{turn}: {received:?}"
+        );
+    }
+}
+
 #[test]
 fn a_click_is_the_same_for_people_who_change_the_buttons() {
     if is_wine() {
@@ -611,6 +724,50 @@ fn text_arrives_as_it_is() {
     let long = "Una línea bastante larga. ".repeat(40);
     technician.types(&long);
     computer.board.writes(&long);
+}
+
+#[test]
+fn a_program_that_looks_at_each_word_gets_every_letter() {
+    let computer = Computer::start(NOBODY);
+    computer.share_monitor("Monitor 1");
+    let technician = computer.control();
+    let place = Rect {
+        x: 100,
+        y: 80,
+        width: 600,
+        height: 400,
+    };
+    let notepad = Board::start("Notas", place, Kind::LikeNotepad);
+    bring(notepad.window());
+    technician.does(click(computer.screen, notepad.place(40, -80)));
+    let text = "3.450 € más IVA,\t2 días 😀.\nVale ";
+    technician.types(text);
+    // One by one, like somebody who types.
+    for letter in text.chars() {
+        technician.types(&letter.to_string());
+    }
+    let expected = text.repeat(2).replace('\n', "\r\n");
+    notepad.writes(&expected);
+    // Nothing is lost while it does something else, and nothing goes before what was sent first.
+    let is_busy = || {
+        let time = WPARAM(BUSY.as_millis() as usize);
+        // SAFETY: to a window of this program.
+        unsafe { PostMessageW(Some(notepad.window()), BE_BUSY, time, LPARAM(0)) }.unwrap();
+    };
+    is_busy();
+    technician.types("y puntoo");
+    is_busy();
+    technician.presses("Backspace", &[]);
+    technician.types(".");
+    is_busy();
+    technician.does(click(computer.screen, notepad.place(1, -94)));
+    technician.types("Son ");
+    notepad.writes(&format!("Son {expected}y punto."));
+    // Not even when it has only seen the first half of a combination.
+    STOPS_AT.store(VK_SHIFT.0, Relaxed);
+    technician.presses("Home", &[Modifier::Shift]);
+    technician.types("Eran ");
+    notepad.writes(&format!("Eran {expected}y punto."));
 }
 
 #[test]
@@ -785,6 +942,121 @@ fn a_shared_window_is_only_seen_and_touched_in_front() {
         let answer = computer.engine.share_frame(SESSION, 0);
         answer.is_err_and(|why| why.starts_with("Session ended"))
     });
+}
+
+/// Workshops are full of them. Where everything is shown larger, the system enlarges what they paint.
+#[test]
+fn an_old_program_is_seen_whole_and_touched_in_its_place() {
+    let computer = Computer::start(NOBODY);
+    let place = Rect {
+        x: 80,
+        y: 60,
+        width: 480,
+        height: 320,
+    };
+    let old = Board::start("Programa antiguo", place, Kind::Old);
+    bring(old.window());
+    let shared = old.window().0 as usize as u32;
+    computer.engine.begin_share(true, SESSION, shared).unwrap();
+    let technician = computer.control();
+    let area = computer.engine.shared_area().unwrap();
+    old.received();
+    for place in far_apart(old.window()) {
+        assert!(computer.shows_the_board(area, place), "{place:?}, {area:?}");
+        technician.does(click(area, place));
+        assert_eq!(old.received(), ["down", "up"]);
+        assert_eq!(pointer(), place);
+    }
+}
+
+/// Where there are two. Each one is somewhere, and shows things as large as its owner likes.
+#[test]
+fn a_second_monitor_is_seen_and_touched_in_its_place() {
+    let computer = Computer::start(NOBODY);
+    let (engine, board) = (&computer.engine, &computer.board);
+    let monitors = engine.share_displays().unwrap();
+    let Some(second) = monitors.iter().find(|monitor| !monitor.primary) else {
+        println!("SKIPPED: this computer has only one monitor");
+        return;
+    };
+    computer.share_monitor("Monitor 2");
+    let area = engine.shared_area().unwrap();
+    println!("{monitors:?}, the second one in {area:?}");
+    assert_eq!(area.size(), (second.width, second.height));
+    let technician = computer.control();
+    let last = |start: i32, length: u32| start + length as i32 - 1;
+    let corners = [
+        (area.x, area.y),
+        (last(area.x, area.width), last(area.y, area.height)),
+    ];
+    for corner in corners {
+        technician.does(go(area, corner));
+        assert_eq!(pointer(), corner);
+    }
+
+    // An ordinary program and an old one, each of them in both monitors.
+    let place = Rect {
+        x: 80,
+        y: 60,
+        width: 480,
+        height: 320,
+    };
+    let old = Board::start("Programa antiguo", place, Kind::Old);
+    for board in [board, &old] {
+        engine
+            .switch_display(true, SESSION, second.id)
+            .expect("the second one");
+        move_to(board.window(), area.x + 90, area.y + 70);
+        let places = far_apart(board.window());
+        until("the program in the second one", || {
+            places
+                .iter()
+                .all(|place| computer.shows_the_board(area, *place))
+        });
+        let technician = computer.technician();
+        board.received();
+        for place in places {
+            technician.does(click(area, place));
+            assert_eq!(board.received(), ["down", "up"]);
+            assert_eq!(pointer(), place);
+        }
+
+        move_to(board.window(), 90, 70);
+        engine
+            .switch_display(true, SESSION, monitors[0].id)
+            .expect("the first one");
+        let places = far_apart(board.window());
+        until("the program in the first one", || {
+            places
+                .iter()
+                .all(|place| computer.shows_the_board(computer.screen, *place))
+        });
+        let technician = computer.technician();
+        board.received();
+        for place in places {
+            technician.does(click(computer.screen, place));
+            assert_eq!(board.received(), ["down", "up"]);
+            assert_eq!(pointer(), place);
+        }
+    }
+
+    // Alone, and taken from one monitor to the other.
+    for board in [board, &old] {
+        let shared = board.window().0 as usize as u32;
+        for corner in [(area.x + 90, area.y + 70), (90, 70)] {
+            move_to(board.window(), corner.0, corner.1);
+            engine.begin_share(true, SESSION, shared).unwrap();
+            let technician = computer.control();
+            let area = engine.shared_area().unwrap();
+            board.received();
+            for place in far_apart(board.window()) {
+                assert!(computer.shows_the_board(area, place), "{place:?}, {area:?}");
+                technician.does(click(area, place));
+                assert_eq!(board.received(), ["down", "up"]);
+                assert_eq!(pointer(), place);
+            }
+        }
+    }
 }
 
 /// A program that opens something heavy neither paints nor listens for a while. It is seen as it was, like

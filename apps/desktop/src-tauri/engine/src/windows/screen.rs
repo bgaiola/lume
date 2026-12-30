@@ -34,7 +34,7 @@ use windows::{
         },
         UI::{
             HiDpi::{
-                SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
+                GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             WindowsAndMessaging::{
@@ -52,16 +52,24 @@ const REVIEW: Duration = Duration::from_secs(1);
 /// Owners do not go in circles. This only stops a broken one.
 const DEPTH: usize = 32;
 
-/// While it lives, everything in this thread is measured in the real pixels of each monitor, whatever the
-/// program around says about itself.
-pub(super) struct RealPixels(DPI_AWARENESS_CONTEXT);
-impl RealPixels {
-    pub fn here() -> Self {
+/// While it lives, this thread measures in a way of its own, whatever the program around says about itself.
+pub(super) struct Measure(DPI_AWARENESS_CONTEXT);
+impl Measure {
+    /// In the real pixels of each monitor.
+    pub fn in_pixels() -> Self {
+        Self::with(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+    }
+    /// Like the program of a window.
+    fn like(window: HWND) -> Self {
+        // SAFETY: only a question.
+        Self::with(unsafe { GetWindowDpiAwarenessContext(window) })
+    }
+    fn with(way: DPI_AWARENESS_CONTEXT) -> Self {
         // SAFETY: only changes how this thread measures.
-        Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+        Self(unsafe { SetThreadDpiAwarenessContext(way) })
     }
 }
-impl Drop for RealPixels {
+impl Drop for Measure {
     fn drop(&mut self) {
         // SAFETY: puts back what there was.
         unsafe { SetThreadDpiAwarenessContext(self.0) };
@@ -335,6 +343,16 @@ pub(super) fn frame(window: HWND) -> Option<(Rect, Rect)> {
     Some((all, if inside { seen } else { all }))
 }
 
+/// How large a window believes that it is. Where things are shown larger, the system enlarges what paint the
+/// programs from before that.
+pub(super) fn own_size(window: HWND) -> Option<(u32, u32)> {
+    let _like_it = Measure::like(window);
+    let mut all = RECT::default();
+    // SAFETY: only a question.
+    unsafe { GetWindowRect(window, &mut all) }.ok()?;
+    Some(rect(&all).size())
+}
+
 /// The window under a point. The pointer never leaves the monitors: what is aimed outside would land
 /// somewhere else.
 pub(super) fn window_at((x, y): (i32, i32)) -> Option<HWND> {
@@ -423,19 +441,19 @@ pub(super) fn windows(owner: u32) -> Result<Vec<OpenWindow>, String> {
         })
         .collect())
 }
-fn is_part_of_the_desktop(window: HWND) -> bool {
+/// The kind of window that it is, as its program calls it.
+pub(super) fn class(window: HWND) -> String {
     let mut class = [0u16; 64];
-    // SAFETY: only questions.
-    let (length, style) = unsafe {
-        (
-            GetClassNameW(window, &mut class),
-            GetWindowLongPtrW(window, GWL_EXSTYLE),
-        )
-    };
-    let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+    // SAFETY: only a question.
+    let length = unsafe { GetClassNameW(window, &mut class) };
+    String::from_utf16_lossy(&class[..length.max(0) as usize])
+}
+fn is_part_of_the_desktop(window: HWND) -> bool {
+    // SAFETY: only a question.
+    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
     style as u32 & WS_EX_TOOLWINDOW.0 != 0
         || matches!(
-            class.as_str(),
+            class(window).as_str(),
             "Progman"
                 | "WorkerW"
                 | "Shell_TrayWnd"
@@ -505,7 +523,7 @@ mod tests {
 
     #[test]
     fn a_monitor_keeps_its_number() {
-        let _pixels = RealPixels::here();
+        let _pixels = Measure::in_pixels();
         let first = screens();
         assert!(!first.is_empty());
         let mut screens = Screens::default();
