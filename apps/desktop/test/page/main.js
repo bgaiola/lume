@@ -40,6 +40,7 @@ addEventListener('securitypolicyviolation', ({ violatedDirective, blockedURI }) 
 /** What this window is, before asking anything of it. */
 const facts = async () => ({
   address: location.href,
+  size: [outerWidth, outerHeight],
   secure: isSecureContext,
   languages: [...navigator.languages],
   agent: navigator.userAgent,

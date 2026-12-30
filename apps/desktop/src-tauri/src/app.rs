@@ -62,7 +62,6 @@ impl Lume {
             before: Mutex::default(),
         }
     }
-    /// The page has gone away, and whatever was shared belonged to it.
     fn stop(&self) {
         self.engine.stop();
         self.engine.downloads.abandon();
@@ -132,12 +131,14 @@ fn open(app: &AppHandle, code: Option<&str>) -> tauri::Result<()> {
             _ => PermissionResponse::Deny,
         })
         .on_page_load(|window, load| {
-            let lume = window.state::<Lume>();
             let ready = matches!(load.event(), PageLoadEvent::Finished);
             if !ready {
-                lume.stop();
+                lost(window.app_handle());
+            } else if system::is_in_front(&window) {
+                // On Windows, the page that takes the place of another would not receive the keyboard.
+                let _ = window.as_ref().set_focus();
             }
-            lume.ready.store(ready, Ordering::SeqCst);
+            window.state::<Lume>().ready.store(ready, Ordering::SeqCst);
         })
         .build()?;
     system::settle(&window)
@@ -166,9 +167,14 @@ pub fn show(app: &AppHandle, code: Option<String>) {
     };
 }
 
-/// The process of the page is no longer there to ask for anything.
+/// The page has gone away, and whatever was shared belonged to it. The next one starts with the window as
+/// it always is.
 pub fn lost(app: &AppHandle) {
     app.state::<Lume>().stop();
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.set_content_protected(false);
+        let _ = restore(&window);
+    }
 }
 
 /// Runs in the main thread, so it only hands over what takes time.

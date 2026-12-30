@@ -228,11 +228,13 @@ test('does what the page of the customer needs, and nothing else', async () => {
   }
 });
 
-test('when its page stops, it starts again and is not sharing', async () => {
+test('when its page stops, another one starts from the beginning', async () => {
   await follow('lume://SHARE');
-  await heard('SHARE');
+  const { size } = await heard('SHARE');
   await system.stopPage();
-  assert.equal((await heard('FACTS')).how, 'start');
+  const next = await heard('FACTS');
+  assert.equal(next.how, 'start');
+  assert.deepEqual(next.size, size);
 });
 
 test('closing the window ends everything', async () => {

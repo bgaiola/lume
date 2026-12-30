@@ -94,8 +94,13 @@ function openWindow(code) {
     if (!isStart(event.url)) event.preventDefault();
   });
 
-  // Whatever was shared belonged to the page that is leaving.
-  const stop = () => void helper.own({ command: 'stop' }).catch(() => undefined);
+  // Whatever was shared belonged to the page that is leaving, and the next one starts with the window as it
+  // always is.
+  const stop = () => {
+    void helper.own({ command: 'stop' }).catch(() => undefined);
+    restore();
+  };
+  let before;
   page.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) stop();
   });
@@ -104,7 +109,6 @@ function openWindow(code) {
     if (reason !== 'clean-exit') setTimeout(() => win.isDestroyed() || open(), 1_000);
   });
 
-  let before;
   async function shrink() {
     const shared = await helper.own({ command: 'shared_area' });
     const here = screen.getDisplayMatching(win.getBounds());
