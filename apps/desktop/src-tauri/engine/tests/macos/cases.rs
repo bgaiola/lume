@@ -1158,7 +1158,7 @@ fn measure() {
             height: main.height - 25,
         },
     ));
-    let painting = Arc::new(Mutex::new(true));
+    let (painting, began) = (Arc::new(Mutex::new(true)), Instant::now());
     let (paints, writes) = (painting.clone(), board.clone());
     let painter = thread::spawn(move || {
         while *lock(&paints) {
@@ -1170,5 +1170,8 @@ fn measure() {
     crate::common::measure(&viewer, processor, || {
         *lock(&painting) = false;
         painter.join().unwrap();
+        // The most there could be.
+        let painted = lock(&board.heard).len() as f64 / began.elapsed().as_secs_f64();
+        println!("The other program painted {painted:.1} times a second");
     });
 }

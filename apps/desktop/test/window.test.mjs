@@ -16,11 +16,12 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { env, platform } from 'node:process';
+import { env, kill, platform } from 'node:process';
 import { after, test as declare } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,7 @@ const system = {
     name: 'windows',
     language: async () => (await run('powershell', ['(Get-UICulture).Name'])).stdout.trim(),
     visit: (link) => run('powershell', ['Start-Process', link]),
-    find: () => run('powershell', ['(Get-Process lume-desktop -ErrorAction Ignore).Id']),
+    find: () => run('tasklist', ['/NH', '/FO', 'CSV', '/FI', 'IMAGENAME eq lume-desktop.exe']),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
     photograph: (file) =>
       run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside('photograph.ps1'), file]),
@@ -136,7 +137,9 @@ async function follow(link) {
 const reports = (code) => join(downloads, `lume-${code}.json`);
 async function heard(code, seconds = 60) {
   const file = reports(code);
-  for (let left = seconds * 10; !existsSync(file); left -= 1) {
+  // Its name is kept for it, empty, a moment before.
+  const arrived = () => existsSync(file) && statSync(file).size > 0;
+  for (let left = seconds * 10; !arrived(); left -= 1) {
     assert.ok(left > 0, `The page never said anything of ${code}`);
     await wait(100);
   }
@@ -174,8 +177,24 @@ async function closeThatOne() {
   }
 }
 
+/** With its page started, unless it already was. */
+async function ready() {
+  if (window) return;
+  await open();
+  await heard('FACTS');
+}
+/** Leaves nothing open and nothing said, whatever happened. */
+async function giveUp() {
+  window?.stop();
+  window = undefined;
+  const pid = await running();
+  if (pid) kill(Number(pid), 'SIGKILL');
+  for (const file of readdirSync(downloads)) {
+    if (/^lume-.*\.json$/.test(file)) rmSync(join(downloads, file));
+  }
+}
 // This would wait for it.
-after(() => window?.stop?.());
+after(() => window?.stop());
 
 const photograph = async (name) => {
   if (pictures) await system.photograph(join(pictures, `${name}.png`)).catch(console.error);
@@ -187,6 +206,7 @@ function test(name, body, only = true) {
       await body();
     } catch (error) {
       await photograph(name);
+      await giveUp();
       throw error;
     }
   });
@@ -207,6 +227,7 @@ test('opens on the session of a link, in the language of the person', async () =
 });
 
 test('does what the page of the customer needs, and nothing else', async () => {
+  await ready();
   await follow('lume://CHECK');
   const found = await heard('CHECK', 90);
   assert.equal(found.how, 'link');
@@ -255,6 +276,7 @@ test('does what the page of the customer needs, and nothing else', async () => {
 });
 
 test('when its page stops, another one starts from the beginning', async () => {
+  await ready();
   await follow('lume://DESKS');
   const { size, screen } = await heard('DESKS');
   if (system.place) {
@@ -271,6 +293,7 @@ test('when its page stops, another one starts from the beginning', async () => {
 });
 
 test('closing the window ends everything', async () => {
+  await ready();
   await follow('lume://SHARE');
   await heard('SHARE');
   await close();
@@ -285,8 +308,7 @@ test('a link opens it when it was closed', async () => {
 });
 
 async function openAgain() {
-  await open();
-  await heard('FACTS');
+  await ready();
   await follow('lume://RUNAS');
   assert.equal(await soon('the end of the first one', window.ended), 0);
   window = undefined;
@@ -298,8 +320,7 @@ test('opens again as administrator', openAgain, platform === 'win32');
 
 // The last one, because those programs stay in front.
 test('files and pages open in the programs of the person', async () => {
-  await open();
-  await heard('FACTS');
+  await ready();
   await follow('lume://HANDS');
   const { opened } = await heard('HANDS');
   const windows = opened.map(({ title, app }) => `${title} (${app})`);

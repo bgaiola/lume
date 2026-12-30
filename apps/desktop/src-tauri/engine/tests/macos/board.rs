@@ -70,15 +70,13 @@ define_class!(
             let [_, red, green, blue] = colour;
             NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0).setFill();
             NSRectFill(self.bounds());
-            if page.get() > 0 {
-                for line in 0..self.bounds().size.height as u64 / 16 {
-                    let page = page.get();
-                    let text = format!("{page} línea {line} de un documento con bastante texto ");
-                    let text = NSString::from_str(&(text + &format!("{:0220}", page * line)));
-                    let place = NSPoint::new(0.0, line as f64 * 16.0);
-                    // SAFETY: without attributes there is nothing that can be wrong in them.
-                    unsafe { text.drawAtPoint_withAttributes(place, None) };
-                }
+            let page = page.get();
+            if page > 0 {
+                let line = |line| format!("{page} línea {line} de un documento con bastante texto {:0220}\n", page * line);
+                let text: String = (0..self.bounds().size.height as u64 / 14).map(line).collect();
+                // SAFETY: without attributes there is nothing that can be wrong in them.
+                unsafe { NSString::from_str(&text).drawAtPoint_withAttributes(NSPoint::ZERO, None) };
+                tell("painted");
             }
         }
         #[unsafe(method(mouseDown:))]

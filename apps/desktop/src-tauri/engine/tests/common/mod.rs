@@ -61,8 +61,19 @@ impl Viewer {
         }
     }
 
+    /// With the patience of the page, because a computer can be busy opening something.
     pub fn frame(&self, after: u32) -> Frame {
-        Frame::read(&self.engine.share_frame(SESSION, after).unwrap())
+        let limit = Instant::now() + Duration::from_secs(10);
+        loop {
+            match self.engine.share_frame(SESSION, after) {
+                Ok(bytes) => return Frame::read(&bytes),
+                Err(why) => assert!(
+                    why.starts_with("Capture interrupted") && Instant::now() < limit,
+                    "{why}"
+                ),
+            }
+            thread::sleep(Duration::from_millis(350));
+        }
     }
     /// The next picture.
     pub fn picture(&self, mut after: u32) -> Frame {
