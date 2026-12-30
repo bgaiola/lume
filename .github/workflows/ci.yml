@@ -9,6 +9,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # On Mondays, with the Chrome that everybody will have a month later: one day
+  # it changed how a page scrolls, and nobody could have entered a session.
+  schedule:
+    - cron: '20 5 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -69,8 +73,10 @@ jobs:
       - *pnpm
       - *node
       - *install
-      - run: pnpm exec playwright-core install --with-deps ${{ matrix.suite == 'browsers' && 'firefox webkit' || 'chromium' }}
+      - run: pnpm exec playwright-core install --with-deps ${{ matrix.suite == 'browsers' && 'firefox webkit' || github.event_name == 'schedule' && 'chrome-beta' || 'chromium' }}
       - run: node --test --test-timeout=300000 scripts/e2e/${{ matrix.suite }}.test.mjs
+        env:
+          LUME_TEST_CHROME: ${{ github.event_name == 'schedule' && '/opt/google/chrome-beta/chrome' || '' }}
 
   server:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}

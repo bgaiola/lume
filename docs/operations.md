@@ -141,3 +141,5 @@ docker exec lume-production-db psql -U lume -d lume -c 'TRUNCATE "SecondStep"'
 ## Checks on GitHub
 
 They run on GitHub's machines, which cost nothing for a public repository. If this one stops being public, set the variable `CI_RUNNER` to a runner of our own. Never before: in a public repository anybody can propose a change that runs there. The alarm then spends about 2,900 minutes a month, so give it a longer interval.
+
+On Mondays `ci` also runs the sessions with the Chrome that comes out a month later (`chrome-beta`). If it fails, GitHub writes to whoever last touched its schedule: there are some weeks left to fix it. `playwright-core` brings the browsers of every other run, so keep it up to date.

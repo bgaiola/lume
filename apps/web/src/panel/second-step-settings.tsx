@@ -221,7 +221,9 @@ function RecoveryCodes({ codes, done }: { codes: string[]; done: () => void }): 
   const [copied, setCopied] = useState(false);
   const text = codes.join('\n');
   // What had the focus has gone, and this is what comes next.
-  useEffect(() => title.current?.focus(), [codes]);
+  useEffect(() => {
+    title.current?.focus();
+  }, [codes]);
   return (
     <div role="group" aria-labelledby={id} className="secret">
       <h3 ref={title} id={id} tabIndex={-1} className="font-semibold">

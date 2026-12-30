@@ -60,6 +60,8 @@ docker run -d --rm --name lume-test-db -p 127.0.0.1:55433:5432 -e POSTGRES_USER=
 pnpm exec playwright-core install --with-deps chromium firefox webkit
 ```
 
+`LUME_E2E_ENGINE=firefox` or `webkit` changes the browser, and `LUME_TEST_CHROME=/usr/bin/google-chrome-stable` the Chrome. `scripts/site/browsers.mjs` has the oldest ones that the pages are built for.
+
 A few rules:
 
 - Code and comments in English. What people read, in Spanish from Spain, with its translation in `src/texts/{pt,en}.json`. A test fails if one is missing. No long dashes.

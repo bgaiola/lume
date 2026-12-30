@@ -22,7 +22,9 @@ function LoginPage(): JSX.Element {
   const { enter, ticket, forget } = useEntrance();
 
   // The link in the message opens another tab. It goes on to the same place.
-  useEffect(() => rememberNext(next), [next]);
+  useEffect(() => {
+    rememberNext(next);
+  }, [next]);
 
   const send = useMutation({
     mutationFn: (address: string) => {

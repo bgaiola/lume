@@ -48,6 +48,12 @@ module.exports = {
             selector: 'Literal[regex.pattern=/\\(\\?<[=!]/]',
             message: 'Safari cannot read an expression that looks behind until 16.4.',
           },
+          {
+            // Chrome 156 began to answer `scrollTo` with a promise, and every page that did this broke.
+            selector:
+              'CallExpression[callee.name=/^use(Layout)?Effect$/] > ArrowFunctionExpression > CallExpression.body',
+            message: 'What an effect returns is called later. Write it inside braces.',
+          },
         ],
       },
     },

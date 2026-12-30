@@ -121,7 +121,9 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(
   }, [stream]);
 
   const shown = drawn && (stream !== null || stale);
-  useEffect(() => changed.current.onPicture(shown), [shown]);
+  useEffect(() => {
+    changed.current.onPicture(shown);
+  }, [shown]);
   useEffect(() => {
     if (!stream && !stale) {
       // Nothing of the customer's screen remains here once they stop showing it.
