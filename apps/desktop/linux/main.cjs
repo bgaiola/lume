@@ -111,7 +111,10 @@ function openWindow(code) {
     const hidden = [here, ...screen.getAllDisplays()].find(
       (display) => !shared || !touches(area(display), shared),
     );
-    const { x, y, width, height } = (hidden ?? here).workArea;
+    const chosen = hidden ?? here;
+    // Once it is small, it stays where the person left it.
+    if (before && chosen === here) return;
+    const { x, y, width, height } = chosen.workArea;
     before ??= { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
     win.unmaximize();
     win.setMinimumSize(compact.width - 40, compact.height - 100);
@@ -155,7 +158,12 @@ function openWindow(code) {
     const { bytes, ...args } = Object(given);
     if (Object.hasOwn(own, command)) return own[command](args);
     if (!native.has(command)) throw new Error('Unknown action');
-    return helper.page({ ...args, command }, win.isFocused(), bytes);
+    const answer = helper.page({ ...args, command }, win.isFocused(), bytes);
+    // The small window can be in the monitor that is shown from now on.
+    if (command === 'switch_display') {
+      void answer.then(() => before && shrink()).catch(() => undefined);
+    }
+    return answer;
   });
 
   function open(code) {

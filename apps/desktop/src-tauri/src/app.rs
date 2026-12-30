@@ -215,6 +215,7 @@ fn hand_over(request: Request, bytes: Vec<u8>, window: &WebviewWindow, resolver:
         Request::BeginShare { .. } | Request::BeginDisplayShare { .. }
     );
     let decision = request.is_decision();
+    let switches = matches!(request, Request::SwitchDisplay { .. });
     if begins && focused {
         // Before the first picture.
         let _ = window.set_content_protected(true);
@@ -225,6 +226,9 @@ fn hand_over(request: Request, bytes: Vec<u8>, window: &WebviewWindow, resolver:
         let answer = catch_unwind(AssertUnwindSafe(|| engine.answer(request, focused, &bytes)));
         if decision {
             let _ = window.set_content_protected(engine.shared_area().is_some());
+        }
+        if switches {
+            step_aside(&window);
         }
         resolver.respond(match answer {
             Ok(Ok(Answer::Json(value))) => Ok(InvokeResponseBody::Json(value.to_string())),
@@ -319,10 +323,15 @@ fn shrink(window: &WebviewWindow) -> tauri::Result<()> {
     if screens.is_empty() {
         return Ok(());
     }
-    let chosen = place::choose(&screens, here.unwrap_or(0), lume.engine.shared_area());
+    let here = here.unwrap_or(0);
+    let chosen = place::choose(&screens, here, lume.engine.shared_area());
     let screen = &screens[chosen];
 
     let mut before = lock(&lume.before);
+    if before.is_some() && chosen == here {
+        // Once it is small, it stays where the person left it.
+        return Ok(());
+    }
     if before.is_none() {
         let maximised = window.is_maximized()?;
         window.unmaximize()?;
@@ -346,6 +355,15 @@ fn shrink(window: &WebviewWindow) -> tauri::Result<()> {
             height: size.1,
         },
     )
+}
+/// The small window can be in the monitor that is shown from now on.
+fn step_aside(window: &WebviewWindow) {
+    let small = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if lock(&small.state::<Lume>().before).is_some() {
+            let _ = shrink(&small);
+        }
+    });
 }
 fn restore(window: &WebviewWindow) -> tauri::Result<()> {
     let lume = window.state::<Lume>();
