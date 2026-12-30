@@ -183,6 +183,9 @@ pub fn equip(builder: Builder<Wry>) -> Builder<Wry> {
     builder
 }
 
+/// The page hears by itself that it is going to close.
+pub fn say_goodbye(_: &WebviewWindow) {}
+
 /// If the browser below stops, whatever was shared stops with it.
 pub fn settle(window: &WebviewWindow) -> tauri::Result<()> {
     let app = window.app_handle().clone();

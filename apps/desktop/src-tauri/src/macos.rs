@@ -7,6 +7,8 @@ use objc2_foundation::NSLocale;
 use std::{
     error::Error,
     process::{exit, Command},
+    thread,
+    time::Duration,
 };
 use tauri::{
     menu::{AboutMetadata, Menu, PredefinedMenuItem as Item, Submenu},
@@ -35,6 +37,15 @@ pub fn equip(builder: Builder<Wry>) -> Builder<Wry> {
         app::lost(page.app_handle());
         let _ = page.reload();
     })
+}
+
+/// Here nobody tells the page that it is going to close, and the technician would be left waiting
+/// for somebody who is gone.
+pub fn say_goodbye(window: &WebviewWindow) {
+    let _ = window.hide();
+    let _ = window.eval("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
+    // The page is another process. It only needs the time to send it.
+    thread::sleep(Duration::from_millis(300));
 }
 
 type Words = [&'static str; 15];

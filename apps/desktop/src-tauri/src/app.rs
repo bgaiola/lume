@@ -96,10 +96,19 @@ pub fn run() {
         .unwrap_or_else(|error| system::give_up(&error));
     app.run(|app, event| match event {
         RunEvent::WindowEvent {
-            event: WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed,
+            event: WindowEvent::CloseRequested { .. },
             ..
         }
-        | RunEvent::Exit => app.state::<Lume>().stop(),
+        | RunEvent::Exit => {
+            app.state::<Lume>().stop();
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                system::say_goodbye(&window);
+            }
+        }
+        RunEvent::WindowEvent {
+            event: WindowEvent::Destroyed,
+            ..
+        } => app.state::<Lume>().stop(),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             let links = urls.iter().map(|url| url.as_str());
@@ -120,6 +129,9 @@ fn open(app: &AppHandle, code: Option<&str>) -> tauri::Result<()> {
         // In a small screen, all of it over the bar of the system.
         .prevent_overflow_with_margin(LogicalSize::new(MARGIN, MARGIN))
         .center()
+        // On a Mac, the first click on a window that is not in front would only bring it there. This one is small and
+        // at hand while the person works in another: "Allow" is a single click.
+        .accept_first_mouse(true)
         .background_color(Color(0xf6, 0xf5, 0xf3, 0xff))
         // It keeps showing the screen while the person works in another window.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
