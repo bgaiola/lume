@@ -69,6 +69,8 @@
         "silent": true
       },
       "wix": {
+        "bannerPath": "installer/banner.bmp",
+        "dialogImagePath": "installer/dialog.bmp",
         "language": {
           "es-ES": {
             "localePath": "installer/es-ES.wxl"
