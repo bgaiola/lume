@@ -417,17 +417,20 @@ export async function allow(client, question) {
   await client.getByRole('button', { name: 'Permitir', exact: true }).click();
 }
 
+async function openChat(page) {
+  const chat = page.getByRole('button', { name: /^Chat/ });
+  const open = await chat.evaluate(({ ariaPressed, ariaExpanded }) => ariaPressed ?? ariaExpanded);
+  if (open === 'false') await chat.click();
+}
+export async function write(page, text) {
+  await openChat(page);
+  await page.getByLabel('Mensaje', { exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Enviar mensaje' }).click();
+}
 /** One of the two writes, the other reads it. */
 export async function say(from, to, text) {
-  for (const page of [from, to]) {
-    const chat = page.getByRole('button', { name: /^Chat/ });
-    const open = await chat.evaluate(
-      ({ ariaPressed, ariaExpanded }) => ariaPressed ?? ariaExpanded,
-    );
-    if (open === 'false') await chat.click();
-  }
-  await from.getByLabel('Mensaje', { exact: true }).fill(text);
-  await from.getByRole('button', { name: 'Enviar mensaje' }).click();
+  await openChat(to);
+  await write(from, text);
   await to.getByRole('log').getByText(text, { exact: true }).waitFor();
 }
 

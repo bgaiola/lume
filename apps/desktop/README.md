@@ -62,14 +62,24 @@ cargo test -p lume-engine
 
 ### The whole application
 
-`test/window.test.mjs` tries it once installed, with a page inside that uses everything the window offers and writes down what it saw. That page goes in when it is built:
+Two tests open the application once it is installed, and use the real mouse and the real keyboard.
+
+| Test                    | What it does                                                                                                      | What has to be inside                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `test/window.test.mjs`  | The window: its links, its sizes, who can see it, and what it leaves when it ends                                 | A page that uses everything and writes down what it saw    |
+| `test/session.test.mjs` | A whole session with a technician: the screen, the chat, the control, the clipboard, files both ways, and goodbye | The page of the customer, for the servers of this computer |
+
+What is inside goes in when it is built:
 
 ```bash
-# Windows and macOS
+# Windows and macOS. For a session, test/local.conf.json
 pnpm --filter @lume/desktop exec tauri build --config test/tauri.conf.json
 # Linux
 pnpm --filter @lume/client-web exec vite build --config ../desktop/test/page/vite.config.mjs
 bash apps/desktop/linux/package.sh
+# Linux, for a session
+pnpm -w desktop:web --local
+LUME_LOCAL_BUILD=1 bash apps/desktop/linux/package.sh
 ```
 
 Install it as anybody would, and say where the program is:
@@ -78,11 +88,11 @@ Install it as anybody would, and say where the program is:
 LUME_APPLICATION=/Applications/Lume.app/Contents/MacOS/lume-desktop node --test apps/desktop/test/window.test.mjs
 ```
 
-On Linux, with `apps/desktop/test/two-monitors.sh` before `node` it runs where nobody sees it, and with two monitors. On a Mac the system asks about the local network, and somebody has to say yes: `swift apps/desktop/test/attend.swift 600` in another terminal does.
+The one that holds a session starts the servers, so it also needs what `scripts/e2e/stack.mjs` asks for. With `apps/desktop/test/attended.sh` before `node`, both run where there is nobody: on Linux it gives them two monitors that nobody sees, and on a Mac it answers what the system asks.
 
 ### In GitHub
 
-`desktop-check` does all of that on Ubuntu 24.04, Windows Server 2025 and macOS 15, 26 and 27 when something here changes. It keeps what the screen showed for three days, and writes in its log how fast each system goes. Started by hand, it also leaves the installers, without a signature.
+`desktop-check` does all of that on Ubuntu 24.04, Windows Server 2025 and macOS 15, 26 and 27 when something here changes. On the Macs it also signs the image, with a certificate that only that computer knows. It keeps what the screen showed for three days, and writes in its log how fast each system goes. Started by hand, it also leaves the installers, without a signature.
 
 ## What has been run, and where
 
@@ -95,13 +105,15 @@ Version 0.4.0, on 30 December 2026. "Run" means that it happened there and what 
 | Mouse, keyboard, combinations, dragging, text of any language                         | Run                                   | Run                                               | Run                              |
 | Clipboard, and files with their mark of where they came from                          | Run                                   | Run                                               | Run, there is no mark            |
 | The installed application: links, small window, its own window out of reach, its ends | Run                                   | Run                                               | Run                              |
-| A whole session with the servers and a technician                                     | Not yet                               | Not yet                                           | Run                              |
+| A whole session with the servers and a technician                                     | Run                                   | Run                                               | Run                              |
 | More than one monitor                                                                 | Compiled                              | Compiled                                          | Run                              |
 | Lock screen                                                                           | Run with another desktop in its place | Compiled                                          | Run, with i3lock and xsecurelock |
 | What the system asks the person                                                       | Not yet, it is turned off there       | Local network. The rest was already allowed there | It asks nothing                  |
 | A program opened as administrator, and Lume opened again as one                       | Run, without the question             | Does not apply                                    | Does not apply                   |
 | Voice with a real microphone                                                          | Not yet                               | Not yet                                           | Not yet                          |
 | Signed installer                                                                      | Not yet                               | Not yet                                           | It is not signed                 |
+
+On Linux, in the window that asks which file to send, only its button chooses: the Enter key cancels and a double click does nothing. It is what Electron 45 does with GTK, also without Lume.
 
 ## What the person is asked, and when
 
@@ -173,5 +185,11 @@ Started by hand on a branch it builds the same, without a signature and without 
 | `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_CERTIFICATE_PROFILE` | Where it signs, and with which certificate                                          |
 
 While those of a system do not exist, its installer comes out without a signature and the system warns whoever opens it.
+
+The image for macOS can also be signed by hand, in the Mac that has the certificate. Put it in a folder with its `SHA256SUMS` and `scripts/macos/Firmar-Lume.command`, and open that one with a double click. It leaves the signed image in "Aprobado por Apple". Then replace the one in the draft, whose sum changes too:
+
+```bash
+gh release upload desktop-v0.4.0 --clobber Lume_0.4.0_aarch64.dmg SHA256SUMS
+```
 
 macOS asks again from time to time whether a program can go on seeing the screen. Apple can exempt those of remote support that apply for it (`com.apple.developer.persistent-content-capture`), and gives them a profile. With that profile in `APPLE_PROVISIONING_PROFILE`, the build adds `src-tauri/persistent-capture.conf.json`. It is apart because the system refuses to open an application that claims it without one.

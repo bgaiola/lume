@@ -1,6 +1,6 @@
 # Tries the desktop application on the systems it is for: first what shares the screen of the machine and takes
 # its mouse and its keyboard, reading back what arrived, and then the whole application, installed as anybody
-# would do it.
+# would do it, by itself and in a session with a technician.
 name: desktop-check
 
 on:
@@ -11,6 +11,7 @@ on:
       - 'apps/client-web/src/lib/desktop-share.ts'
       - 'scripts/desktop*'
       - 'scripts/desktop/**'
+      - 'scripts/e2e/{actors,stack}.mjs'
       - '.github/workflows/desktop-check.yml'
   pull_request:
     paths: *paths
@@ -85,7 +86,8 @@ jobs:
           fi
           cargo test --locked --release -p lume-engine -- --ignored --exact --nocapture measure
 
-  # Installed with a page inside that tries the window it is in. See apps/desktop/test.
+  # Installed with a page inside that tries the window it is in, and then with the one of the customer. See
+  # apps/desktop/test.
   application:
     name: application (${{ matrix.system }})
     runs-on: ${{ matrix.runner }}
@@ -155,8 +157,13 @@ jobs:
       - name: Install it
         if: runner.os == 'macOS'
         run: |
-          mkdir image
-          hdiutil attach -nobrowse -readonly -mountpoint image apps/desktop/src-tauri/target/release/bundle/dmg/Lume_*_aarch64.dmg
+          # Signed as whoever has the certificate does it, with one that only this computer knows.
+          mkdir signing image
+          cp scripts/macos/Firmar-Lume.command apps/desktop/src-tauri/target/release/bundle/dmg/Lume_*_aarch64.dmg signing
+          (cd signing && shasum -a 256 Lume_*.dmg > SHA256SUMS)
+          scripts/macos/own-certificate.sh 'Lume Prueba'
+          signing/Firmar-Lume.command --sin-apple --con 'Lume Prueba' | tee signing/said
+          hdiutil attach -nobrowse -readonly -mountpoint image "$(tail -1 signing/said)"
           ls -la image image/Lume.app/Contents/*
           ditto image/Lume.app /Applications/Lume.app
           # What the person sees, for whoever looks at the pictures of this run.
@@ -175,7 +182,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes imagemagick openbox wmctrl x11-xserver-utils xserver-xorg-video-dummy xterm \
+          sudo apt-get install --yes \
+            imagemagick mousepad openbox wmctrl x11-xserver-utils xdotool xserver-xorg-video-dummy xterm \
             ./apps/desktop/src-tauri/target/release/bundle/deb/Lume_*_amd64.deb
           echo 'LUME_APPLICATION=/opt/lume/lume' >> "$GITHUB_ENV"
 
@@ -185,23 +193,10 @@ jobs:
           if [[ $RUNNER_OS == Windows ]]; then echo "$line" >> /c/Windows/System32/drivers/etc/hosts
           else echo "$line" | sudo tee -a /etc/hosts; fi
       - name: Try it
-        run: |
-          around=()
-          if [[ $RUNNER_OS == Linux ]]; then around=(apps/desktop/test/two-monitors.sh); fi
-          if [[ $RUNNER_OS == macOS ]]; then
-            swift apps/desktop/test/attend.swift 600 &
-            person=$!
-            trap 'kill $person' EXIT
-          fi
-          "${around[@]}" node --test --test-reporter=spec apps/desktop/test/window.test.mjs
-        env:
+        run: apps/desktop/test/attended.sh node --test --test-reporter=spec apps/desktop/test/window.test.mjs
+        env: &try
           LUME_TEST_PICTURES: ${{ runner.temp }}/pictures
         timeout-minutes: 10
-      - name: What the screen showed
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: *pictures
-
       - name: Leave the computer as it was
         if: runner.os == 'Windows'
         shell: pwsh
@@ -213,7 +208,63 @@ jobs:
           if ($done.ExitCode) { exit $done.ExitCode }
           if ((Test-Path "$env:ProgramFiles\Lume") -or (Test-Path HKLM:\Software\Classes\lume)) { exit 1 }
 
-      # With the page of the customer, and without a signature. Only desktop-release publishes.
+      # From here on, with the page of the customer, for the servers of this same computer.
+      - name: Build it for a session
+        run: |
+          pnpm --filter @lume/api exec prisma generate
+          built=apps/desktop/src-tauri/target/release
+          case $RUNNER_OS in
+            Linux)
+              pnpm -w desktop:web --local
+              LUME_LOCAL_BUILD=1 bash apps/desktop/linux/package.sh
+              sudo dpkg --install $built/bundle/deb/Lume_*_amd64.deb
+              echo LUME_TEST_CHROME=/usr/bin/google-chrome >> "$GITHUB_ENV"
+              ;;
+            Windows)
+              pnpm --filter @lume/desktop exec tauri build --no-bundle --config test/local.conf.json
+              echo "LUME_APPLICATION=$(cygpath --windows --absolute $built/lume-desktop.exe)" >> "$GITHUB_ENV"
+              echo "LUME_TEST_CHROME=$PROGRAMFILES\Google\Chrome\Application\chrome.exe" >> "$GITHUB_ENV"
+              # The test reads the window through this. Whoever is an administrator, as here, can only say it like this.
+              MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' \
+                /v lume-desktop.exe /d --remote-debugging-port=9222
+              ;;
+            macOS)
+              pnpm --filter @lume/desktop exec tauri build --bundles app --config test/local.conf.json
+              rm -rf /Applications/Lume.app
+              ditto $built/bundle/macos/Lume.app /Applications/Lume.app
+              /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Lume.app
+              echo 'LUME_TEST_CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' >> "$GITHUB_ENV"
+              ;;
+          esac
+      - name: A database
+        run: |
+          case $RUNNER_OS in
+            Linux)
+              docker run --detach --publish 127.0.0.1:55433:5432 --env POSTGRES_USER=lume --env POSTGRES_PASSWORD=lume \
+                postgres:16-alpine
+              ;;
+            Windows)
+              powershell -Command 'Get-Service postgresql* | Set-Service -StartupType Manual -PassThru | Start-Service'
+              echo LUME_E2E_DATABASE_ADMIN_URL=postgresql://postgres:root@127.0.0.1:5432/postgres >> "$GITHUB_ENV"
+              ;;
+            macOS)
+              brew install --quiet postgresql@16
+              programs=$(brew --prefix postgresql@16)/bin
+              "$programs/initdb" --pgdata "$RUNNER_TEMP/database" --username lume --auth trust
+              "$programs/pg_ctl" --pgdata "$RUNNER_TEMP/database" --options '-p 55433 -h 127.0.0.1' --wait start
+              ;;
+          esac
+      - name: Hold a session
+        run: apps/desktop/test/attended.sh node --test --test-reporter=spec apps/desktop/test/session.test.mjs
+        env: *try
+        timeout-minutes: 12
+
+      - name: What the screen showed
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: *pictures
+
+      # The one of the public servers, and without a signature. Only desktop-release publishes.
       - name: Build what people would install
         if: github.event_name == 'workflow_dispatch'
         run: |

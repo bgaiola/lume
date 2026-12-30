@@ -29,6 +29,9 @@ import { siteHeaders } from '../site/headers.mjs';
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 const buildDir = path.join(root, 'node_modules/.cache/lume-e2e');
 const run = promisify(execFile);
+const windows = process.platform === 'win32';
+/** On Windows it is not a program, but something that only its command line understands. */
+const pnpm = (args, options) => run('pnpm', args, { ...options, shell: windows });
 /** Another copy of the API can stand in for this one, to test two branches together. */
 const apiDir = process.env.LUME_E2E_API_DIR ?? path.join(root, 'apps/api');
 
@@ -57,20 +60,16 @@ export async function buildApps() {
   const services = ['@lume/signaling...', '@lume/webrtc...'];
   if (!process.env.LUME_E2E_API_DIR) services.push('@lume/api...');
   const filters = services.flatMap((name) => ['--filter', name]);
-  await run('pnpm', [...filters, 'run', 'build'], { cwd: root });
+  await pnpm([...filters, 'run', 'build'], { cwd: root });
   await Promise.all(
     [
       ['apps/web', 'panel'],
       ['apps/client-web', 'client'],
     ].map(([app, out]) =>
-      run(
-        'pnpm',
-        ['exec', 'vite', 'build', '--outDir', path.join(buildDir, out), '--emptyOutDir'],
-        {
-          cwd: path.join(root, app),
-          env,
-        },
-      ),
+      pnpm(['exec', 'vite', 'build', '--outDir', path.join(buildDir, out), '--emptyOutDir'], {
+        cwd: path.join(root, app),
+        env,
+      }),
     ),
   );
 }
@@ -189,14 +188,40 @@ async function waitForHealth(url, child, log) {
   throw new Error(`No answer from ${url}:\n${log.join('')}`);
 }
 
-/** `secure`: every address is HTTPS, as in production. Safari does less without it. */
-export async function startStack({ relay = false, secure = false, env: extraEnv = {} } = {}) {
+/**
+ * `secure`: every address is HTTPS, as in production. Safari does less without it.
+ * `application`: where the application built for the servers of this computer looks for them.
+ */
+export async function startStack(options = {}) {
+  const cleanups = [];
+  const stop = async () => {
+    for (const clean of cleanups.splice(0).reverse()) {
+      try {
+        await clean();
+      } catch {
+        // Keep going: a failed cleanup must not hide the result of the test.
+      }
+    }
+  };
+  try {
+    return { ...(await startServers(options, cleanups)), stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+async function startServers(
+  { relay = false, secure = false, application = false, env: extraEnv = {} },
+  cleanups,
+) {
   if (!process.env.LUME_E2E_REUSE_BUILD) await buildApps();
   const certificate = secure ? await ownCertificate() : undefined;
-  const [apiPort, apiInner, sigPort, sigInner, panelPort, clientPort] = await Promise.all(
-    Array.from({ length: 6 }, freePort),
-  );
-  const at = (port) => `${secure ? 'https' : 'http'}://127.0.0.1:${port}`;
+  const free = await Promise.all(Array.from({ length: 6 }, freePort));
+  const [apiInner, sigInner, panelPort, clientPort] = free;
+  const [apiPort, sigPort] = application ? [3000, 3001] : free.slice(4);
+  const host = application ? 'localhost' : '127.0.0.1';
+  const at = (port) => `${secure ? 'https' : 'http'}://${host}:${port}`;
   const urls = {
     api: at(apiPort),
     signaling: at(sigPort),
@@ -208,7 +233,6 @@ export async function startStack({ relay = false, secure = false, env: extraEnv 
   const databaseUrl = new URL(adminUrl);
   databaseUrl.pathname = '/' + database;
   databaseUrl.searchParams.set('schema', 'public');
-  const cleanups = [];
   let relayName = null;
   const turn = {};
   if (relay) {
@@ -244,6 +268,8 @@ export async function startStack({ relay = false, secure = false, env: extraEnv 
     turn.TURN_PASSWORD = 'lume-e2e-relay';
   }
   const shared = {
+    // Hardly anything starts there without knowing where the system is.
+    ...(windows && process.env),
     PATH: process.env.PATH,
     HOME: process.env.HOME,
     NODE_ENV: 'development',
@@ -266,18 +292,14 @@ export async function startStack({ relay = false, secure = false, env: extraEnv 
     ...turn,
     ...extraEnv,
   };
-  await run('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], { cwd: apiDir, env: shared });
-  cleanups.push(async () => {
-    const dropping = run(
-      'pnpm',
-      ['exec', 'prisma', 'db', 'execute', '--url', adminUrl, '--stdin'],
-      {
-        cwd: apiDir,
-      },
-    );
-    dropping.child.stdin.end(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
-    await dropping;
-  });
+  const sql = async (url, statements) => {
+    const args = ['exec', 'prisma', 'db', 'execute', '--url', url, '--stdin'];
+    const running = pnpm(args, { cwd: apiDir });
+    running.child.stdin.end(statements);
+    await running;
+  };
+  await pnpm(['exec', 'prisma', 'migrate', 'deploy'], { cwd: apiDir, env: shared });
+  cleanups.push(() => sql(adminUrl, `DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`));
   const logs = { api: [], signaling: [] };
   function start(name, script) {
     const child = spawn(process.execPath, [script], { cwd: path.dirname(script), env: shared });
@@ -351,15 +373,7 @@ export async function startStack({ relay = false, secure = false, env: extraEnv 
     relay,
     secure,
     /** Runs statements in the database of this stack. */
-    async sql(statements) {
-      const running = run(
-        'pnpm',
-        ['exec', 'prisma', 'db', 'execute', '--url', databaseUrl.href, '--stdin'],
-        { cwd: apiDir },
-      );
-      running.child.stdin.end(statements);
-      await running;
-    },
+    sql: (statements) => sql(databaseUrl.href, statements),
     mail,
     /** Sign in through the API, using the message the API would have e-mailed. */
     async signIn(email = `tecnico-${randomBytes(4).toString('hex')}@example.invalid`) {
@@ -377,15 +391,6 @@ export async function startStack({ relay = false, secure = false, env: extraEnv 
       const session = await post('/auth/magic-link/callback', { token });
       if (!session.ok) throw new Error(`Login: ${session.status} ${await session.text()}`);
       return session.json();
-    },
-    async stop() {
-      for (const clean of cleanups.reverse()) {
-        try {
-          await clean();
-        } catch {
-          // Keep going: a failed cleanup must not hide the result of the test.
-        }
-      }
     },
   };
 }

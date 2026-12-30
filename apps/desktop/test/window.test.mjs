@@ -6,135 +6,22 @@
 // With LUME_TEST_PICTURES, it leaves there what the application said and what the screen showed when it opened
 // and when something failed.
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
-import {
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { env, kill, platform } from 'node:process';
+import { kill, platform } from 'node:process';
 import { after, test as declare } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
-const run = promisify(execFile);
-const beside = (file) => fileURLToPath(new URL(file, import.meta.url));
-const script = (file, ...options) =>
-  run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside(file), ...options]);
-const program = env.LUME_APPLICATION;
+import { beside, follow, open, photograph, program, soon, system } from './system.mjs';
+
 const downloads = join(homedir(), 'Downloads');
 const settings = beside('../src-tauri/Cargo.toml');
 const [, version] = /^version = "(.+)"$/m.exec(readFileSync(settings, 'utf8'));
-const pictures = env.LUME_TEST_PICTURES;
-if (pictures) mkdirSync(pictures, { recursive: true });
-/** On Linux, the programs that open files and pages. */
-const others = join(tmpdir(), 'lume-programs');
 
-/** The three systems name the same things in their own way. */
-const system = {
-  win32: {
-    name: 'windows',
-    language: async () => (await run('powershell', ['(Get-UICulture).Name'])).stdout.trim(),
-    visit: (link) => run('powershell', ['Start-Process', link]),
-    // With a link, Windows opens it by its short name: LUME-D~1.EXE.
-    find: () => run('powershell', ["(Get-Process | Where-Object Name -Match '^lume-d').Id"]),
-    press: ({ pid }) => script('press.ps1', pid),
-    close: ({ pid }) => run('taskkill', ['/PID', pid]),
-    photograph: (file) => script('photograph.ps1', file),
-    stopPage: () =>
-      run('powershell', [
-        '-Command',
-        `Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-          Where-Object CommandLine -Match 'type=renderer.*app\\.lume\\.desktop|app\\.lume\\.desktop.*type=renderer' |
-          ForEach-Object { Stop-Process -Force -Id $_.ProcessId }`,
-      ]),
-    origin: (file) => readFileSync(`${file}:Zone.Identifier`, 'utf8'),
-    opened: [/Downloads/, /Edge/],
-  },
-  darwin: {
-    name: 'macos',
-    // In Portuguese, whatever language the rest of the computer is in.
-    options: ['-AppleLanguages', '(pt-BR)'],
-    language: () => 'pt-BR',
-    visit: (link) => follow(link),
-    find: () => run('pgrep', ['-x', 'lume-desktop']),
-    place: ({ pid }) => run('swift', [beside('place.swift'), pid]),
-    close: ({ pid }) => run('swift', [beside('close.swift'), pid]),
-    photograph: (file) => run('screencapture', ['-x', file]),
-    stopPage: () => run('pkill', ['-KILL', '-f', 'com.apple.WebKit.WebContent']),
-    origin: async (file) => (await run('xattr', ['-p', 'com.apple.quarantine', file])).stdout,
-    opened: [/^Downloads .*Finder/, /Safari/],
-  },
-  linux: {
-    name: 'linux',
-    env: {
-      LANGUAGE: '',
-      LC_ALL: '',
-      LANG: 'pt_BR.UTF-8',
-      XDG_DATA_HOME: others,
-      BROWSER: join(others, 'opens'),
-    },
-    language: () => 'pt-BR',
-    // It does not end until the application does.
-    visit: async (link) => spawn('xdg-open', [link], { detached: true, stdio: 'ignore' }).unref(),
-    find: () => run('pgrep', ['-o', '-f', `^${program}`]),
-    close: () => run('wmctrl', ['-x', '-c', 'lume.lume']),
-    photograph: (file) => run('import', ['-window', 'root', file]),
-    stopPage: () => run('pkill', ['-KILL', '-f', `^${program} --type=renderer`]),
-    opened: [/^.*\/Downloads /, /^https:\/\/lumeapp\.es\/ayuda /],
-  },
-}[platform];
-
-if (platform === 'linux') {
-  // One that shows in its title what it was asked to open, whatever this computer has.
-  const opens = join(others, 'opens');
-  const list = join(others, 'applications');
-  mkdirSync(list, { recursive: true });
-  const title = '$(realpath -e "$1" || echo "$1")';
-  writeFileSync(opens, `#!/bin/sh\nexec xterm -T "${title}" -e cat\n`, { mode: 0o755 });
-  writeFileSync(
-    join(list, 'opens.desktop'),
-    `[Desktop Entry]\nType=Application\nName=Opens\nExec=${opens} %u\n`,
-  );
-  writeFileSync(
-    join(list, 'mimeapps.list'),
-    '[Default Applications]\ninode/directory=opens.desktop\nx-scheme-handler/https=opens.desktop\n',
-  );
-}
-
+/** The application, while it is open and it was this who opened it. */
 let window;
-async function open(...link) {
-  const options = [...(system.options ?? []), ...link];
-  // Not with ours: whatever it opens would have it too, and this would never finish.
-  const said = pictures ? openSync(join(pictures, 'output.txt'), 'a') : 'ignore';
-  const stdio = ['ignore', said, said];
-  const child = spawn(program, options, { stdio, env: { ...env, ...system.env } });
-  const ended = once(child, 'exit').then(([code]) => code);
-  window = { pid: String(child.pid), ended, stop: () => child.kill('SIGKILL') };
-}
-/** Opens a link while the application is open, which is the one that has to receive it. */
-async function follow(link) {
-  if (platform !== 'darwin') return run(program, [link]);
-  // A Mac takes a moment to know what is open, when it was not the one who opened it.
-  for (let left = 20; ; left -= 1) {
-    try {
-      return await run('open', [link]);
-    } catch (error) {
-      if (left === 0) throw error;
-      await wait(500);
-    }
-  }
-}
 
 /** What the page leaves when it has finished. */
 const reports = (code) => join(downloads, `lume-${code}.json`);
@@ -153,13 +40,6 @@ async function heard(code, seconds = 60) {
   assert.deepEqual(report.problems, []);
   return report;
 }
-const soon = (what, promise, seconds = 15) =>
-  Promise.race([
-    promise,
-    wait(seconds * 1_000, undefined, { ref: false }).then(() => {
-      throw new Error(`Never happened: ${what}`);
-    }),
-  ]);
 async function close() {
   await system.close(window);
   assert.equal(await soon('the end of the application', window.ended), 0);
@@ -183,11 +63,11 @@ async function closeThatOne() {
 /** In front, and with its page started. */
 async function ready() {
   if (!window) {
-    await open();
+    window = open();
     await heard('FACTS');
   }
   // While somebody was using something else, Windows opens it behind and leaves the rest to the person.
-  await system.press?.(window);
+  if (platform === 'win32') await system.press(window);
 }
 /** Leaves nothing open and nothing said, whatever happened. */
 async function giveUp() {
@@ -202,9 +82,6 @@ async function giveUp() {
 // This would wait for it.
 after(() => window?.stop());
 
-const photograph = async (name) => {
-  if (pictures) await system.photograph(join(pictures, `${name}.png`)).catch(console.error);
-};
 function test(name, body, only = true) {
   const skip = !program ? 'LUME_APPLICATION does not say where the application is' : !only;
   declare(name, { skip }, async () => {
@@ -221,7 +98,7 @@ function test(name, body, only = true) {
 test('opens on the session of a link, in the language of the person', async () => {
   // A Mac does not hand a link over with the order to open.
   const link = platform === 'darwin' ? [] : ['lume://FACTS'];
-  await open(...link);
+  window = open(link);
   const facts = await heard('FACTS');
   await photograph('it has just opened');
   assert.equal(facts.how, 'start');
