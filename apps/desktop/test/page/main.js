@@ -59,15 +59,18 @@ async function connect(stream, video) {
   };
   const [track] = stream.getTracks();
   const sender = here.addTrack(track, stream);
-  await here.setLocalDescription();
-  await there.setRemoteDescription(here.localDescription);
-  await there.setLocalDescription();
-  await here.setRemoteDescription(there.localDescription);
+  const propose = async (iceRestart) => {
+    await here.setLocalDescription(await here.createOffer({ iceRestart }));
+    await there.setRemoteDescription(here.localDescription);
+    await there.setLocalDescription();
+    await here.setRemoteDescription(there.localDescription);
+  };
+  await propose(false);
   // With what the page of the customer asks for: that it can be read.
   const parameters = sender.getParameters();
   parameters.degradationPreference = 'maintain-resolution';
   await sender.setParameters(parameters);
-  return () => [here, there].forEach((peer) => peer.close());
+  return { again: () => propose(true), close: () => [here, there].forEach((peer) => peer.close()) };
 }
 async function through(stream, { width, height }) {
   const video = document.createElement('video');
@@ -76,15 +79,22 @@ async function through(stream, { width, height }) {
     const { videoWidth, videoHeight } = video;
     return videoWidth > 0 && Math.abs(videoWidth / videoHeight - width / height) < 0.05;
   };
-  // A Mac asks first whether it can use the local network, and what began before the answer never connects.
-  for (let left = 6; ; left -= 1) {
-    const close = await connect(stream, video);
+  // A Mac asks first whether it can use the local network. As in a session, it tries again until it can.
+  let { again, close } = await connect(stream, video);
+  for (let left = 11; ; left -= 1) {
     try {
-      await until('the picture on the other side', arrives);
+      await until('the picture on the other side', arrives, 8_000);
       return { video, close };
     } catch (error) {
-      close();
       if (left === 0) throw error;
+      if (left === 3) {
+        step('starts from the beginning');
+        close();
+        ({ again, close } = await connect(stream, video));
+      } else {
+        step('tries again');
+        await again();
+      }
     }
   }
 }

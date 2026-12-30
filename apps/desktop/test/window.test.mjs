@@ -229,7 +229,7 @@ test('opens on the session of a link, in the language of the person', async () =
 test('does what the page of the customer needs, and nothing else', async () => {
   await ready();
   await follow('lume://CHECK');
-  const found = await heard('CHECK', 90);
+  const found = await heard('CHECK', 150);
   assert.equal(found.how, 'link');
 
   const [display] = found.displays;
