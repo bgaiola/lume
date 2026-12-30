@@ -104,7 +104,7 @@ export function troubleWords(error: unknown): Trouble | null {
     };
   }
   if (has('Local approval required')) {
-    return { text: t('Haz clic en la ventana de Lume y vuelve a pulsar Permitir.') };
+    return { text: t('Haz clic en la ventana de Lume y vuelve a intentarlo.') };
   }
   if (has('SLOW')) {
     return { text: t('Se ha quitado el control porque este equipo tarda en responder.') };

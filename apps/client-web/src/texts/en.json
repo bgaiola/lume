@@ -233,7 +233,7 @@
   "Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Accesibilidad (en macOS 27.0 a 27.2, Control del dispositivo y acceso a los datos) y activa Lume. Después, dile al técnico que vuelva a pedirlo.": "A permission is missing on your Mac. Open System Settings > Privacy & Security > Accessibility (in macOS 27, Device Control and Data Access) and turn on Lume. Then tell the technician to ask again.",
   "Tu Mac todavía no deja usar el ratón y el teclado. Cierra Lume, ábrelo de nuevo y vuelve a entrar con el mismo código.": "Your Mac still does not allow the mouse and keyboard to be used. Close Lume, open it again and join with the same code.",
   "Falta un permiso de tu Mac. Abre Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y del audio del sistema y activa Lume. Después, vuelve a abrirlo.": "A permission is missing on your Mac. Open System Settings > Privacy & Security > Screen & System Audio Recording and turn on Lume. Then open it again.",
-  "Haz clic en la ventana de Lume y vuelve a pulsar Permitir.": "Click on the Lume window and press Allow again.",
+  "Haz clic en la ventana de Lume y vuelve a intentarlo.": "Click on the Lume window and try again.",
   "Se ha quitado el control porque este equipo tarda en responder.": "Control was taken back because this computer is slow to respond.",
   "No se ha podido. Dile al técnico que vuelva a pedirlo.": "It was not possible. Tell the technician to ask again.",
   "Has salido de la sesión": "You have left the session",
