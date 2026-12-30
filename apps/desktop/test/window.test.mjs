@@ -8,34 +8,30 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { env, platform } from 'node:process';
 import { after, test as declare } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
+const beside = (file) => fileURLToPath(new URL(file, import.meta.url));
 const program = env.LUME_APPLICATION;
 const downloads = join(homedir(), 'Downloads');
-const settings = new URL('../src-tauri/Cargo.toml', import.meta.url);
+const settings = beside('../src-tauri/Cargo.toml');
 const [, version] = /^version = "(.+)"$/m.exec(readFileSync(settings, 'utf8'));
 
 /** The three systems name the same things in their own way. */
 const system = {
   win32: {
     name: 'windows',
+    language: async () => (await run('powershell', ['(Get-UICulture).Name'])).stdout.trim(),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
     photograph: (file) =>
-      run('powershell', [
-        '-Command',
-        `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
-        [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $screen.Size)
-        $picture.Save('${file}')`,
-      ]),
+      run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside('photograph.ps1'), file]),
     stopPage: () =>
       run('powershell', [
         '-Command',
@@ -44,31 +40,58 @@ const system = {
           ForEach-Object { Stop-Process -Force -Id $_.ProcessId }`,
       ]),
     origin: (file) => readFileSync(`${file}:Zone.Identifier`, 'utf8'),
+    opened: [/Downloads/, /Edge/],
   },
   darwin: {
     name: 'macos',
-    close: ({ pid }) => run('swift', [new URL('./close.swift', import.meta.url).pathname, pid]),
+    // In Portuguese, whatever language the rest of the computer is in.
+    options: ['-AppleLanguages', '(pt-BR)'],
+    language: () => 'pt-BR',
+    close: ({ pid }) => run('swift', [beside('close.swift'), pid]),
     photograph: (file) => run('screencapture', ['-x', file]),
     stopPage: () => run('pkill', ['-KILL', '-f', 'com.apple.WebKit.WebContent']),
     origin: async (file) => (await run('xattr', ['-p', 'com.apple.quarantine', file])).stdout,
+    opened: [/^Downloads .*Finder/, /Safari/],
   },
   linux: {
     name: 'linux',
+    env: { LANGUAGE: '', LC_ALL: '', LANG: 'pt_BR.UTF-8', BROWSER: join(tmpdir(), 'lume-opens') },
+    language: () => 'pt-BR',
     close: () => run('wmctrl', ['-x', '-c', 'lume.lume']),
     photograph: (file) => run('import', ['-window', 'root', file]),
     stopPage: () => run('pkill', ['-KILL', '-f', `^${program} --type=renderer`]),
+    opened: [/^.*\/Downloads /, /^https:\/\/lumeapp\.es\/ayuda /],
   },
 }[platform];
 
+// Shows in the title of a window what it was asked to open.
+if (platform === 'linux') {
+  writeFileSync(
+    system.env.BROWSER,
+    '#!/bin/sh\nexec xterm -T "$(realpath -e "$1" || echo "$1")"\n',
+    { mode: 0o755 },
+  );
+}
+
 let window;
-/** Opens the application. A Mac hands the link over apart. */
-async function open(link) {
-  const child = spawn(program, link && platform !== 'darwin' ? [link] : [], { stdio: 'inherit' });
+async function open(...link) {
+  const options = [...(system.options ?? []), ...link];
+  const child = spawn(program, options, { stdio: 'inherit', env: { ...env, ...system.env } });
   window = { pid: String(child.pid), ended: once(child, 'exit').then(([code]) => code) };
-  if (link && platform === 'darwin') await run('open', [link]);
 }
 /** Opens a link while the application is open, which is the one that has to receive it. */
-const follow = (link) => (platform === 'darwin' ? run('open', [link]) : run(program, [link]));
+async function follow(link) {
+  if (platform !== 'darwin') return run(program, [link]);
+  // A Mac takes a moment to know what is open, when it was not the one who opened it.
+  for (let left = 20; ; left -= 1) {
+    try {
+      return await run('open', [link]);
+    } catch (error) {
+      if (left === 0) throw error;
+      await wait(500);
+    }
+  }
+}
 
 /** What the page leaves when it has finished. */
 async function heard(code, seconds = 60) {
@@ -117,12 +140,16 @@ function test(name, body, only = true) {
   });
 }
 
-test('opens on the session of a link', async () => {
-  await open('lume://FACTS');
+test('opens on the session of a link, in the language of the person', async () => {
+  // A Mac does not hand a link over with the order to open.
+  const link = platform === 'darwin' ? [] : ['lume://FACTS'];
+  await open(...link);
   const facts = await heard('FACTS');
   assert.equal(facts.how, 'start');
-  assert.ok(facts.address.endsWith('/index.html?code=FACTS'), facts.address);
+  const page = link.length > 0 ? '/index.html?code=FACTS' : '/index.html';
+  assert.ok(facts.address.endsWith(page), facts.address);
   assert.ok(facts.secure);
+  assert.equal(facts.languages[0], await system.language());
   assert.equal(facts.device.platform, system.name);
   assert.equal(facts.device.version, version);
 });
@@ -165,6 +192,18 @@ test('does what the page of the customer needs, and nothing else', async () => {
   assert.equal(otherWindow, 'nothing');
   for (const [what, answer] of Object.entries(refused)) {
     assert.ok(!['allowed', 'no answer'].includes(answer), `${what}: ${answer}`);
+  }
+});
+
+test('files and pages open in the programs of the person', async () => {
+  await follow('lume://HANDS');
+  const { opened } = await heard('HANDS');
+  const windows = opened.map(({ title, app }) => `${title} (${app})`);
+  for (const expected of system.opened) {
+    assert.ok(
+      windows.some((name) => expected.test(name)),
+      `${expected} in ${windows.join(', ')}`,
+    );
   }
 });
 

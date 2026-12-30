@@ -96,9 +96,12 @@ impl Browser {
             window: 0,
         };
         // The first time in a computer it can take long.
-        let limit = Instant::now() + Duration::from_secs(60);
+        let limit = Instant::now() + Duration::from_secs(150);
         while browser.window == 0 {
-            assert!(Instant::now() < limit, "The page never opened");
+            if Instant::now() > limit {
+                viewer.photograph("browser");
+                panic!("The page never opened");
+            }
             thread::sleep(Duration::from_millis(100));
             let windows = viewer.engine.share_windows().unwrap();
             let page = windows.iter().find(|w| w.title.starts_with("Escrito []"));

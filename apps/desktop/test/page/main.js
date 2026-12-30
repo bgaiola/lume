@@ -200,9 +200,31 @@ async function everythingElse() {
   return refused;
 }
 
+/** What it hands over to other programs: a page of Lume to the browser, and a file to the folders. */
+async function handOver() {
+  const before = new Set((await lume.shareWindows()).map(({ id }) => id));
+  const file = await lume.openNativeFile('Abierto.txt', 0);
+  await file.finish();
+  await file.reveal();
+  await lume.openExternal('https://lumeapp.es/ayuda');
+  let opened;
+  await until(
+    'two windows of other programs',
+    async () => {
+      opened = (await lume.shareWindows()).filter(({ id }) => !before.has(id));
+      return opened.length > 1;
+    },
+    40_000,
+  ).catch(() => undefined);
+  // The one that opens first can still be without its title.
+  await wait(3_000);
+  return { opened: (await lume.shareWindows()).filter(({ id }) => !before.has(id)) };
+}
+
 const tasks = {
   FACTS: () => ({}),
   CHECK: check,
+  HANDS: handOver,
   /** Leaves everything on, for whoever wants to see how it ends. */
   async SHARE() {
     const { share } = await shareMonitor();
