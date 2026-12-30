@@ -20,7 +20,7 @@ import { EndedRoom } from './ended-room';
 import { FilesPanel } from './files-panel';
 import { InfoPanel, qualityOf, qualityWords } from './info-panel';
 import { Invitation } from './invitation';
-import { specialKeys } from './keyboard';
+import { onMac, specialKeys } from './keyboard';
 import { lossesIn } from './losses';
 import { NotesPanel, useNotes } from './notes';
 import { canRecord } from './recording';
@@ -51,7 +51,6 @@ interface Notice {
   action?: { label: string; run: () => void };
 }
 const noticeMs = 8_000;
-const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const touch = window.matchMedia('(pointer: coarse)').matches;
 
 /** The technician's place in one session, while this page is open. */

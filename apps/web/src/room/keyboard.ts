@@ -15,6 +15,13 @@ export interface KeyStroke extends HeldKeys {
   getModifierState(key: string): boolean;
 }
 
+/** The technician is on a Mac, whose keys have other names. */
+export const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** What gives the technician their own keyboard back. */
+export const lettingGo = (): string =>
+  onMac ? t('Control + Opción + Mayús') : t('Ctrl + Alt + Mayús');
+
 export interface Keyboards {
   /** The technician is on a Mac. */
   here: 'mac' | 'other';
@@ -118,12 +125,12 @@ export function specialKeys(
   const common: SpecialKey[] = [
     { label: t('Escape'), hint: 'Esc', key: 'Escape' },
     { label: t('Tabulador'), hint: 'Tab', key: 'Tab' },
-    { label: t('Suprimir'), hint: 'Supr', key: 'Delete' },
+    { label: t('Suprimir'), hint: t('Supr'), key: 'Delete' },
   ];
   if (there === 'macos') {
     const system: SpecialKey[] = [
       { label: t('Cambiar de aplicación'), hint: '⌘ Tab', key: 'Tab', modifiers: ['meta'] },
-      { label: t('Buscar con Spotlight'), hint: '⌘ Espacio', key: ' ', modifiers: ['meta'] },
+      { label: t('Buscar con Spotlight'), hint: t('⌘ Espacio'), key: ' ', modifiers: ['meta'] },
       { label: t('Forzar salida'), hint: '⌥ ⌘ Esc', key: 'Escape', modifiers: ['meta', 'alt'] },
     ];
     return [
@@ -144,7 +151,7 @@ export function specialKeys(
   }
   const system: SpecialKey[] = [
     { label: t('Cambiar de ventana'), hint: 'Alt + Tab', key: 'Tab', modifiers: ['alt'] },
-    { label: t('Menú de inicio'), hint: there === 'windows' ? 'Windows' : 'Súper', key: 'Meta' },
+    { label: t('Menú de inicio'), hint: there === 'windows' ? 'Windows' : t('Súper'), key: 'Meta' },
     { label: t('Cerrar ventana'), hint: 'Alt + F4', key: 'F4', modifiers: ['alt'] },
     tab,
   ];
@@ -155,7 +162,7 @@ export function specialKeys(
     ...system,
     {
       label: t('Administrador de tareas'),
-      hint: 'Ctrl + Mayús + Esc',
+      hint: t('Ctrl + Mayús + Esc'),
       key: 'Escape',
       modifiers: ['control', 'shift'],
     },

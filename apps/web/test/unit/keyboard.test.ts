@@ -1,5 +1,5 @@
 import { manualInput, namedKeys } from '@lume/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { readKey, specialKeys, type KeyStroke } from '../../src/room/keyboard';
 
@@ -77,6 +77,19 @@ describe('shortcuts', () => {
     expect(readKey(stroke('Shift', 'ctrl', 'alt', 'shift'), windows)).toEqual({ do: 'let-go' });
     expect(readKey(stroke('Control', 'ctrl'), windows)).toEqual({ do: 'nothing' });
   });
+});
+
+it('those three are called as in the keyboard of whoever reads it', async () => {
+  for (const [platform, keys] of [
+    ['Win32', 'Ctrl + Alt + Mayús'],
+    ['MacIntel', 'Control + Opción + Mayús'],
+  ]) {
+    vi.resetModules();
+    vi.stubGlobal('navigator', { platform });
+    const { lettingGo } = await import('../../src/room/keyboard');
+    expect(lettingGo()).toBe(keys);
+  }
+  vi.unstubAllGlobals();
 });
 
 it('every special key is one the other side accepts', () => {

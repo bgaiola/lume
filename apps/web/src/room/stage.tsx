@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { type Keyboards } from './keyboard';
+import { lettingGo, type Keyboards } from './keyboard';
 import { placeInPicture, type Place } from './picture';
 import { listenToTechnician, readPair, type RemoteInputOptions } from './remote-input';
 import { actualSizeZoom, edgePan, panBy, wholePicture, zoomAt, type View } from './view';
@@ -295,8 +295,9 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(
           {asking
             ? t('El control espera a que {peer} responda.', { peer })
             : keyboardThere
-              ? t('El teclado escribe en el equipo de {peer}. Ctrl + Alt + Mayús para soltarlo.', {
+              ? t('El teclado escribe en el equipo de {peer}. {keys} para soltarlo.', {
                   peer,
+                  keys: lettingGo(),
                 })
               : t('Haz clic en la imagen para escribir en el equipo de {peer}.', { peer })}
         </p>
