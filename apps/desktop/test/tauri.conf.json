@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "node ../../scripts/desktop/native-licenses.mjs src-tauri/gen && pnpm --filter @lume/client-web exec vite build --config ../desktop/test/page/vite.config.mjs"
+  }
+}

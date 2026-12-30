@@ -17,7 +17,7 @@ export const isDesktop = Boolean(bridge);
  *  - `Input permission required`: macOS allows the previous one but not the mouse and keyboard.
  *  - `Application not allowed`: macOS lets Lume control some applications and this is not one.
  *  - `Elevated window`: Windows, a program opened as administrator.
- *  - `No text in clipboard`, `File too large`, `Disk error`.
+ *  - `No text in clipboard`, `Text too long`, `File too large`, `Disk error`.
  *
  * `Application not allowed` and `Elevated window` refuse one action. The grant survives.
  */

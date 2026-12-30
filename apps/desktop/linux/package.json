@@ -1,1 +1,10 @@
-{"name":"lume-desktop-linux","version":"0.3.0","private":true,"main":"main.cjs"}
+{
+  "name": "lume-desktop",
+  "productName": "Lume",
+  "description": "Attended remote support. The version is the one in src-tauri/Cargo.toml.",
+  "author": "Ardis Software, S.L.",
+  "private": true,
+  "main": "main.cjs",
+  "servers": "public",
+  "desktopName": "lume.desktop"
+}

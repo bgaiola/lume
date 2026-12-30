@@ -1,46 +1,35 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Lume",
-  "version": "0.3.5",
   "identifier": "app.lume.desktop",
   "build": {
-    "beforeDevCommand": "pnpm -w desktop:web --dev",
-    "beforeBuildCommand": "pnpm -w desktop:web",
+    "beforeDevCommand": "node ../../scripts/desktop/native-licenses.mjs src-tauri/gen && pnpm -w desktop:web --dev",
+    "beforeBuildCommand": "node ../../scripts/desktop/native-licenses.mjs src-tauri/gen && pnpm -w desktop:web",
     "devUrl": "http://localhost:5175",
-    "frontendDist": "../../web/dist"
+    "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Lume",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 480,
-        "minHeight": 440,
-        "resizable": true,
-        "fullscreen": false,
-        "decorations": true,
-        "transparent": false,
-        "titleBarStyle": "Visible",
-        "backgroundColor": "#f6f5f3",
-        "backgroundThrottling": "disabled",
-        "url": "support/index.html"
-      }
-    ],
+    "windows": [],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://api.lumeapp.es https://signaling.lumeapp.es wss://signaling.lumeapp.es; object-src 'none'; base-uri 'self'; frame-src 'none'",
-      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost http://localhost:3000 http://localhost:3001 ws://localhost:3001; object-src 'none'; base-uri 'self'"
+      "capabilities": [],
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://api.lumeapp.es https://signaling.lumeapp.es wss://signaling.lumeapp.es; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["lume"]
+      }
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["app", "dmg", "msi"],
     "category": "Productivity",
-    "shortDescription": "Lume attended remote support",
-    "longDescription": "Share a selected window and grant a technician temporary mouse and keyboard control during attended support.",
-    "publisher": "Lume",
-    "copyright": "© 2026 Lume. All rights reserved.",
+    "shortDescription": "Soporte remoto con Lume",
+    "longDescription": "Muestra la pantalla o una ventana al técnico que te atiende y, si se lo permites, deja que maneje el ratón y el teclado.",
+    "publisher": "Ardis Software, S.L.",
+    "copyright": "© 2026 Ardis Software, S.L.",
     "homepage": "https://lumeapp.es",
     "icon": [
       "icons/32x32.png",
@@ -49,12 +38,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../dist/licencias.txt": "licencias.txt",
+      "gen/licencias-nativas.txt": "licencias-nativas.txt"
+    },
     "macOS": {
-      "frameworks": [],
       "minimumSystemVersion": "13.0",
-      "exceptionDomain": "",
-      "signingIdentity": null,
-      "providerShortName": null,
+      "signingIdentity": "-",
       "hardenedRuntime": true,
       "entitlements": "entitlements.plist",
       "dmg": {
@@ -73,31 +63,19 @@
       }
     },
     "windows": {
-      "certificateThumbprint": null,
-      "digestAlgorithm": "sha256",
-      "timestampUrl": "http://timestamp.digicert.com",
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      },
       "wix": {
-        "language": ["es-ES", "en-US"]
-      }
-    },
-    "linux": {
-      "appimage": {
-        "bundleMediaFramework": false
-      },
-      "deb": {
-        "depends": [
-          "libwebkit2gtk-4.1-0",
-          "libgtk-3-0",
-          "libayatana-appindicator3-1"
-        ],
-        "section": "utility",
-        "priority": "optional"
-      },
-      "rpm": {
-        "depends": [
-          "webkit2gtk4.1",
-          "gtk3"
-        ]
+        "bannerPath": "installer/banner.bmp",
+        "dialogImagePath": "installer/dialog.bmp",
+        "language": {
+          "es-ES": {
+            "localePath": "installer/es-ES.wxl"
+          }
+        }
       }
     }
   }
