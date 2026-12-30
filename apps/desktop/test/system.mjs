@@ -12,8 +12,11 @@ import { promisify } from 'node:util';
 
 export const run = promisify(execFile);
 export const beside = (file) => fileURLToPath(new URL(file, import.meta.url));
-const script = (file, ...options) =>
-  run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside(file), ...options.map(String)]);
+const ofScript = (file, ...options) => [
+  ...['-ExecutionPolicy', 'Bypass', '-File', beside(file)],
+  ...options.map(String),
+];
+const script = (...what) => run('powershell', ofScript(...what));
 
 /** The application that is installed. */
 export const program = env.LUME_APPLICATION;
@@ -35,6 +38,9 @@ export const system = {
     type: (text) => script('type.ps1', text),
     agree: ({ pid }) => script('agree.ps1', pid),
     takeAway: () => script('without-webview2.ps1'),
+    /** What Windows asks before a program changes the computer. Whoever listens to it waits for the answer. */
+    ask: () => once(spawn('powershell', ofScript('question.ps1'), { stdio: 'ignore' }), 'exit'),
+    refuse: () => script('question.ps1', '-No'),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
     photograph: (file) => script('photograph.ps1', file),
     stopPage: () =>

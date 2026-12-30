@@ -153,12 +153,15 @@ async function openDocument(person) {
   if (platform === 'win32') {
     // With its whole name: Git brings another one, which is not a program.
     const notepad = '$env:SystemRoot\\System32\\notepad.exe';
-    const { stdout } = await run('powershell', [
-      `(Start-Process ${notepad} '${file}' -WindowStyle Maximized -PassThru).Id`,
-    ]);
+    await run('powershell', [`Start-Process ${notepad} '${file}' -WindowStyle Maximized`]);
     await wait(2_000);
+    // In Windows 11 the window is not of the program that was opened.
+    const its = "(Get-Process | Where-Object MainWindowTitle -Match '^pedido').Id";
+    const pid = await until('the editor', async () =>
+      (await run('powershell', [its])).stdout.trim(),
+    );
     // Windows leaves it behind the one that was being used, until the person looks for it.
-    await system.press({ pid: stdout.trim() });
+    await system.press({ pid });
   } else if (platform === 'darwin') {
     // What is written is what stays, without the corrections of the system.
     const plain = [
@@ -252,6 +255,21 @@ test('somebody is helped with the application, from its link to closing it', opt
     await until('what the technician wrote is in the file', () => written() === first);
     await picture('5 written');
 
+    if (system.ask) {
+      // Only the person can see what the system asks, and answer. Afterwards everything goes on.
+      await system.ask();
+      const covered = tech.getByText('El equipo de Ana Prieto está en una pantalla protegida.');
+      await covered.waitFor({ timeout: 60_000 });
+      await person.sees('Tu equipo te está preguntando algo en su pantalla protegida.');
+      await tech.mouse.click(...onTheDocument);
+      await tech.keyboard.type('Esto no llega a ningún sitio');
+      step('6 question of the system');
+      if (pictures) await tech.screenshot({ path: join(pictures, '6 question, technician.png') });
+      await system.refuse();
+      await covered.waitFor({ state: 'hidden' });
+      await pictureMoves(tech, 'after the question');
+    }
+
     // What is copied on one side is pasted on the other.
     await tech.getByRole('button', { name: 'Portapapeles', exact: true }).click();
     await person.sees('copie y pegue texto');
@@ -271,7 +289,7 @@ test('somebody is helped with the application, from its link to closing it', opt
         second,
       ),
     );
-    await picture('6 clipboard');
+    await picture('7 clipboard');
 
     // A file in each direction.
     const plan = sample(3_000_123);
@@ -285,12 +303,12 @@ test('somebody is helped with the application, from its link to closing it', opt
     await tech.getByText('Entregado').waitFor();
     const saved = readFileSync(join(homedir(), 'Downloads', 'plano cocina.pdf'));
     assert.ok(plan.equals(saved), 'the same bytes');
-    await picture('7 file');
+    await picture('8 file');
     const photo = sample(40_000);
     writeFileSync(join(folder, 'medidas.xlsx'), photo);
     await person.press('Enviar un archivo');
     await wait(3_000);
-    await picture('8 choosing a file');
+    await picture('9 choosing a file');
     await person.pick(join(folder, 'medidas.xlsx'));
     // It is of a kind that only holds data, so the technician does not have to accept it.
     const [arrived] = await Promise.all([
@@ -309,13 +327,13 @@ test('somebody is helped with the application, from its link to closing it', opt
     await tech.getByRole('button', { name: 'Finalizar' }).click();
     await tech.getByRole('button', { name: 'Finalizar sesión' }).click();
     await person.sees('La sesión ha terminado');
-    await picture('9 the end');
+    await picture('10 the end');
 
     // Another day, with Lume still open. This time it is the person who closes it.
     const again = await openSession(tech, stack, 'Ana Prieto');
     await follow(`lume://${again.session.code}`);
     await person.sees(again.session.code);
-    await enter('10 another day');
+    await enter('11 another day');
     await pictureMoves(tech, 'the second session');
     await system.close(window);
     assert.equal(await soon('the end of the application', window.ended), 0);
