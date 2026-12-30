@@ -123,7 +123,7 @@ test('nothing runs as root, writes to its disk or fills it with logs', async () 
   for (const service of ['api', 'signaling']) {
     const id = await compose('ps', '-q', service);
     const [{ HostConfig: host, Config: own }] = JSON.parse(await docker('inspect', id));
-    assert.equal(own.User, 'node');
+    assert.equal(own.User, '10001:10001');
     assert.equal(host.ReadonlyRootfs, true);
     assert.deepEqual(host.CapDrop, ['ALL']);
     assert.equal(host.LogConfig.Config['max-size'], '10m');

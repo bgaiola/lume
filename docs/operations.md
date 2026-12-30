@@ -53,6 +53,7 @@ For a site: Render, the service, **Events**, **Rollback** on the deploy that wor
 - `.github/workflows/uptime.yml` opens both sites, the API with its database, signaling as a browser does, and the three downloads, every 15 minutes from outside. When something is down it opens an issue and assigns it, which sends a message, and closes it when it is over. GitHub stops schedules in a public repository after 60 days without commits, and warns before.
 - `/health` in the API and in signaling says `release`, and in the API whether the database answers.
 - Each container restarts alone, and Docker knows whether it is healthy.
+- Whatever cleans up that machine by itself has to leave `lume-production-*` alone. A day without sessions, signaling sends almost nothing and looks like something that nobody uses.
 
 ## When something is down
 

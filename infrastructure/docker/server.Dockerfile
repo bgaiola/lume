@@ -9,5 +9,8 @@ RUN pnpm install --frozen-lockfile && pnpm --filter @lume/api run db:generate &&
 # The commit it was made from. Both services repeat it when asked for their health.
 ARG LUME_RELEASE=dev
 ENV LUME_RELEASE=$LUME_RELEASE
-USER node
+# A number of its own. The one of `node` is also that of the first person of most machines, and whatever cleans up
+# after them would end these programs too.
+ENV HOME=/tmp
+USER 10001:10001
 CMD ["node", "apps/api/dist/main.js"]
