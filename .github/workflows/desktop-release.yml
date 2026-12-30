@@ -1,141 +1,194 @@
-name: Desktop release
+# Builds what people install. A tag leaves it in the draft of a release, so that somebody tries it before
+# anybody receives it. Until the secrets of a signature exist, the installers of that system come out without it.
+# What each secret is: apps/desktop/README.md.
+name: desktop-release
 
-# Triggers:
-#   - Push of a tag matching `desktop-v*` (e.g. `desktop-v0.1.0`).
-#   - Manual run from the Actions UI for spot builds.
 on:
   push:
-    tags:
-      - "desktop-v*"
-  workflow_dispatch: {}
+    tags: ['desktop-v*']
+  # The same installers, left in the run and without a release.
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
 
 jobs:
   build:
-    name: Build (${{ matrix.platform.name }})
-    runs-on: ${{ matrix.platform.runner }}
+    name: build (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    # Apple takes its time to look at an application.
+    timeout-minutes: 90
     strategy:
-      fail-fast: false
       matrix:
-        platform:
-          - { name: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
-          # macOS Intel temporarily disabled: macos-13 runners are
-          # scarce (50+ min queue times). Re-enable when GitHub frees
-          # capacity, or build it locally on an Intel Mac and stage
-          # into apps/api/public/downloads/.
-          # - { name: macos-intel, runner: macos-13, target: x86_64-apple-darwin }
-          - { name: windows-x64, runner: windows-latest, target: x86_64-pc-windows-msvc }
-          - { name: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+        include:
+          - { system: linux, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { system: windows, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { system: macos, runner: macos-15, target: aarch64-apple-darwin }
+    defaults:
+      run:
+        shell: bash
+    env:
+      SIGN_MACOS: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      SIGN_WINDOWS: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
+      BUNDLE: apps/desktop/src-tauri/target/release/bundle
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install pnpm
-        # Version is read from the root package.json `packageManager`
-        # field. Passing `version:` here too makes pnpm/action-setup
-        # hard-fail with ERR_PNPM_BAD_PM_VERSION.
-        uses: pnpm/action-setup@v4
-
-      - name: Install Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag says the version of the application
+        if: github.ref_type == 'tag'
+        run: |
+          grep -xF "version = \"${GITHUB_REF_NAME#desktop-v}\"" apps/desktop/src-tauri/Cargo.toml || {
+            echo "::error::apps/desktop/src-tauri/Cargo.toml says another version"
+            exit 1
+          }
+      # Without the caches of other runs: nothing gets in here that is not in this commit.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: pnpm
+      - run: rustup toolchain install
+        working-directory: apps/desktop/src-tauri
+      - run: pnpm install --frozen-lockfile
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform.target }}
-
-      - name: Cache Cargo
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-          key: ${{ matrix.platform.name }}
-
-      - name: Install Linux system deps
-        if: contains(matrix.platform.runner, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libgtk-3-dev \
-            libssl-dev \
-            libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev \
-            libpipewire-0.3-dev \
-            libxdo-dev \
-            libgbm-dev \
-            libegl-dev \
-            libwayland-dev \
-            libxcb1-dev
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build the panel (apps/web) and its workspace deps
-        # Turbo walks the `dependsOn: ["^build"]` graph so the internal
-        # packages (@lume/protocol, @lume/webrtc, @lume/shared) are
-        # built first; otherwise tsc fails to resolve them inside the
-        # web app build.
-        run: pnpm exec turbo run build --filter=@lume/web
-
-      - name: Build Linux X11 installer
-        if: matrix.platform.name == 'linux-x64'
+      - name: Build it for Linux
+        if: runner.os == 'Linux'
         run: pnpm -w desktop:web && bash apps/desktop/linux/package.sh
 
-      - name: Build desktop bundle
-        if: matrix.platform.name != 'linux-x64'
-        # No code-signing env vars yet: Apple Developer ID is pending
-        # and Windows EV cert is not on the roadmap. Tauri reads APPLE_*
-        # / WINDOWS_* from the environment and tries to sign as soon as
-        # any of them is set, even to an empty string, so we deliberately
-        # do not pass them at all. When the certs land, re-add an `env:`
-        # block guarded by `if: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}`.
-        run: pnpm --filter @lume/desktop bundle
+      - name: Build it for macOS
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+        run: |
+          options=()
+          if [[ $SIGN_MACOS == true ]]; then
+            export APPLE_API_KEY_PATH=$RUNNER_TEMP/notary.p8
+            trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+            (umask 077 && printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY_PATH")
+          else
+            # Empty is not the same as missing for Tauri.
+            unset "${!APPLE_@}"
+          fi
+          if [[ -n $APPLE_PROVISIONING_PROFILE ]]; then
+            mkdir -p apps/desktop/src-tauri/gen
+            printf '%s' "$APPLE_PROVISIONING_PROFILE" | base64 --decode > apps/desktop/src-tauri/gen/embedded.provisionprofile
+            options+=(--config src-tauri/persistent-capture.conf.json)
+          fi
+          pnpm --filter @lume/desktop bundle "${options[@]}"
+          if [[ $SIGN_MACOS == true ]]; then
+            # Tauri takes the application to Apple. The image goes apart.
+            image=$(echo "$BUNDLE"/dmg/Lume_*_aarch64.dmg)
+            xcrun notarytool submit "$image" --wait \
+              --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER"
+            xcrun stapler staple "$image"
+          fi
+      - name: What macOS says of the signature
+        if: runner.os == 'macOS' && env.SIGN_MACOS == 'true'
+        run: |
+          mkdir image
+          hdiutil attach -nobrowse -readonly -mountpoint image "$BUNDLE"/dmg/Lume_*_aarch64.dmg
+          codesign --verify --deep --strict --verbose=2 image/Lume.app
+          xcrun stapler validate image/Lume.app
+          spctl --assess --type execute --verbose=2 image/Lume.app
+          hdiutil detach image
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$BUNDLE"/dmg/Lume_*_aarch64.dmg
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+      # The program is signed before it goes into the installer, and the installer afterwards.
+      - name: Build the program for Windows
+        if: runner.os == 'Windows'
+        run: pnpm --filter @lume/desktop exec tauri build --no-bundle
+      - name: Sign the program
+        if: runner.os == 'Windows' && env.SIGN_WINDOWS == 'true'
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
-          name: lume-desktop-${{ matrix.platform.name }}
-          path: |
-            apps/desktop/src-tauri/target/release/bundle/**/*.dmg
-            apps/desktop/src-tauri/target/release/bundle/**/*.app
-            apps/desktop/src-tauri/target/release/bundle/**/*.msi
-            apps/desktop/src-tauri/target/release/bundle/**/*.exe
-            apps/desktop/src-tauri/target/release/bundle/**/*.AppImage
-            apps/desktop/src-tauri/target/release/bundle/**/*.deb
-            apps/desktop/src-tauri/target/release/bundle/**/*.rpm
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
+          files: ${{ github.workspace }}\apps\desktop\src-tauri\target\release\lume-desktop.exe
+          description: Lume
+          description-url: https://lumeapp.es
+      - name: Build the installer for Windows
+        if: runner.os == 'Windows'
+        run: pnpm --filter @lume/desktop exec tauri bundle --bundles msi --no-binary-patching
+      - name: Sign the installer
+        if: runner.os == 'Windows' && env.SIGN_WINDOWS == 'true'
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\apps\desktop\src-tauri\target\release\bundle\msi
+          files-folder-filter: msi
+          description: Lume
+          description-url: https://lumeapp.es
+      - name: What Windows says of the signatures
+        if: runner.os == 'Windows' && env.SIGN_WINDOWS == 'true'
+        shell: pwsh
+        run: |
+          $package = Get-Item "$env:BUNDLE/msi/Lume_*_x64_es-ES.msi"
+          $inside = "$env:RUNNER_TEMP\inside"
+          Start-Process msiexec -Wait -ArgumentList '/a', $package.FullName, '/qn', "TARGETDIR=$inside"
+          $program = Get-ChildItem $inside -Recurse -Filter lume-desktop.exe
+          foreach ($file in $package, $program) {
+            $signature = Get-AuthenticodeSignature $file
+            "$($file.Name): $($signature.Status), $($signature.SignerCertificate.Subject)"
+            # The certificate lasts three days. What counts afterwards is when it was signed.
+            if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) { exit 1 }
+          }
+
+      - name: The installer, with the list of what it carries
+        run: |
+          mkdir installer
+          find "$BUNDLE" -name 'Lume_*' -exec cp {} installer/ \;
+          if [[ $RUNNER_OS != Linux ]]; then
+            node scripts/desktop/components.mjs "$(echo installer/Lume_*).cdx.json" ${{ matrix.target }}
+          fi
+          ls -l installer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lume (${{ matrix.system }})
+          path: installer
+          retention-days: 7
           if-no-files-found: error
 
   release:
-    name: Publish GitHub release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
+          merge-multiple: true
+      - name: Leave them in a draft
+        run: |
+          version=${GITHUB_REF_NAME#desktop-v}
+          files=("Lume_${version}_x64_es-ES.msi" "Lume_${version}_aarch64.dmg" "Lume_${version}_amd64.deb")
+          files+=("${files[@]/%/.cdx.json}")
+          sha256sum -- "${files[@]}" | tee SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Lume $version" --notes "$NOTES" \
+            "${files[@]}" SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTES: |
+            Lume para Windows 10 y 11, para macOS 13 o posterior con procesador de Apple, y para Linux de 64 bits con sesión X11.
 
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: Lume Desktop ${{ github.ref_name }}
-          generate_release_notes: true
-          files: |
-            artifacts/**/*.dmg
-            artifacts/**/*.msi
-            artifacts/**/*.exe
-            artifacts/**/*.AppImage
-            artifacts/**/*.deb
-            artifacts/**/*.rpm
+            Cada instalador tiene al lado la lista de lo que lleva dentro (`.cdx.json`). `SHA256SUMS` sirve para comprobar que una descarga está completa.
