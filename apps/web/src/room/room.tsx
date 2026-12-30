@@ -3,16 +3,8 @@ import { ChatPanel, formatClock, someone, t, useObservable, VoiceOutput } from '
 import { type Transfer } from '@lume/webrtc';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import {
-  ArrowLeft,
-  FolderOpen,
-  Info,
-  MessageSquareText,
-  NotebookPen,
-  Volume2,
-  X,
-} from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Volume2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import { endSession, readSession, reportTo, updateSession, type RoomAccess } from './access';
 import { capture, takeName } from './capture';
@@ -23,10 +15,13 @@ import { Invitation } from './invitation';
 import { onMac, specialKeys } from './keyboard';
 import { lossesIn } from './losses';
 import { NotesPanel, useNotes } from './notes';
+import { PanelEdge } from './panel-edge';
+import { panelNames, PanelTabs } from './panel-tabs';
 import { canRecord } from './recording';
+import { useSidePanel, type Panel } from './side-panel';
 import { Stage, StageCover, type PictureSize, type StageHandle } from './stage';
 import { TechnicianRoom } from './technician-room';
-import { Tool, Toolbar } from './toolbar';
+import { Toolbar } from './toolbar';
 import { typedAtOnce, typedPieces } from './typed-text';
 import { clipboardWords, endProblem, permissionWords } from './words';
 
@@ -40,9 +35,6 @@ import {
 } from '@/components/ui/dialog';
 import { useFullscreenElement } from '@/lib/fullscreen';
 import { HandOver } from '@/panel/hand-over';
-
-const panels = ['chat', 'files', 'notes', 'info'] as const;
-type Panel = (typeof panels)[number];
 
 interface Notice {
   id: number;
@@ -95,7 +87,8 @@ function LiveRoom({
 
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<StageHandle>(null);
-  const [panel, setPanel] = useState<Panel | null>(touch ? null : 'chat');
+  const side = useSidePanel(touch);
+  const { panel, open: showPanel } = side;
   const [seen, setSeen] = useState(entries.length);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [shown, setShown] = useState(false);
@@ -245,13 +238,13 @@ function LiveRoom({
       chat.on('message', ({ text }) => {
         if (now.current.panel !== 'chat') {
           tell(`${who()}: ${text.length > 120 ? `${text.slice(0, 120)}…` : text}`, {
-            action: { label: t('Abrir el chat'), run: () => setPanel('chat') },
+            action: { label: t('Abrir el chat'), run: () => showPanel('chat') },
           });
         }
       }),
       files.on('offered', ({ name: file }) => {
         tell(t('{peer} quiere enviarte {file}.', { peer: who(), file }), {
-          action: { label: t('Ver'), run: () => setPanel('files') },
+          action: { label: t('Ver'), run: () => showPanel('files') },
         });
       }),
       files.on('finished', (transfer) => {
@@ -280,7 +273,7 @@ function LiveRoom({
       }),
     ];
     return () => undo.forEach((stop) => stop());
-  }, [chat, desk, files, recording, room, startRecording, takeCapture, tell]);
+  }, [chat, desk, files, recording, room, startRecording, takeCapture, tell, showPanel]);
 
   useEffect(() => {
     if (talking === 'blocked') {
@@ -450,7 +443,7 @@ function LiveRoom({
                 { url: entry.joinUrl },
               ),
             );
-            setPanel('chat');
+            showPanel('chat');
           },
         },
       },
@@ -470,20 +463,19 @@ function LiveRoom({
               : t('Conectado')
             : t('Sin pantalla compartida')
         : t('Conectando…');
-  const badge: Partial<Record<Panel, number>> = {
+  const unseen: Partial<Record<Panel, number>> = {
     chat: unread,
     files: transfers.filter(({ direction, state }) => direction === 'in' && state === 'asking')
       .length,
   };
-  const panelWords: Record<Panel, { label: string; icon: typeof Info }> = {
-    chat: { label: t('Chat'), icon: MessageSquareText },
-    files: { label: t('Archivos'), icon: FolderOpen },
-    notes: { label: t('Notas'), icon: NotebookPen },
-    info: { label: t('Datos'), icon: Info },
-  };
 
   return (
-    <div ref={root} className="room" data-panel={panel ?? undefined}>
+    <div
+      ref={root}
+      className="room"
+      data-panel={panel ?? undefined}
+      style={{ '--side': side.fitted } as CSSProperties}
+    >
       <header className="room-bar">
         {access.scope === 'account' && (
           <Link to="/dashboard" className="room-back" aria-label={t('Volver a las sesiones')}>
@@ -575,28 +567,7 @@ function LiveRoom({
           onView={setView}
           onFullscreen={() => void toggleFullscreen()}
         />
-        <div className="room-tabs" role="group" aria-label={t('Paneles')}>
-          {panels.map((each) => (
-            <Tool
-              key={each}
-              icon={panelWords[each].icon}
-              label={panelWords[each].label}
-              kept="middle"
-              aria-expanded={panel === each}
-              aria-controls="room-panel"
-              aria-label={
-                badge[each]
-                  ? t('{panel}, {count} sin ver', {
-                      panel: panelWords[each].label,
-                      count: badge[each],
-                    })
-                  : undefined
-              }
-              data-badge={badge[each] || undefined}
-              onClick={() => setPanel((current) => (current === each ? null : each))}
-            />
-          ))}
-        </div>
+        <PanelTabs side={side} unseen={unseen} />
       </section>
 
       <main
@@ -606,7 +577,7 @@ function LiveRoom({
           event.preventDefault();
           if (event.dataTransfer.files.length > 0) {
             files.offer(event.dataTransfer.files);
-            setPanel('files');
+            showPanel('files');
           }
         }}
       >
@@ -733,11 +704,12 @@ function LiveRoom({
         </Stage>
       </main>
 
+      {panel && <PanelEdge width={side.width} onResize={side.resize} />}
       <aside
         id="room-panel"
         className="room-panel"
         hidden={panel === null}
-        aria-label={panel ? panelWords[panel].label : undefined}
+        aria-label={panel ? panelNames[panel]() : undefined}
       >
         {panel === 'chat' && <ChatPanel chat={chat} peer={peer} />}
         {panel === 'files' && <FilesPanel room={room} peer={peer} />}

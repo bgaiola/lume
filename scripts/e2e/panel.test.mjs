@@ -494,7 +494,8 @@ test('another program opens a session, and learns how it went', async () => {
   await tech.page.getByLabel('Resuelto', { exact: true }).check();
   await tech.page.getByLabel('Resumen para el historial').fill('Era el controlador de la llave.');
   await tech.page.getByRole('button', { name: 'Guardar', exact: true }).click();
-  await tech.page.getByText('Guardado en el historial.').waitFor();
+  // There is no panel to go back to: only the program they came from.
+  await tech.page.getByText('Guardado en el historial. Ya puedes cerrar esta pestaña.').waitFor();
 
   const after = await program('GET', `/connect/sessions/${body.session.id}`);
   assert.equal(after.body.session.status, 'ENDED');

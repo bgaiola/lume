@@ -393,6 +393,7 @@
 }
 /* The technician's room: the whole window, also with a phone's keyboard open. */
 .room {
+  --edge: 0.625rem;
   position: fixed;
   inset: var(--room-top, 0) 0 auto;
   display: grid;
@@ -448,23 +449,31 @@
   grid-area: row;
   display: flex;
   min-width: 0;
-  overflow: auto hidden;
   border-top: 1px solid hsl(var(--border));
   background: hsl(var(--card));
+}
+/* The tools scroll by themselves, so that the chat is never out of sight. */
+.room-tools {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: auto hidden;
   scrollbar-width: thin;
 }
-.room-tools,
 .room-tabs {
   display: flex;
   flex: none;
-}
-/* The tools scroll under them, so that the chat is never out of sight. */
-.room-tabs {
-  position: sticky;
-  right: 0;
-  z-index: 1;
   border-left: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
+}
+/* Only where the panel is beside the picture. */
+.room-tabs > .room-side,
+.room-edge {
+  display: none;
+}
+@media (pointer: coarse) {
+  .room {
+    --edge: 1.25rem;
+  }
 }
 .tool {
   position: relative;
@@ -504,19 +513,18 @@
   color: hsl(var(--danger));
   font-variant-numeric: tabular-nums;
 }
-/* Names give way to the pictures as the window gets narrower. They can still be
-   heard with a screen reader and seen by resting the pointer. */
-@media (max-width: 93rem) {
-  .tool[data-kept='last'] > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+/* Names give way to the pictures where they do not fit. They can still be heard
+   with a screen reader and seen by resting the pointer. */
+.tool[data-bare] > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-@media (max-width: 68rem) {
-  .tool[data-kept='middle'] > span {
+/* In one row with the tools, which need the room more. */
+@media (min-width: 40.01rem) and (max-width: 63.99rem) {
+  .room-tabs > .tool[data-kept='middle'] > span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -790,10 +798,8 @@ kbd {
   }
   .room-row {
     display: grid;
-    overflow: visible;
   }
   .room-tools {
-    overflow-x: auto;
     scrollbar-width: none;
   }
   .room-tabs {
@@ -803,12 +809,6 @@ kbd {
   .room-tabs > .tool {
     flex: 1 1 auto;
     padding-inline: 0.25rem;
-  }
-  .room-tabs > .tool[data-kept] > span {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
   }
 }
 /* A phone on its side: the picture needs all the height there is. */
@@ -838,19 +838,56 @@ kbd {
   }
   .room[data-panel] {
     grid-template:
-      'bar bar' auto
-      'row row' auto
-      'stage panel' minmax(0, 1fr)
-      / minmax(0, 1fr) 22rem;
+      'bar bar bar' auto
+      'row row row' auto
+      'stage edge panel' minmax(0, 1fr)
+      / minmax(0, 1fr) var(--edge) var(--side);
   }
   .room-row {
-    justify-content: space-between;
     border-top: 0;
     border-bottom: 1px solid hsl(var(--border));
   }
+  /* As wide as what they show, with its edge. */
+  .room[data-panel] .room-tabs {
+    width: calc(var(--edge) + var(--side));
+  }
+  .room-tabs > .tool {
+    padding-inline: 0.55rem;
+  }
+  .room-tabs > .room-side {
+    display: inline-flex;
+    margin-left: auto;
+    border-left: 1px solid hsl(var(--border));
+  }
   .room-panel {
     border-top: 0;
-    border-left: 1px solid hsl(var(--border));
+  }
+  .room-edge {
+    grid-area: edge;
+    display: grid;
+    place-items: center;
+    border-inline: 1px solid hsl(var(--border));
+    background: hsl(var(--muted));
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .room-edge::after {
+    width: 4px;
+    height: 1.75rem;
+    border-inline: 1px solid hsl(var(--secondary));
+    content: '';
+  }
+  .room-edge:hover,
+  .room-edge:active,
+  .room-edge:focus-visible {
+    border-color: hsl(var(--primary));
+    background: hsl(var(--primary));
+    outline-color: transparent;
+  }
+  .room-edge:hover::after,
+  .room-edge:active::after,
+  .room-edge:focus-visible::after {
+    border-color: white;
   }
   .invitation {
     grid-template-columns: minmax(0, 34rem) auto;

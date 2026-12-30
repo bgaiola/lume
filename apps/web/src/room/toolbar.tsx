@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useRef, type ButtonHTMLAttributes } from 'react';
 
+import { useNamesThatFit } from './names-that-fit';
 import { type RecordingState } from './recording';
 
 import { Menu, type MenuItem } from '@/components/ui/menu';
@@ -146,8 +147,9 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
   const { ready, permissions, recording, recordable, monitors, keys, microphone } = props;
   const controlling = permissions.control === 'granted';
   const recordingNow = recording.status === 'recording' || recording.status === 'paused';
+  const row = useNamesThatFit();
   return (
-    <div className="room-tools" role="group" aria-label={t('Herramientas')}>
+    <div ref={row} className="room-tools" role="group" aria-label={t('Herramientas')}>
       <PermissionTool
         permission={permissions.control}
         icon={MousePointer2}

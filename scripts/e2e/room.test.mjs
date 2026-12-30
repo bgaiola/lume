@@ -208,6 +208,114 @@ test('real size stays real when the window changes, and the menus need no mouse'
   await s.close();
 });
 
+test('the side panel is as wide as each person wants, or out of the way, and stays like that', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto' });
+  const { panel } = s;
+  const box = (selector) => panel.locator(selector).boundingBox();
+  const wide = async () => (await box('.room-panel')).width;
+  await panel.getByRole('button', { name: 'Controlar' }).click();
+  await allow(s.client, 'use el ratón y el teclado');
+  await panel.getByRole('button', { name: 'Dejar el control' }).waitFor();
+  const [x, y] = await placeOf(panel, 0.4, 0.4);
+  await panel.mouse.click(x, y);
+  await until('the click', async () => (await s.actions()).length > 0);
+
+  const edge = panel.getByRole('separator', { name: 'Ancho de la barra lateral' });
+  const pull = async (by) => {
+    const from = await edge.boundingBox();
+    const at = [from.x + from.width / 2, from.y + from.height / 2];
+    await panel.mouse.move(...at);
+    await panel.mouse.down();
+    await panel.mouse.move(at[0] + by / 2, at[1] + 40, { steps: 4 });
+    await panel.mouse.move(at[0] + by, at[1] + 40, { steps: 4 });
+    await panel.mouse.up();
+  };
+  const usual = await wide();
+  await wait(300);
+  const before = (await s.actions()).length;
+  await pull(-180);
+  assert.ok(near(await wide(), usual + 180, 2), `${usual} and then ${await wide()}`);
+  // The names of what it shows go with it, and the picture keeps the rest.
+  assert.ok(near((await box('.room-tabs')).x, (await edge.boundingBox()).x, 1));
+  assert.ok(near((await box('.room-stage')).width, (await edge.boundingBox()).x, 1));
+  // It happens here, not on the other computer. And the keyboard is still there.
+  await wait(300);
+  assert.equal((await s.actions()).length, before);
+  await panel.keyboard.press('k');
+  await until('the key', async () => (await s.actions()).length > before);
+
+  await pull(-1400);
+  assert.ok((await box('.room-stage')).width > 500, 'there is always a picture');
+  await pull(1400);
+  const least = await wide();
+  assert.ok(least > 250 && least < usual, `the least is ${least}`);
+  assert.ok(near((await box('.room-tabs')).x, (await edge.boundingBox()).x, 1));
+  await edge.dblclick();
+  assert.equal(await wide(), usual);
+  await edge.press('ArrowLeft');
+  const chosen = await wide();
+  assert.ok(chosen > usual, 'with the keyboard too');
+
+  // Out of the way, and what is written is still known.
+  await panel.getByRole('button', { name: 'Esconder la barra' }).click();
+  assert.equal((await box('.room-stage')).width, 1440);
+  assert.equal(await edge.count(), 0);
+  await s.client.getByRole('button', { name: /^Chat/ }).click();
+  await s.client.getByLabel('Mensaje', { exact: true }).fill('¿Sigues ahí?');
+  await s.client.getByRole('button', { name: 'Enviar mensaje' }).click();
+  await panel.getByText('Ana Prieto: ¿Sigues ahí?').waitFor();
+  await panel.reload();
+  await panel.getByRole('button', { name: 'Mostrar la barra' }).waitFor();
+  assert.equal((await box('.room-stage')).width, 1440);
+  await panel.getByRole('button', { name: 'Mostrar la barra' }).click();
+  await panel.getByLabel('Mensaje', { exact: true }).waitFor();
+  assert.equal(await wide(), chosen);
+  assert.deepEqual([...panel.problems, ...s.client.problems], []);
+  await s.close();
+});
+
+test('the tools say their names wherever they fit, in every language', async () => {
+  const s = await meet({ desktop: true, name: 'Ana Prieto' });
+  const { panel } = s;
+  const address = new URL(panel.url());
+  const read = () =>
+    panel.evaluate(async () => {
+      // The row finds out how much room it has when the page is drawn.
+      for (let i = 0; i < 2; i += 1) await new Promise(requestAnimationFrame);
+      const named = (tool) => tool.querySelector('span').offsetWidth > 1;
+      const [tools, tabs] = ['.room-tools', '.room-tabs'].map((one) => document.querySelector(one));
+      return {
+        names: [...tools.querySelectorAll('.tool')].filter(named).length,
+        all: tools.querySelectorAll('.tool').length,
+        fits: [tools, tabs].every((one) => one.scrollWidth <= one.clientWidth),
+        aligned:
+          tabs.getBoundingClientRect().x -
+          document.querySelector('.room-edge').getBoundingClientRect().x,
+        open: named(tabs.querySelector('[aria-expanded=true]')),
+      };
+    });
+  for (const lang of ['es', 'pt', 'en']) {
+    address.searchParams.set('lang', lang);
+    await panel.goto(address.href);
+    await pictureMoves(panel, `in ${lang}`);
+    let names = 0;
+    for (const width of [1024, 1280, 1440, 1920]) {
+      await panel.setViewportSize({ width, height: 800 });
+      const now = await read();
+      assert.ok(now.fits, `${lang}, ${width}: something does not fit`);
+      assert.ok(now.open, `${lang}, ${width}: what is open has no name`);
+      assert.ok(Math.abs(now.aligned) <= 1, `${lang}, ${width}: ${now.aligned} pixels apart`);
+      assert.ok(
+        now.names >= names,
+        `${lang}, ${width}: ${now.names} names, ${names} with less room`,
+      );
+      names = now.names;
+    }
+    assert.equal(names, (await read()).all, `${lang}: with all the room, all the names`);
+  }
+  await s.close();
+});
+
 test('what only this page has is not lost without asking', async () => {
   const s = await meet({ name: 'Taller Norte' });
   const { panel } = s;
@@ -243,6 +351,18 @@ test('what only this page has is not lost without asking', async () => {
     'Medidas comprobadas.',
   );
 
+  // Saving how it went takes them out, but not without the files. Each time they try.
+  for (const summary of ['Medidas tomadas.', 'Medidas comprobadas.']) {
+    await panel.getByLabel('Resumen para el historial').fill(summary);
+    await panel.getByRole('button', { name: 'Guardar y salir' }).click();
+    await question.getByText('Hay archivos recibidos que no has guardado').waitFor();
+    assert.equal(await question.getByText('El resultado y el resumen').count(), 0);
+    assert.equal((await s.api(`/sessions/${s.code}`)).session.summary, summary);
+    await question.getByRole('button', { name: 'Quedarme' }).click();
+    await question.waitFor({ state: 'detached' });
+  }
+  await panel.getByLabel('Resumen para el historial').fill('Medidas comprobadas y enviadas.');
+
   // If it cannot be saved, they stay with it in front of them.
   await panel.route('**/v1/sessions/*', (route) =>
     route.request().method() === 'PATCH' ? route.abort() : route.continue(),
@@ -258,7 +378,7 @@ test('what only this page has is not lost without asking', async () => {
   await panel.waitForURL('**/dashboard');
   const { session } = await s.api(`/sessions/${s.code}`);
   assert.equal(session.outcome, 'RESOLVED');
-  assert.equal(session.summary, 'Medidas comprobadas.');
+  assert.equal(session.summary, 'Medidas comprobadas y enviadas.');
   await s.close();
 });
 
@@ -599,9 +719,8 @@ test('the invitation is copied, and the notes are kept until the summary', async
     'under their own words',
   );
   await page.getByLabel('Queda algo pendiente').check();
-  await page.getByRole('button', { name: 'Guardar', exact: true }).click();
-  await page.getByText('Guardado en el historial.').waitFor();
-  await page.getByRole('link', { name: 'Ir a las sesiones' }).click();
+  await page.getByRole('button', { name: 'Guardar y salir' }).click();
+  await page.waitForURL('**/dashboard');
   await page.getByRole('link', { name: /Nuria, compras/ }).click();
   await until('the summary', async () =>
     (await page.getByLabel('Resumen').inputValue()).includes('Avisar a compras'),

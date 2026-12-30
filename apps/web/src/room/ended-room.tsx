@@ -5,7 +5,7 @@ import {
 } from '@lume/protocol';
 import { FileList, t, useObservable, Wordmark } from '@lume/ui';
 import { type LumeDisconnectReason } from '@lume/webrtc';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { TakesList } from './files-panel';
@@ -45,6 +45,15 @@ export function EndedRoom({
   const mine = reason !== 'handed-over';
   const { takes, since } = useObservable(room);
   const result = useResult(detail, notes, save);
+  const navigate = useNavigate();
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    // Once there is nothing left to save here. The guard below may still have something to ask.
+    if (leaving) {
+      setLeaving(false);
+      void navigate({ to: '/dashboard' });
+    }
+  }, [leaving, navigate]);
   const session = detail?.session;
   /** The customer never came. There is nothing to say about how it went. */
   const unused = over && since === null && session?.startedAt === null;
@@ -78,7 +87,12 @@ export function EndedRoom({
             </p>
           )}
           {over && !unused ? (
-            <Outcome result={result} notes={notes.text} external={external} />
+            <Outcome
+              result={result}
+              notes={notes.text}
+              external={external}
+              onSaved={() => !external && setLeaving(true)}
+            />
           ) : (
             <div className="mt-6 flex flex-wrap gap-2">
               {!over && mine && (
@@ -189,10 +203,12 @@ function Outcome({
   result,
   notes,
   external,
+  onSaved,
 }: {
   result: Result;
   notes: string;
   external: boolean;
+  onSaved: () => void;
 }) {
   const id = useId();
   const { outcome, summary, status, edit } = result;
@@ -234,7 +250,7 @@ function Outcome({
       className="mt-8 grid max-w-xl gap-6"
       onSubmit={(event) => {
         event.preventDefault();
-        void result.save();
+        void result.save().then((saved) => saved && onSaved());
       }}
     >
       <OutcomeChoice value={outcome} onChange={(next) => edit({ outcome: next })} />
@@ -274,7 +290,7 @@ function Outcome({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className="action-primary" disabled={status === 'saving'}>
-          {status === 'saving' ? t('Guardando…') : t('Guardar')}
+          {status === 'saving' ? t('Guardando…') : external ? t('Guardar') : t('Guardar y salir')}
         </button>
         {!external && (
           <>
@@ -287,7 +303,10 @@ function Outcome({
           </>
         )}
         <p role="status" className="w-full text-sm">
-          {status === 'saved' && t('Guardado en el historial.')}
+          {status === 'saved' &&
+            (external
+              ? t('Guardado en el historial. Ya puedes cerrar esta pestaña.')
+              : t('Guardado en el historial.'))}
           {status === 'failed' && (
             <span className="text-danger">
               {t('No se ha podido guardar. Vuelve a intentarlo.')}

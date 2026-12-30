@@ -520,5 +520,10 @@
   "Cuenta eliminada": "Deleted account",
   "Dispositivo desconocido": "Unknown device",
   "Creó claves para otros programas, y seguirán funcionando: {names}. Si puede conocerlas, elimínalas en Ajustes y crea otras.": "They created keys for other programs, which will go on working: {names}. If they may know them, delete them in Settings and create others.",
-  "Quien la creó ya no administra la empresa. Si puede conocer la clave, elimínala y crea otra.": "Whoever created it no longer runs the company. If they may know the key, delete it and create another."
+  "Quien la creó ya no administra la empresa. Si puede conocer la clave, elimínala y crea otra.": "Whoever created it no longer runs the company. If they may know the key, delete it and create another.",
+  "Ancho de la barra lateral": "Width of the side bar",
+  "Arrastra para cambiar el ancho. Con doble clic vuelve al normal.": "Drag to change the width. Double-click to set it back.",
+  "Esconder la barra": "Hide the side bar",
+  "Mostrar la barra": "Show the side bar",
+  "Guardado en el historial. Ya puedes cerrar esta pestaña.": "Saved to the history. You can close this tab now."
 }

@@ -520,5 +520,10 @@
   "Cuenta eliminada": "Conta excluída",
   "Dispositivo desconocido": "Dispositivo desconhecido",
   "Creó claves para otros programas, y seguirán funcionando: {names}. Si puede conocerlas, elimínalas en Ajustes y crea otras.": "Criou chaves para outros programas, e elas vão continuar funcionando: {names}. Se for possível que as conheça, exclua-as em Configurações e crie outras.",
-  "Quien la creó ya no administra la empresa. Si puede conocer la clave, elimínala y crea otra.": "Quem a criou não administra mais a empresa. Se for possível que conheça a chave, exclua-a e crie outra."
+  "Quien la creó ya no administra la empresa. Si puede conocer la clave, elimínala y crea otra.": "Quem a criou não administra mais a empresa. Se for possível que conheça a chave, exclua-a e crie outra.",
+  "Ancho de la barra lateral": "Largura da barra lateral",
+  "Arrastra para cambiar el ancho. Con doble clic vuelve al normal.": "Arraste para mudar a largura. Com um duplo clique, volta ao normal.",
+  "Esconder la barra": "Esconder a barra",
+  "Mostrar la barra": "Mostrar a barra",
+  "Guardado en el historial. Ya puedes cerrar esta pestaña.": "Salvo no histórico. Você já pode fechar esta aba."
 }
