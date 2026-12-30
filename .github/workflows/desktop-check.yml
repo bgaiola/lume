@@ -91,13 +91,16 @@ jobs:
       matrix:
         include:
           - { system: linux, runner: ubuntu-24.04 }
-          - { system: windows, runner: windows-latest }
-          - { system: macos 15, runner: macos-15 }
-          - { system: macos 26, runner: macos-26 }
-          - { system: macos 27, runner: xcode-27 }
+          - { system: windows, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { system: macos 15, runner: macos-15, target: aarch64-apple-darwin }
+          - { system: macos 26, runner: macos-26, target: aarch64-apple-darwin }
+          - { system: macos 27, runner: xcode-27, target: aarch64-apple-darwin }
     defaults:
       run:
         shell: bash
+    env:
+      # Otherwise it leaves the image for macOS without arranging what is in it.
+      TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
     steps:
       - *checkout
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -110,11 +113,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node --test 'scripts/desktop/*.test.mjs'
 
+      # In two steps, like desktop-release.
       - name: Build it
         if: runner.os != 'Linux'
-        run: pnpm --filter @lume/desktop bundle --config test/tauri.conf.json
-        env: &arranged # Otherwise it leaves the image for macOS without arranging what is in it.
-          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+        run: |
+          pnpm --filter @lume/desktop exec tauri build --no-bundle --config test/tauri.conf.json
+          pnpm --filter @lume/desktop exec tauri bundle --no-binary-patching
+          node scripts/desktop/components.mjs "$RUNNER_TEMP/components.json" ${{ matrix.target }}
       - name: Build it
         if: runner.os == 'Linux'
         run: |
@@ -163,7 +168,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes imagemagick openbox wmctrl xterm xvfb \
+          sudo apt-get install --yes imagemagick openbox wmctrl x11-xserver-utils xserver-xorg-video-dummy xterm \
             ./apps/desktop/src-tauri/target/release/bundle/deb/Lume_*_amd64.deb
           echo 'LUME_APPLICATION=/opt/lume/lume' >> "$GITHUB_ENV"
 
@@ -173,16 +178,18 @@ jobs:
           if [[ $RUNNER_OS == Windows ]]; then echo "$line" >> /c/Windows/System32/drivers/etc/hosts
           else echo "$line" | sudo tee -a /etc/hosts; fi
       - name: Try it
-        if: runner.os != 'Linux'
-        run: node --test --test-reporter=spec apps/desktop/test/window.test.mjs
-        env: &where
+        run: |
+          around=()
+          if [[ $RUNNER_OS == Linux ]]; then around=(apps/desktop/test/two-monitors.sh); fi
+          if [[ $RUNNER_OS == macOS ]]; then
+            swift apps/desktop/test/allow.swift 120 &
+            answering=$!
+            trap 'kill $answering' EXIT
+          fi
+          "${around[@]}" node --test --test-reporter=spec apps/desktop/test/window.test.mjs
+        env:
           LUME_TEST_PICTURES: ${{ runner.temp }}/pictures
-      - name: Try it
-        if: runner.os == 'Linux'
-        run: >-
-          xvfb-run --auto-servernum --server-args='-screen 0 1600x900x24' dbus-run-session --
-          bash -c 'openbox & xterm & sleep 2; node --test --test-reporter=spec apps/desktop/test/window.test.mjs'
-        env: *where
+        timeout-minutes: 10
       - name: What the screen showed
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -211,7 +218,6 @@ jobs:
           fi
           mkdir installer
           find apps/desktop/src-tauri/target/release/bundle -name 'Lume_*' -exec cp {} installer/ \;
-        env: *arranged
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch'
         with:

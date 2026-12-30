@@ -24,6 +24,12 @@ async function until(what, condition, limit = 10_000) {
   }
 }
 
+/** What it has done, and when it had the attention of the person. */
+const steps = [];
+const step = (name) => steps.push(`${Math.round(performance.now())} ${name}`);
+addEventListener('focus', () => step('comes to the front'));
+addEventListener('blur', () => step('is no longer in front'));
+
 const problems = [];
 addEventListener('error', ({ message }) => problems.push(message));
 addEventListener('unhandledrejection', ({ reason }) => problems.push(String(reason)));
@@ -49,7 +55,7 @@ async function through(stream) {
   video.muted = true;
   there.ontrack = ({ track }) => {
     video.srcObject = new MediaStream([track]);
-    void video.play();
+    video.play().catch(() => undefined);
   };
   stream.getTracks().forEach((track) => here.addTrack(track, stream));
   await here.setLocalDescription();
@@ -84,10 +90,15 @@ function look(video) {
 
 const place = () => ({ x: screenX, y: screenY, width: outerWidth, height: outerHeight });
 
+/** The click of the person brings the window to the front, and here nobody presses. */
+const inFront = () => until('the window is in front', () => document.hasFocus());
+
 async function shareMonitor() {
   const [display] = await lume.shareDisplays();
+  await inFront();
   const share = await lume.openNativeShare({ kind: 'display', id: display.id });
   await until('a picture', () => share.frameState === 'visible');
+  step('is sharing');
   return { display, share };
 }
 
@@ -96,10 +107,16 @@ async function check() {
   const found = { displays: await lume.shareDisplays(), windows: await lume.shareWindows() };
   const { video, close } = await through(share.stream);
   const { width, height } = display;
-  await until('the picture on the other side', () => {
-    const { videoWidth, videoHeight } = video;
-    return videoWidth > 0 && Math.abs(videoWidth / videoHeight - width / height) < 0.05;
-  });
+  // A Mac asks first whether it can use the local network.
+  await until(
+    'the picture on the other side',
+    () => {
+      const { videoWidth, videoHeight } = video;
+      return videoWidth > 0 && Math.abs(videoWidth / videoHeight - width / height) < 0.05;
+    },
+    60_000,
+  );
+  step('has connected');
   await wait(1_000);
   found.received = look(video);
 
@@ -109,8 +126,22 @@ async function check() {
     await wait(700);
     sizes.push(place());
   }
+  step('has been small');
   found.sizes = sizes;
   found.screen = { width: screen.width, height: screen.height };
+  const other = found.displays.find(({ id }) => id !== display.id);
+  if (other) {
+    await lume.setCompactWindow(true);
+    await wait(700);
+    found.aside = [place()];
+    await inFront();
+    await share.switchDisplay(other.id);
+    await wait(700);
+    found.aside.push(place());
+    await share.switchDisplay(display.id);
+    await lume.setCompactWindow(false);
+    await wait(700);
+  }
 
   // Whoever controls the computer from outside cannot touch this window.
   const heard = [];
@@ -119,6 +150,7 @@ async function check() {
       passive: false,
     });
   }
+  await inFront();
   await share.allowControl(somebody);
   const x = (screenX + outerWidth / 2) / screen.width;
   const y = (screenY + outerHeight / 2) / screen.height;
@@ -141,6 +173,7 @@ async function check() {
   found.revoked = await refusal(share.input(somebody, { kind: 'text', text: 'a' }));
 
   // The longest text there can be, both ways.
+  await inFront();
   await share.allowClipboard(somebody);
   const text = 'Muñón, 3 € «sí»\n'.repeat(4_000);
   await share.writeClipboard(somebody, text);
@@ -228,11 +261,13 @@ const tasks = {
   /** Leaves everything on, for whoever wants to see how it ends. */
   async SHARE() {
     const { share } = await shareMonitor();
+    await inFront();
     await share.allowControl(somebody);
     await lume.setCompactWindow(true);
     return {};
   },
   async RUNAS() {
+    await inFront();
     await lume.restartElevated('AFTER');
     return {};
   },
@@ -245,6 +280,7 @@ async function run(code, how) {
   } catch (error) {
     found = { failed: String(error), problems };
   }
+  found.steps = steps.splice(0);
   const report = new TextEncoder().encode(JSON.stringify({ code, how, ...found }));
   const file = await lume.openNativeFile(`lume-${code}.json`, report.length);
   await file.write(report);

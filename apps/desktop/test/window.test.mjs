@@ -3,12 +3,21 @@
 //
 //   LUME_APPLICATION=/opt/lume/lume node --test apps/desktop/test/window.test.mjs
 //
-// With LUME_TEST_PICTURES, it leaves there what the screen showed when something failed.
+// With LUME_TEST_PICTURES, it leaves there what the application said and, when something failed, what the
+// screen showed.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { env, platform } from 'node:process';
@@ -23,6 +32,10 @@ const program = env.LUME_APPLICATION;
 const downloads = join(homedir(), 'Downloads');
 const settings = beside('../src-tauri/Cargo.toml');
 const [, version] = /^version = "(.+)"$/m.exec(readFileSync(settings, 'utf8'));
+const pictures = env.LUME_TEST_PICTURES;
+if (pictures) mkdirSync(pictures, { recursive: true });
+/** On Linux, the programs that open files and pages. */
+const others = join(tmpdir(), 'lume-programs');
 
 /** The three systems name the same things in their own way. */
 const system = {
@@ -55,7 +68,13 @@ const system = {
   },
   linux: {
     name: 'linux',
-    env: { LANGUAGE: '', LC_ALL: '', LANG: 'pt_BR.UTF-8', BROWSER: join(tmpdir(), 'lume-opens') },
+    env: {
+      LANGUAGE: '',
+      LC_ALL: '',
+      LANG: 'pt_BR.UTF-8',
+      XDG_DATA_HOME: others,
+      BROWSER: join(others, 'opens'),
+    },
     language: () => 'pt-BR',
     close: () => run('wmctrl', ['-x', '-c', 'lume.lume']),
     photograph: (file) => run('import', ['-window', 'root', file]),
@@ -64,20 +83,32 @@ const system = {
   },
 }[platform];
 
-// Shows in the title of a window what it was asked to open.
 if (platform === 'linux') {
+  // One that shows in its title what it was asked to open, whatever this computer has.
+  const opens = join(others, 'opens');
+  const list = join(others, 'applications');
+  mkdirSync(list, { recursive: true });
+  const title = '$(realpath -e "$1" || echo "$1")';
+  writeFileSync(opens, `#!/bin/sh\nexec xterm -T "${title}" -e cat\n`, { mode: 0o755 });
   writeFileSync(
-    system.env.BROWSER,
-    '#!/bin/sh\nexec xterm -T "$(realpath -e "$1" || echo "$1")"\n',
-    { mode: 0o755 },
+    join(list, 'opens.desktop'),
+    `[Desktop Entry]\nType=Application\nName=Opens\nExec=${opens} %u\n`,
+  );
+  writeFileSync(
+    join(list, 'mimeapps.list'),
+    '[Default Applications]\ninode/directory=opens.desktop\nx-scheme-handler/https=opens.desktop\n',
   );
 }
 
 let window;
 async function open(...link) {
   const options = [...(system.options ?? []), ...link];
-  const child = spawn(program, options, { stdio: 'inherit', env: { ...env, ...system.env } });
-  window = { pid: String(child.pid), ended: once(child, 'exit').then(([code]) => code) };
+  // Not with ours: whatever it opens would have it too, and this would never finish.
+  const said = pictures ? openSync(join(pictures, 'output.txt'), 'a') : 'ignore';
+  const stdio = ['ignore', said, said];
+  const child = spawn(program, options, { stdio, env: { ...env, ...system.env } });
+  const ended = once(child, 'exit').then(([code]) => code);
+  window = { pid: String(child.pid), ended, stop: () => child.kill('SIGKILL') };
 }
 /** Opens a link while the application is open, which is the one that has to receive it. */
 async function follow(link) {
@@ -120,21 +151,16 @@ async function close() {
   window = undefined;
 }
 
-after(async () => {
-  if (window) await system.close(window).catch(() => undefined);
-});
+// When something failed it can still be there, and this would wait for it.
+after(() => window?.stop?.());
 
-const pictures = env.LUME_TEST_PICTURES;
 function test(name, body, only = true) {
   const skip = !program ? 'LUME_APPLICATION does not say where the application is' : !only;
   declare(name, { skip }, async () => {
     try {
       await body();
     } catch (error) {
-      if (pictures) {
-        mkdirSync(pictures, { recursive: true });
-        await system.photograph(join(pictures, `${name}.png`)).catch(console.error);
-      }
+      if (pictures) await system.photograph(join(pictures, `${name}.png`)).catch(console.error);
       throw error;
     }
   });
@@ -146,8 +172,7 @@ test('opens on the session of a link, in the language of the person', async () =
   await open(...link);
   const facts = await heard('FACTS');
   assert.equal(facts.how, 'start');
-  const page = link.length > 0 ? '/index.html?code=FACTS' : '/index.html';
-  assert.ok(facts.address.endsWith(page), facts.address);
+  assert.equal(new URL(facts.address).search, link.length > 0 ? '?code=FACTS' : '');
   assert.ok(facts.secure);
   assert.equal(facts.languages[0], await system.language());
   assert.equal(facts.device.platform, system.name);
@@ -173,6 +198,10 @@ test('does what the page of the customer needs, and nothing else', async () => {
   assert.ok(Math.abs(small.width - 380) < 24 && Math.abs(small.height - 560) < 48);
   assert.ok(found.screen.width - small.x - small.width < 40, 'it is not in the corner');
   assert.deepEqual(back, before);
+  if (found.aside) {
+    const [first, second] = found.aside;
+    assert.ok(Math.abs(first.x - second.x) > 600, 'it stays in the monitor that is shown');
+  }
 
   assert.deepEqual(new Set(found.control), new Set(['allowed']));
   assert.deepEqual(found.heard, []);
@@ -192,18 +221,6 @@ test('does what the page of the customer needs, and nothing else', async () => {
   assert.equal(otherWindow, 'nothing');
   for (const [what, answer] of Object.entries(refused)) {
     assert.ok(!['allowed', 'no answer'].includes(answer), `${what}: ${answer}`);
-  }
-});
-
-test('files and pages open in the programs of the person', async () => {
-  await follow('lume://HANDS');
-  const { opened } = await heard('HANDS');
-  const windows = opened.map(({ title, app }) => `${title} (${app})`);
-  for (const expected of system.opened) {
-    assert.ok(
-      windows.some((name) => expected.test(name)),
-      `${expected} in ${windows.join(', ')}`,
-    );
   }
 });
 
@@ -233,6 +250,22 @@ async function openAgain() {
   window = undefined;
 }
 test('opens again as administrator', openAgain, platform === 'win32');
+
+// The last one, because those programs stay in front.
+test('files and pages open in the programs of the person', async () => {
+  await open();
+  await heard('FACTS');
+  await follow('lume://HANDS');
+  const { opened } = await heard('HANDS');
+  const windows = opened.map(({ title, app }) => `${title} (${app})`);
+  for (const expected of system.opened) {
+    assert.ok(
+      windows.some((name) => expected.test(name)),
+      `${expected} in ${windows.join(', ')}`,
+    );
+  }
+  await close();
+});
 
 async function running() {
   const { stdout } = await run('tasklist', ['/FI', 'IMAGENAME eq lume-desktop.exe', '/FO', 'CSV']);
