@@ -144,7 +144,7 @@ test("the technician works on the customer's computer", async () => {
   );
   await s.panel.mouse.wheel(0, 300);
   await until('the wheel', async () => (await events()).some(({ kind }) => kind === 'wheel'));
-  await s.panel.keyboard.press('Control+a');
+  await s.panel.keyboard.press('ControlOrMeta+a');
   await until('a shortcut', async () =>
     (await events()).some(
       ({ kind, key, modifiers }) =>
@@ -173,7 +173,7 @@ test("the technician works on the customer's computer", async () => {
   await s.panel.getByRole('button', { name: 'Portapapeles compartido' }).waitFor();
   await s.panel.evaluate(() => navigator.clipboard.writeText(' (IVA aparte)'));
   await s.panel.locator('video').click();
-  await s.panel.keyboard.press('Control+v');
+  await s.panel.keyboard.press('ControlOrMeta+v');
   await until('the paste', () =>
     s.client.evaluate(() => window.testMachine.text.endsWith('3.450 € (IVA aparte)')),
   );
@@ -182,14 +182,14 @@ test("the technician works on the customer's computer", async () => {
   await s.client.evaluate(() => {
     window.testMachine.selected = 'Referencia 88-120';
   });
-  await s.panel.keyboard.press('Control+c');
+  await s.panel.keyboard.press('ControlOrMeta+c');
   await until('the copy', copiedHere('Referencia 88-120'));
   // Nothing was selected this time. What is there is not passed off as new, and can be brought.
   await s.client.evaluate(() => {
     window.testMachine.selected = '';
     window.testMachine.clipboard = 'De ayer';
   });
-  await s.panel.keyboard.press('Control+c');
+  await s.panel.keyboard.press('ControlOrMeta+c');
   await s.panel.getByText('No se ha copiado texto nuevo en el equipo de Ana Prieto.').waitFor();
   assert.ok(await copiedHere('Referencia 88-120')());
   await s.panel.getByRole('button', { name: 'Traer lo que hay' }).click();
@@ -198,14 +198,14 @@ test("the technician works on the customer's computer", async () => {
   const long = 'Línea del presupuesto. '.repeat(2_700);
   await s.panel.evaluate((text) => navigator.clipboard.writeText(text), long);
   await s.panel.locator('video').click();
-  await s.panel.keyboard.press('Control+v');
+  await s.panel.keyboard.press('ControlOrMeta+v');
   await until('all of it', () =>
     s.client.evaluate((text) => window.testMachine.text.endsWith(text), long),
   );
   await s.client.evaluate(() => {
     window.testMachine.selected = 'x'.repeat(64_001);
   });
-  await s.panel.keyboard.press('Control+c');
+  await s.panel.keyboard.press('ControlOrMeta+c');
   await s.panel
     .getByText('Lo copiado es demasiado largo para traerlo.', { exact: false })
     .waitFor();

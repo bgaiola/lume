@@ -50,8 +50,8 @@ test('from Firefox, the technician works on a Mac', async () => {
   await until('the text', written('Cocina señora Muñoz, 3.450 €'));
   await s.panel.mouse.wheel(0, 300);
   await until('the wheel', async () => (await s.actions()).some(({ kind }) => kind === 'wheel'));
-  // Their Ctrl is the Command of the other keyboard.
-  await s.panel.keyboard.press('Control+a');
+  // Their Ctrl, or the Command of their own Mac, is the Command of the other keyboard.
+  await s.panel.keyboard.press('ControlOrMeta+a');
   await until('a shortcut', async () =>
     (await s.actions()).some(({ key, modifiers }) => key === 'a' && modifiers?.[0] === 'meta'),
   );
@@ -62,10 +62,10 @@ test('from Firefox, the technician works on a Mac', async () => {
   await s.panel.getByRole('button', { name: 'Portapapeles compartido' }).waitFor();
   const message = s.panel.getByLabel('Mensaje', { exact: true });
   await message.fill(' (IVA aparte)');
-  await message.press('Control+a');
-  await message.press('Control+c');
+  await message.press('ControlOrMeta+a');
+  await message.press('ControlOrMeta+c');
   await s.panel.locator('video').click();
-  await s.panel.keyboard.press('Control+v');
+  await s.panel.keyboard.press('ControlOrMeta+v');
   await until('the paste', written('Cocina señora Muñoz, 3.450 € (IVA aparte)'));
   await message.fill('');
 

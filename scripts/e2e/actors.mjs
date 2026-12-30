@@ -15,6 +15,8 @@ export function launch(engine = process.env.LUME_E2E_ENGINE ?? 'chromium') {
         'media.navigator.streams.fake': true,
         // The relay of these tests is on this machine.
         'media.peerconnection.ice.loopback': true,
+        // So is the other person, and their browser may not know the name that hides an address.
+        'media.peerconnection.ice.obfuscate_host_addresses': false,
       },
     });
   }
@@ -24,8 +26,9 @@ export function launch(engine = process.env.LUME_E2E_ENGINE ?? 'chromium') {
       '--autoplay-policy=no-user-gesture-required',
       '--use-fake-device-for-media-stream',
       '--use-fake-ui-for-media-stream',
-      // A page that says to be on the internet and has ours, which is on this machine, inside.
-      '--disable-features=LocalNetworkAccessChecks',
+      // A page that says to be on the internet and has ours, which is on this machine, inside. And
+      // the same as in Firefox with the addresses.
+      '--disable-features=LocalNetworkAccessChecks,WebRtcHideLocalIpsWithMdns',
     ],
   });
 }
@@ -45,8 +48,9 @@ async function forceRelay(context) {
 
 /** A moving picture in place of the operating system's screen picker. */
 export function fakeScreen() {
-  if (!navigator.mediaDevices) return; // The empty page before the real one.
-  Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+  if (!window.MediaDevices) return; // The empty page before the real one.
+  // Not on the object of this page, which Safari's engine can throw away and make again.
+  Object.defineProperty(MediaDevices.prototype, 'getDisplayMedia', {
     configurable: true,
     value: async () => {
       if (window.testDenyShare) throw new DOMException('denied', 'NotAllowedError');
@@ -225,13 +229,15 @@ export async function customer(browser, stack, { viewport, desktop = false, ...o
 function watch(page, who) {
   page.problems = [];
   const note = (text) => page.problems.push(`${who}: ${text}`);
+  // What Safari's engine says of whatever a reload leaves half way, and of a goodbye that the other
+  // person did not wait for.
+  const ofSafari = /due to access control checks|Error sending string through RTCDataChannel/;
   page.on('pageerror', ({ message }) => {
-    // Safari's engine says it of whatever a reload leaves half way.
-    if (!/due to access control checks/.test(message)) note(message);
+    if (!ofSafari.test(message)) note(message);
   });
   page.on('console', (message) => {
     // A cut network logs failed requests. Those are the point of some tests.
-    const expected = /net::ERR_|WebSocket|Failed to load resource/;
+    const expected = /net::ERR_|WebSocket|Failed to load resource|CORS request did not succeed/;
     if (message.type() === 'error' && !expected.test(message.text())) note(message.text());
   });
 }
@@ -271,7 +277,7 @@ export async function enterSharingDesktop(client, stack, code) {
   await client.getByText('Conectado con', { exact: false }).waitFor();
 }
 
-/** Lets a test look at the technician's clipboard. The other engines have no such permission. */
+/** Lets a page use the clipboard without anybody in front. The other engines have no such permission. */
 export const ownClipboard = (browser) =>
   browser.browserType().name() === 'chromium'
     ? { permissions: ['clipboard-read', 'clipboard-write'] }
@@ -357,9 +363,11 @@ export async function hand(page) {
 export async function watchVideo(page, bytes) {
   return page.evaluate(async (encoded) => {
     const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+    // Safari's engine plays nothing without being told what it is.
+    const type = atob(encoded.slice(0, 12)).slice(4, 8) === 'ftyp' ? 'video/mp4' : 'video/webm';
     const element = document.createElement('video');
     element.muted = true;
-    element.src = URL.createObjectURL(new Blob([data]));
+    element.src = URL.createObjectURL(new Blob([data], { type }));
     element.playbackRate = 2;
     await new Promise((resolve, reject) => {
       const broken = (what) => () => {

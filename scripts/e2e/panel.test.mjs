@@ -424,7 +424,7 @@ test('whoever turns on the second step needs their phone, or the codes they kept
   await lost.page.getByLabel('Código de recuperación').fill(kept[3].toLowerCase());
   await lost.page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await lost.page.waitForURL('**/dashboard');
-  await lost.page.goto(stack.urls.panel + '/ajustes');
+  await lost.page.getByRole('link', { name: 'Ajustes' }).click();
   await lost.page.getByText('Códigos de recuperación sin usar: 9.').waitFor();
 
   // New ones, with one of the old, which stop working.

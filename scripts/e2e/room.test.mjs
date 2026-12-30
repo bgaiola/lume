@@ -425,6 +425,7 @@ test('a recording waits when paused, and goes on in another file on another moni
   await panel.getByRole('button', { name: 'Grabar' }).click();
   await allow(s.client, 'grabe en vídeo');
   await panel.getByRole('button', { name: 'Parar la grabación' }).waitFor();
+  const began = Date.now();
   await wait(2_000);
   await panel.getByRole('button', { name: 'Pausar' }).click();
   const clock = () => panel.getByRole('button', { name: 'Parar la grabación' }).innerText();
@@ -451,6 +452,7 @@ test('a recording waits when paused, and goes on in another file on another moni
   });
   await allow(s.client, 'vea también Monitor 2');
   await until('the first file', () => files.length === 1);
+  const recording = (Date.now() - began) / 1000 - 2.5;
   await wait(2_500);
   await panel.getByRole('button', { name: 'Parar la grabación' }).click();
   await until('the second file', () => files.length === 2);
@@ -460,7 +462,7 @@ test('a recording waits when paused, and goes on in another file on another moni
   );
   assert.deepEqual([first.width, first.height], [1920, 1080]);
   assert.deepEqual([second.width, second.height], [1280, 1024]);
-  assert.ok(first.length > 1.5 && first.length < 5, `without the pause: ${first.length}`);
+  assert.ok(first.length > 2 && first.length < recording + 0.5, `${first.length} of ${recording}`);
   assert.ok(second.length > 1, `the rest: ${second.length}`);
 
   // Both are at hand until the session is over.
@@ -539,7 +541,17 @@ test('the invitation is copied, and the notes are kept until the summary', async
     customer(browser, stack),
   ]);
   const { joinUrl, session } = await openSession(page, stack, 'Nuria, compras');
-  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  const copied = async () => {
+    const field = await page.evaluateHandle(() => {
+      document.body.append(document.createElement('textarea'));
+      return document.body.lastElementChild;
+    });
+    await field.press('ControlOrMeta+v');
+    return field.evaluate((element) => {
+      element.remove();
+      return element.value;
+    });
+  };
   await page.getByRole('button', { name: 'Copiar enlace' }).click();
   await page.getByText('Enlace copiado.').waitFor();
   assert.equal(await copied(), joinUrl);
@@ -624,29 +636,44 @@ test('the invitation is copied, and the notes are kept until the summary', async
 });
 
 test('an address that leads nowhere says so, and a page from an older version renews itself', async () => {
-  const { page, context } = await technician(browser, stack);
+  const { page, context, auth } = await technician(browser, stack);
   await page.goto(stack.urls.panel + '/no-existe');
   await page.getByText('Esta página no existe').waitFor();
   await page.getByRole('link', { name: 'Ir a las sesiones' }).click();
   await page.getByRole('heading', { name: 'Sesiones' }).waitFor();
 
-  // The piece with the room is gone: a new version has other names.
+  // They had it open when a new version was published, and the piece with the room has another name.
   const { session } = await openSession(page, stack);
-  await page.goto(stack.urls.panel + '/login');
-  let missing = 0;
-  await page.route('**/assets/room-*.js', (route) => {
-    missing += 1;
-    return missing === 1 ? route.fulfill({ status: 404, body: '' }) : route.continue();
+  const address = `${stack.urls.panel}/session/${session.code}`;
+  const read = async (path) => (await fetch(stack.urls.panel + path)).text();
+  const html = await read('/');
+  const [main] = html.match(/\/assets\/index-[\w-]+\.js/);
+  const before = (await read(main)).replaceAll(/room-[\w-]+\.js/g, 'room-before.js');
+  await page.route('**/assets/index-before.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: before }),
+  );
+  let visits = 0;
+  await page.route(address, (route) => {
+    visits += 1;
+    return visits > 1
+      ? route.continue()
+      : route.fulfill({
+          contentType: 'text/html',
+          body: html.replace(main, '/assets/index-before.js'),
+        });
   });
-  await page.goto(`${stack.urls.panel}/session/${session.code}`);
+  await page.goto(address);
   await page.getByText('Esperando al cliente').first().waitFor();
-  assert.ok(missing >= 2);
+  assert.equal(visits, 2);
+  await context.close();
 
   // If it is not that, it does not go round and round.
-  await page.unroute('**/assets/room-*.js');
-  await page.route('**/assets/room-*.js', (route) => route.fulfill({ status: 404, body: '' }));
-  await page.reload();
-  await page.getByText('Esta página ha fallado').waitFor();
-  await page.getByRole('button', { name: 'Volver a cargar' }).waitFor();
-  await context.close();
+  const again = await technician(browser, stack, { session: auth });
+  await again.page.route('**/assets/room-*.js', (route) =>
+    route.fulfill({ status: 404, body: '' }),
+  );
+  await again.page.goto(address);
+  await again.page.getByText('Esta página ha fallado').waitFor();
+  await again.page.getByRole('button', { name: 'Volver a cargar' }).waitFor();
+  await again.context.close();
 });
