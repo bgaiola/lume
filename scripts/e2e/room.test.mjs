@@ -212,7 +212,7 @@ test('the side panel is as wide as each person wants, or out of the way, and sta
   const s = await meet({ desktop: true, name: 'Ana Prieto' });
   const { panel } = s;
   const box = (selector) => panel.locator(selector).boundingBox();
-  const wide = async () => (await box('.room-panel')).width;
+  const wide = async () => (await box('.room-panel-body')).width;
   await panel.getByRole('button', { name: 'Controlar' }).click();
   await allow(s.client, 'use el ratón y el teclado');
   await panel.getByRole('button', { name: 'Dejar el control' }).waitFor();

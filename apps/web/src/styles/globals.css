@@ -717,14 +717,19 @@ kbd {
 }
 .room-panel {
   grid-area: panel;
+  display: grid;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   border-top: 1px solid hsl(var(--border));
   background: hsl(var(--card));
 }
 .room-panel[hidden] {
   display: none;
+}
+.room-panel-body {
+  min-width: 0;
+  overflow-y: auto;
 }
 .notes,
 .files {
@@ -838,10 +843,10 @@ kbd {
   }
   .room[data-panel] {
     grid-template:
-      'bar bar bar' auto
-      'row row row' auto
-      'stage edge panel' minmax(0, 1fr)
-      / minmax(0, 1fr) var(--edge) var(--side);
+      'bar bar' auto
+      'row row' auto
+      'stage panel' minmax(0, 1fr)
+      / minmax(0, 1fr) calc(var(--edge) + var(--side));
   }
   .room-row {
     border-top: 0;
@@ -860,10 +865,11 @@ kbd {
     border-left: 1px solid hsl(var(--border));
   }
   .room-panel {
+    grid-template-columns: var(--edge) minmax(0, 1fr);
     border-top: 0;
+    border-left: 0;
   }
   .room-edge {
-    grid-area: edge;
     display: grid;
     place-items: center;
     border-inline: 1px solid hsl(var(--border));

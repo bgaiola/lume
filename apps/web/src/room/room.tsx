@@ -704,19 +704,21 @@ function LiveRoom({
         </Stage>
       </main>
 
-      {panel && <PanelEdge width={side.width} onResize={side.resize} />}
       <aside
         id="room-panel"
         className="room-panel"
         hidden={panel === null}
         aria-label={panel ? panelNames[panel]() : undefined}
       >
-        {panel === 'chat' && <ChatPanel chat={chat} peer={peer} />}
-        {panel === 'files' && <FilesPanel room={room} peer={peer} />}
-        {panel === 'notes' && (
-          <NotesPanel notes={notes} retry={detailMissing ? () => void readDetail() : null} />
-        )}
-        {panel === 'info' && <InfoPanel room={room} detail={detail} />}
+        <PanelEdge width={side.width} onResize={side.resize} />
+        <div className="room-panel-body">
+          {panel === 'chat' && <ChatPanel chat={chat} peer={peer} />}
+          {panel === 'files' && <FilesPanel room={room} peer={peer} />}
+          {panel === 'notes' && (
+            <NotesPanel notes={notes} retry={detailMissing ? () => void readDetail() : null} />
+          )}
+          {panel === 'info' && <InfoPanel room={room} detail={detail} />}
+        </div>
       </aside>
       {voice && customerTalks && <VoiceOutput stream={voice} />}
 

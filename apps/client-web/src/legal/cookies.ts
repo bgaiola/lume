@@ -71,6 +71,11 @@ export const cookies: LegalDocument = {
               'Hasta que cierras la pestaña.',
             ],
             [
+              'lume-room-panel',
+              'El ancho de la barra lateral de la sesión, y si la has escondido.',
+              'Hasta que borras los datos del navegador.',
+            ],
+            [
               'lume-chat-, lume-scratch y lume-language',
               'La conversación, las grabaciones y los archivos mientras se guardan, y el idioma, igual que para tu cliente.',
               'Lo mismo que en la tabla anterior.',
