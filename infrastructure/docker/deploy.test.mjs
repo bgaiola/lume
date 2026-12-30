@@ -40,6 +40,7 @@ case "$1 $2" in
       [[ "\${!i}" == LUME_RELEASE=* ]] && release=\${!i#*=}
     done
     [[ -e "\${!#}/not-in-git" ]] && { echo "built from the folder" >&2; exit 1; }
+    find "\${!#}" -mindepth 1 ! -perm -o=r > "$WORLD/hidden"
     cat "\${!#}/works" > "$WORLD/works-$release"; echo "$release" > "$WORLD/image-$tag" ;;
   "tag "*) cp "$WORLD/image-\${2#*:}" "$WORLD/image-\${3#*:}" ;;
   "exec "*) [[ -n "\${NO_DATABASE:-}" ]] && exit 1; printf 'the whole database' ;;
@@ -144,6 +145,12 @@ test('a version goes in, with a copy of the database made before', async () => {
     readFileSync(path.join(state, 'backup/run.sh'), 'utf8'),
     readFileSync(path.join(here, 'backup-local.sh'), 'utf8'),
   );
+});
+
+test('whoever runs it, who is somebody else, can read all of it', async () => {
+  version();
+  await run();
+  assert.equal(read('hidden'), '');
 });
 
 test('one that does not come up, or does not answer, leaves the one that was there', async () => {

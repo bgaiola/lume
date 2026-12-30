@@ -72,7 +72,8 @@ pending=$(grep -vE '^(success|neutral|skipped)' <<<"$checks" || true)
 [[ -z "$pending" ]] || fail "Its checks have not passed:"$'\n'"$pending"
 
 say "Building $commit"
-git archive "$commit" | tar -x -C "$work"
+# None of it is a secret, and the services run as somebody else, who has to read it.
+(umask 022 && git archive "$commit" | tar -x -C "$work")
 docker build --quiet --label lume.deploy=1 --build-arg "LUME_RELEASE=$commit" \
   -t "$image:${commit:0:12}" -f "$work/infrastructure/docker/server.Dockerfile" "$work" >/dev/null
 
