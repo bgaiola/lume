@@ -1,6 +1,6 @@
 import {
-  macosArm64ReleaseVersion,
-  windowsX64ReleaseVersion,
+  knownInstallers,
+  newestInstaller,
   type DesktopPlatform,
   type DesktopVersionsResponse,
 } from '@lume/protocol';
@@ -98,19 +98,12 @@ const installers: readonly {
   platform: DesktopPlatform;
   name: string;
   needs: string;
-  version?: string;
 }[] = [
-  {
-    platform: 'windows-x64',
-    name: 'Windows',
-    needs: later('Windows 10 u 11 de 64 bits'),
-    version: windowsX64ReleaseVersion,
-  },
+  { platform: 'windows-x64', name: 'Windows', needs: later('Windows 10 u 11 de 64 bits') },
   {
     platform: 'macos-arm64',
     name: 'Mac',
     needs: later('macOS 13 o posterior, con procesador Apple'),
-    version: macosArm64ReleaseVersion.replace(/-r\d+$/, ''),
   },
   { platform: 'linux-x64', name: 'Linux', needs: later('Ubuntu o Debian, con sesión X11') },
 ];
@@ -333,8 +326,8 @@ function Installers() {
         </p>
       </div>
       <ul className="installers">
-        {installers.map(({ platform, name, needs, version }) => {
-          const current = versions[platform] ?? version;
+        {installers.map(({ platform, name, needs }) => {
+          const current = versions[platform] ?? newestInstaller(platform, knownInstallers)?.version;
           return (
             <li key={platform}>
               <a href={`${API_BASE}/downloads/desktop/${platform}`}>

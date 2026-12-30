@@ -1,163 +1,84 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-
 import {
-  macosArm64ReleaseVersion,
-  windowsX64ReleaseVersion,
+  desktopPlatformSchema,
+  knownInstallers,
+  newestInstaller,
   type DesktopPlatform,
   type DesktopVersionsResponse,
 } from '@lume/protocol';
 import { Injectable, Logger } from '@nestjs/common';
+import { z } from 'zod';
 
-export type DownloadResolution =
-  | {
-      kind: 'local';
-      filename: string;
-      size: number;
-      stream: NodeJS.ReadableStream;
-    }
-  | {
-      kind: 'redirect';
-      url: string;
-    }
-  | {
-      kind: 'unavailable';
-    };
+const repository = 'bgaiola/lume';
+const releasesUrl = `https://api.github.com/repos/${repository}/releases?per_page=100`;
+const downloads = `https://github.com/${repository}/releases/download/`;
 
-const STATIC_ROOT = resolve(__dirname, '..', '..', '..', 'public', 'downloads');
+/** Drafts are not in this list. A pre-release is, and nobody receives it. */
+const releasesSchema = z.array(
+  z.object({
+    prerelease: z.boolean(),
+    assets: z.array(z.object({ browser_download_url: z.string().startsWith(downloads) })),
+  }),
+);
 
-const macInstaller = `Lume_${macosArm64ReleaseVersion}_aarch64.dmg`;
-const macReleaseUrl = `https://github.com/bgaiola/lume/releases/download/macos-arm64-v${macosArm64ReleaseVersion}/${macInstaller}`;
+/** How long an answer of GitHub is used before asking again. */
+const freshMs = 10 * 60_000;
 
-const windowsInstaller = `Lume_${windowsX64ReleaseVersion}_x64_es-ES.msi`;
-const windowsReleaseUrl = `https://github.com/bgaiola/lume/releases/download/windows-x64-v${windowsX64ReleaseVersion}/${windowsInstaller}`;
-
-const LOCAL_FILENAMES: Record<DesktopPlatform, string> = {
-  'macos-arm64': macInstaller,
-  'macos-intel': 'lume-macos-intel.dmg',
-  'windows-x64': windowsInstaller,
-  'linux-x64': 'lume-linux-x64.AppImage',
-};
-
-// Linux still follows the cross-platform release. Intel macOS has no installer yet.
-const ASSET_MATCHERS = {
-  'macos-intel': null,
-  'linux-x64': /(?:amd64|x86_64).*\.(?:deb|AppImage)$/i,
-};
-
-/** `Lume_0.4.1_amd64.deb`. An asset may also be called without its version. */
-const assetVersion = /_(\d+\.\d+\.\d+)_/;
-
-const RELEASES_API = 'https://api.github.com/repos/bgaiola/lume/releases/latest';
-
-/** How long a resolved asset list is reused before asking GitHub again. */
-const RELEASE_CACHE_TTL_MS = 10 * 60_000;
-
-interface ReleaseAsset {
-  name: string;
-  url: string;
-}
-
+/**
+ * Gives each person the newest installer that is published for their system.
+ *
+ * Publishing a release is all it takes: nothing here has to change. Deleting one,
+ * or marking it as a pre-release, brings back the one before.
+ */
 @Injectable()
 export class DownloadsService {
   private readonly logger = new Logger(DownloadsService.name);
-  private release: Promise<ReleaseAsset[]> = Promise.resolve([]);
-  private releaseAskedAt = 0;
+  private published: Promise<readonly string[]> = Promise.resolve(
+    knownInstallers.map((name) => downloads + name),
+  );
+  private askedAt = 0;
 
-  /**
-   * Resolve a platform to either a local stream or a 302 to a GitHub
-   * Release asset, in that order. Returns 'unavailable' only when both
-   * sources are empty (which should never happen once a release is
-   * published, but lets the controller emit a clean 404 if it does).
-   */
-  async resolve(platform: DesktopPlatform): Promise<DownloadResolution> {
-    const localFilename = LOCAL_FILENAMES[platform];
-    const localPath = join(STATIC_ROOT, localFilename);
-    if (existsSync(localPath)) {
-      const stat = statSync(localPath);
-      return {
-        kind: 'local',
-        filename: localFilename,
-        size: stat.size,
-        stream: createReadStream(localPath),
-      };
-    }
-
-    // Apple notarizes this specific image. Other platforms have their own release cycle.
-    if (platform === 'macos-arm64') {
-      return { kind: 'redirect', url: macReleaseUrl };
-    }
-    if (platform === 'windows-x64') {
-      return { kind: 'redirect', url: windowsReleaseUrl };
-    }
-
-    const asset = await this.releaseAsset(platform);
-    return asset ? { kind: 'redirect', url: asset.url } : { kind: 'unavailable' };
+  async address(platform: DesktopPlatform): Promise<string | null> {
+    return newestInstaller(platform, await this.installers())?.name ?? null;
   }
 
-  /**
-   * The current version for each system that has an installer, as the
-   * application itself knows it: a Mac image packed again (`-r2`) carries the
-   * same application, and is not a reason to tell anybody to update.
-   */
   async versions(): Promise<DesktopVersionsResponse['versions']> {
-    const linux = await this.releaseAsset('linux-x64');
-    const linuxVersion = linux && assetVersion.exec(linux.name)?.[1];
-    return {
-      'macos-arm64': macosArm64ReleaseVersion.replace(/-r\d+$/, ''),
-      'windows-x64': windowsX64ReleaseVersion,
-      ...(linuxVersion ? { 'linux-x64': linuxVersion } : {}),
-    };
+    const installers = await this.installers();
+    return Object.fromEntries(
+      desktopPlatformSchema.options.flatMap((platform) => {
+        const newest = newestInstaller(platform, installers);
+        return newest ? [[platform, newest.version]] : [];
+      }),
+    );
   }
 
   /**
-   * Find this platform's asset in the newest GitHub Release.
-   *
-   * Cached so a burst of downloads does not spend the unauthenticated GitHub
-   * rate limit, and so a slow GitHub does not slow the download button.
-   * Whoever arrives while GitHub is being asked waits for the same answer.
+   * The addresses of everything published. Whoever arrives while GitHub is being
+   * asked waits for the same answer, so it is asked once and not once for each.
    */
-  private async releaseAsset(platform: keyof typeof ASSET_MATCHERS): Promise<ReleaseAsset | null> {
-    const matcher = ASSET_MATCHERS[platform];
-    if (!matcher) {
-      return null;
+  private installers(): Promise<readonly string[]> {
+    if (Date.now() - this.askedAt >= freshMs) {
+      this.askedAt = Date.now();
+      const last = this.published;
+      // An installer that is a little old beats a button that does nothing.
+      this.published = this.ask().catch((error: unknown) => {
+        this.logger.warn(`GitHub did not say what is published: ${String(error)}`);
+        return last;
+      });
     }
-    if (Date.now() - this.releaseAskedAt >= RELEASE_CACHE_TTL_MS) {
-      const last = this.release;
-      this.releaseAskedAt = Date.now();
-      // Serve the stale list rather than nothing when GitHub is unreachable:
-      // a slightly old installer beats a dead button.
-      this.release = this.fetchLatestReleaseAssets().then((assets) => assets ?? last);
-    }
-    return (await this.release).find(({ name }) => matcher.test(name)) ?? null;
+    return this.published;
   }
 
-  private async fetchLatestReleaseAssets(): Promise<ReleaseAsset[] | null> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5_000);
-    try {
-      const res = await fetch(RELEASES_API, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'lume-api' },
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        this.logger.warn(`GitHub releases responded ${res.status}`);
-        return null;
-      }
-      const body = (await res.json()) as {
-        assets?: { name?: string; browser_download_url?: string }[];
-      };
-      return (body.assets ?? [])
-        .filter(
-          (a): a is { name: string; browser_download_url: string } =>
-            typeof a.name === 'string' && typeof a.browser_download_url === 'string',
-        )
-        .map((a) => ({ name: a.name, url: a.browser_download_url }));
-    } catch (err) {
-      this.logger.warn(`could not reach GitHub releases: ${String(err)}`);
-      return null;
-    } finally {
-      clearTimeout(timer);
+  private async ask(): Promise<string[]> {
+    const response = await fetch(releasesUrl, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'lume-api' },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) {
+      throw new Error(`it answered ${response.status}`);
     }
+    return releasesSchema
+      .parse(await response.json())
+      .filter(({ prerelease }) => !prerelease)
+      .flatMap(({ assets }) => assets.map((asset) => asset.browser_download_url));
   }
 }

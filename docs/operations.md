@@ -10,7 +10,7 @@
 | the way in from the internet   | container `lume-production-tunnel-1` (Cloudflare Tunnel). The server opens no port | when `LUME_TUNNEL_IMAGE` changes in `compose.env`                    |
 | database                       | container `lume-production-db`, PostgreSQL 16, on a volume                         | the API applies the migrations when it starts                        |
 | configuration and secrets      | `~/.local/share/lume-production`, readable only by its owner                       | by hand. [`.env.example`](../.env.example) says what each one is for |
-| installers                     | GitHub releases. The API sends each person to the current one                      | [the application's page](../apps/desktop/README.md)                  |
+| installers                     | GitHub releases. The API sends each person to the newest one for their system      | [the application's page](../apps/desktop/README.md)                  |
 | daily copies                   | the private repository `lume-backups`, encrypted                                   | `lume-backup.timer`, every hour until there is one of the day        |
 | relay                          | Cloudflare TURN                                                                    | nothing to install                                                   |
 
@@ -26,9 +26,11 @@ The server goes first. The sites of today ask for things that the server of yest
 
 Sessions in progress go on during step 2: picture and voice do not pass through the server, and both sides come back to signaling on their own within seconds.
 
-When the application changes too, publish the installers first and the sites last. The front page talks about what the application can do.
+When the application changes too, its installers go between the server and the sites: they need what the server of today knows, and the front page talks about what they can do. They come from the same commit, by its tag, before it is in `main`.
 
 ### The first version of 2027
+
+Its installers go last. Trying them on real computers takes the panel of today too, and until they are published people receive the ones of 2026, which go on working with everything new.
 
 It gives every person a new number (`20261229200700`), so everybody signs in once more and a session in progress has to be opened again. Do it when nobody is in one. This says how many there are:
 

@@ -151,10 +151,10 @@ What cannot be done where it was aimed, such as a click on Lume's own window, is
 ## Publish a version
 
 1. Change the version in `src-tauri/Cargo.toml`, and run `cargo check` there to take it to `Cargo.lock`.
-2. When that commit is in `main` with its checks passed: `git tag desktop-v0.4.0 && git push origin desktop-v0.4.0`.
+2. When that commit has its checks passed: `git tag desktop-v0.4.0 && git push origin desktop-v0.4.0`. It does not have to be in `main`, which is what publishes the pages.
 3. `desktop-release` leaves the three installers in the draft of a release, with their lists of components and `SHA256SUMS`.
-4. Install each one on a real computer and hold a session. Then publish the draft.
-5. Only then the servers and the pages, which send people to it.
+4. With the servers of that version already in production, install each one on a real computer and hold a session.
+5. Publish the draft. In ten minutes every download button gives it, and the application says that there is a newer one when somebody opens it. Marking it as a pre-release, or deleting it, brings back the one before.
 
 Started by hand on a branch it builds the same, without a signature and without a release.
 

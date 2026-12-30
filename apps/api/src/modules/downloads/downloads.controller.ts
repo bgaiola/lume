@@ -1,12 +1,9 @@
-import { pipeline } from 'node:stream';
-
 import {
   desktopPlatformSchema,
   type DesktopPlatform,
   type DesktopVersionsResponse,
 } from '@lume/protocol';
-import { Controller, Get, HttpStatus, NotFoundException, Param, Res } from '@nestjs/common';
-import { type Response } from 'express';
+import { Controller, Get, HttpStatus, NotFoundException, Param, Redirect } from '@nestjs/common';
 
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 
@@ -22,36 +19,20 @@ export class DownloadsController {
     return { versions: await this.downloads.versions() };
   }
 
-  /**
-   * Stream the desktop bundle for the requested platform. Falls back
-   * to a 302 redirect to the GitHub Release asset when no local mirror
-   * is staged. The same URL is therefore stable both before and after
-   * the bundle pipeline mirrors the binary into apps/api/public.
-   */
+  /** The same address always, whatever version is the current one. Other programs have it written. */
   @Get('desktop/:platform')
+  @Redirect()
   async desktop(
     @Param('platform', new ZodValidationPipe(desktopPlatformSchema))
     platform: DesktopPlatform,
-    @Res() res: Response,
-  ): Promise<void> {
-    const resolution = await this.downloads.resolve(platform);
-
-    if (resolution.kind === 'redirect') {
-      res.redirect(HttpStatus.FOUND, resolution.url);
-      return;
-    }
-
-    if (resolution.kind === 'unavailable') {
+  ): Promise<{ url: string; statusCode: number }> {
+    const url = await this.downloads.address(platform);
+    if (!url) {
       throw new NotFoundException({
         code: 'DOWNLOAD_NOT_AVAILABLE',
         message: `No published build for ${platform} yet.`,
       });
     }
-
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Length', resolution.size);
-    res.setHeader('Content-Disposition', `attachment; filename="${resolution.filename}"`);
-    // Unlike `pipe`, it closes the file when somebody cancels the download.
-    pipeline(resolution.stream, res, () => undefined);
+    return { url, statusCode: HttpStatus.FOUND };
   }
 }
