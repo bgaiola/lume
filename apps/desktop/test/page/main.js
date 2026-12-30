@@ -80,21 +80,15 @@ async function through(stream, { width, height }) {
     return videoWidth > 0 && Math.abs(videoWidth / videoHeight - width / height) < 0.05;
   };
   // A Mac asks first whether it can use the local network. As in a session, it tries again until it can.
-  let { again, close } = await connect(stream, video);
+  const { again, close } = await connect(stream, video);
   for (let left = 11; ; left -= 1) {
     try {
       await until('the picture on the other side', arrives, 8_000);
       return { video, close };
     } catch (error) {
       if (left === 0) throw error;
-      if (left === 3) {
-        step('starts from the beginning');
-        close();
-        ({ again, close } = await connect(stream, video));
-      } else {
-        step('tries again');
-        await again();
-      }
+      step('tries again');
+      await again();
     }
   }
 }
