@@ -1,5 +1,5 @@
-// Tries the application from outside, once it is installed with the page of ./page inside: opens it, sends it
-// links, closes it and stops its page, and reads what that page says of what happened in each case.
+// Tries the application from outside, once it is installed with the page of ./page inside: opens it, by itself
+// and with a link, closes it and stops its page, and reads what that page says of what happened in each case.
 //
 //   LUME_APPLICATION=/opt/lume/lume node --test apps/desktop/test/window.test.mjs
 //
@@ -42,6 +42,8 @@ const system = {
   win32: {
     name: 'windows',
     language: async () => (await run('powershell', ['(Get-UICulture).Name'])).stdout.trim(),
+    visit: (link) => run('powershell', ['Start-Process', link]),
+    find: () => run('powershell', ['(Get-Process lume-desktop -ErrorAction Ignore).Id']),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
     photograph: (file) =>
       run('powershell', ['-ExecutionPolicy', 'Bypass', '-File', beside('photograph.ps1'), file]),
@@ -60,6 +62,8 @@ const system = {
     // In Portuguese, whatever language the rest of the computer is in.
     options: ['-AppleLanguages', '(pt-BR)'],
     language: () => 'pt-BR',
+    visit: (link) => follow(link),
+    find: () => run('pgrep', ['-x', 'lume-desktop']),
     close: ({ pid }) => run('swift', [beside('close.swift'), pid]),
     photograph: (file) => run('screencapture', ['-x', file]),
     stopPage: () => run('pkill', ['-KILL', '-f', 'com.apple.WebKit.WebContent']),
@@ -76,6 +80,9 @@ const system = {
       BROWSER: join(others, 'opens'),
     },
     language: () => 'pt-BR',
+    // It does not end until the application does.
+    visit: async (link) => spawn('xdg-open', [link], { detached: true, stdio: 'ignore' }).unref(),
+    find: () => run('pgrep', ['-o', '-f', `^${program}`]),
     close: () => run('wmctrl', ['-x', '-c', 'lume.lume']),
     photograph: (file) => run('import', ['-window', 'root', file]),
     stopPage: () => run('pkill', ['-KILL', '-f', `^${program} --type=renderer`]),
@@ -125,8 +132,9 @@ async function follow(link) {
 }
 
 /** What the page leaves when it has finished. */
+const reports = (code) => join(downloads, `lume-${code}.json`);
 async function heard(code, seconds = 60) {
-  const file = join(downloads, `lume-${code}.json`);
+  const file = reports(code);
   for (let left = seconds * 10; !existsSync(file); left -= 1) {
     assert.ok(left > 0, `The page never said anything of ${code}`);
     await wait(100);
@@ -149,6 +157,20 @@ async function close() {
   await system.close(window);
   assert.equal(await soon('the end of the application', window.ended), 0);
   window = undefined;
+}
+
+/** The number of the application that is open, when it was not this that opened it. */
+async function running() {
+  // Not finding it can be an error.
+  const { stdout } = await system.find().catch(() => ({ stdout: '' }));
+  return /\d+/.exec(stdout)?.[0];
+}
+async function closeThatOne() {
+  await system.close({ pid: await running() });
+  for (let left = 60; await running(); left -= 1) {
+    assert.ok(left > 0, 'it is still open');
+    await wait(100);
+  }
 }
 
 // This would wait for it.
@@ -243,17 +265,23 @@ test('closing the window ends everything', async () => {
   await close();
 });
 
+test('a link opens it when it was closed', async () => {
+  await system.visit('lume://START');
+  await heard('START');
+  // On a Mac the link can arrive when the page has already started without it.
+  rmSync(reports('FACTS'), { force: true });
+  await closeThatOne();
+});
+
 async function openAgain() {
   await open();
   await heard('FACTS');
   await follow('lume://RUNAS');
   assert.equal(await soon('the end of the first one', window.ended), 0);
+  window = undefined;
   const { device } = await heard('AFTER');
   assert.ok(device.elevated);
-  window = { pid: String(await running()) };
-  await system.close(window);
-  await gone();
-  window = undefined;
+  await closeThatOne();
 }
 test('opens again as administrator', openAgain, platform === 'win32');
 
@@ -271,14 +299,3 @@ test('files and pages open in the programs of the person', async () => {
     );
   }
 });
-
-async function running() {
-  const { stdout } = await run('tasklist', ['/FI', 'IMAGENAME eq lume-desktop.exe', '/FO', 'CSV']);
-  return /^"lume-desktop\.exe","(\d+)"/m.exec(stdout)?.[1];
-}
-async function gone() {
-  for (let left = 60; await running(); left -= 1) {
-    if (left === 0) throw new Error('Never happened: the end of the second one');
-    await wait(100);
-  }
-}
