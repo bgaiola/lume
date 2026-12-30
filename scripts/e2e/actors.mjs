@@ -192,6 +192,7 @@ export async function technician(browser, stack, { session, viewport, ...options
     acceptDownloads: true,
     viewport: viewport ?? { width: 1440, height: 900 },
     locale: 'es-ES',
+    ignoreHTTPSErrors: stack.secure,
     ...options,
   });
   if (stack.relay) await forceRelay(context);
@@ -214,6 +215,7 @@ export async function customer(browser, stack, { viewport, desktop = false, ...o
     acceptDownloads: true,
     viewport: viewport ?? { width: 1280, height: 800 },
     locale: 'es-ES',
+    ignoreHTTPSErrors: stack.secure,
     ...options,
   });
   if (stack.relay) await forceRelay(context);
@@ -228,17 +230,16 @@ export async function customer(browser, stack, { viewport, desktop = false, ...o
 
 function watch(page, who) {
   page.problems = [];
-  const note = (text) => page.problems.push(`${who}: ${text}`);
-  // What Safari's engine says of whatever a reload leaves half way, and of a goodbye that the other
-  // person did not wait for.
-  const ofSafari = /due to access control checks|Error sending string through RTCDataChannel/;
-  page.on('pageerror', ({ message }) => {
-    if (!ofSafari.test(message)) note(message);
-  });
+  // A cut network logs failed requests. Those are the point of some tests. After that, what Safari's
+  // engine says of whatever a reload leaves half way, and of a goodbye that nobody waited for.
+  const expected =
+    /net::ERR_|WebSocket|Failed to load resource|CORS request did not succeed|due to access control checks|Error sending string through RTCDataChannel/;
+  const note = (text) => {
+    if (!expected.test(text)) page.problems.push(`${who}: ${text}`);
+  };
+  page.on('pageerror', ({ message }) => note(message));
   page.on('console', (message) => {
-    // A cut network logs failed requests. Those are the point of some tests.
-    const expected = /net::ERR_|WebSocket|Failed to load resource|CORS request did not succeed/;
-    if (message.type() === 'error' && !expected.test(message.text())) note(message.text());
+    if (message.type() === 'error') note(message.text());
   });
 }
 

@@ -420,8 +420,7 @@ test('the customer gets help without leaving FABBRO, and no other site can frame
   ]);
   const { session } = await openSession(tech.page, stack, 'Desde FABBRO');
   const stranger = await framedBy('https://example.com', client.page, stack, session.code);
-  await client.page.waitForTimeout(500);
-  assert.equal(await stranger.getByText('Recibir ayuda').count(), 0);
+  await assert.rejects(stranger.getByText('Recibir ayuda').waitFor({ timeout: 1_500 }));
   // The browser says so aloud. That is what this test wants.
   client.page.problems.length = 0;
 

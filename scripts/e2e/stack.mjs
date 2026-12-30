@@ -13,10 +13,14 @@ import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { connect, createServer as createTcpServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
+import { createServer as createTlsServer } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -93,12 +97,26 @@ const types = {
   '.woff2': 'font/woff2',
 };
 
-async function serveStatic(dir, service, port, replacements) {
+/** A certificate that nobody vouches for. The browsers of a test are told to take it. */
+async function ownCertificate() {
+  const dir = await mkdtemp(path.join(tmpdir(), 'lume-e2e-'));
+  const [key, cert] = ['key.pem', 'cert.pem'].map((name) => path.join(dir, name));
+  await run('openssl', [
+    ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2'],
+    ...['-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1'],
+    ...['-keyout', key, '-out', cert],
+  ]);
+  const pair = { key: await readFile(key), cert: await readFile(cert) };
+  await rm(dir, { recursive: true });
+  return pair;
+}
+
+async function serveStatic(dir, service, port, replacements, certificate) {
   const headers = siteHeaders(service);
   const swap = (text) => replacements.reduce((all, [from, to]) => all.split(from).join(to), text);
   // Production hosts in the policy stand for the local services of this run.
   for (const name of Object.keys(headers)) headers[name] = swap(headers[name]);
-  const server = createHttpServer((req, res) => {
+  const answer = (req, res) => {
     const pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     let file = path.join(dir, path.normalize(pathname));
     if (!file.startsWith(dir) || !existsSync(file) || statSync(file).isDirectory()) {
@@ -109,17 +127,18 @@ async function serveStatic(dir, service, port, replacements) {
     const body = text ? swap(readFileSync(file, 'utf8')) : readFileSync(file);
     res.writeHead(200, { ...headers, 'content-type': types[ext] ?? 'application/octet-stream' });
     res.end(body);
-  });
+  };
+  const server = certificate ? createHttpsServer(certificate, answer) : createHttpServer(answer);
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   return server;
 }
 
-/** Forwards TCP to signaling until told to cut the line. */
-async function cuttableProxy(port, target) {
+/** Forwards TCP to a service until told to cut the line. */
+async function cuttableProxy(port, target, certificate) {
   const sockets = new Set();
   let open = true;
-  const server = createTcpServer((client) => {
+  const forward = (client) => {
     if (!open) {
       client.destroy();
       return;
@@ -137,7 +156,8 @@ async function cuttableProxy(port, target) {
       });
       a.pipe(b);
     }
-  });
+  };
+  const server = certificate ? createTlsServer(certificate, forward) : createTcpServer(forward);
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   return {
@@ -169,17 +189,21 @@ async function waitForHealth(url, child, log) {
   throw new Error(`No answer from ${url}:\n${log.join('')}`);
 }
 
-export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
+/** `secure`: every address is HTTPS, as in production. Some browsers do less without it. */
+export async function startStack({ relay = false, secure = false, env: extraEnv = {} } = {}) {
   if (!process.env.LUME_E2E_REUSE_BUILD) await buildApps();
-  const [apiPort, sigPort, sigInner, panelPort, clientPort] = await Promise.all(
-    Array.from({ length: 5 }, freePort),
+  const certificate = secure ? await ownCertificate() : undefined;
+  const [apiPort, apiInner, sigPort, sigInner, panelPort, clientPort] = await Promise.all(
+    Array.from({ length: 6 }, freePort),
   );
+  const at = (port) => `${secure ? 'https' : 'http'}://127.0.0.1:${port}`;
   const urls = {
-    api: `http://127.0.0.1:${apiPort}`,
-    signaling: `http://127.0.0.1:${sigPort}`,
-    panel: `http://127.0.0.1:${panelPort}`,
-    client: `http://127.0.0.1:${clientPort}`,
+    api: at(apiPort),
+    signaling: at(sigPort),
+    panel: at(panelPort),
+    client: at(clientPort),
   };
+  const apiInside = `http://127.0.0.1:${apiInner}`;
   const database = 'lume_e2e_' + randomBytes(6).toString('hex');
   const databaseUrl = new URL(adminUrl);
   databaseUrl.pathname = '/' + database;
@@ -228,7 +252,7 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     JWT_SECRET: randomBytes(48).toString('hex'),
     MAGIC_LINK_SECRET: randomBytes(48).toString('hex'),
     SIGNALING_WEBHOOK_SECRET: randomBytes(32).toString('hex'),
-    API_PORT: String(apiPort),
+    API_PORT: String(apiInner),
     SIGNALING_PORT: String(sigInner),
     LUME_PUBLIC_URL: urls.panel,
     LUME_CLIENT_PUBLIC_URL: urls.client,
@@ -267,8 +291,10 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
   let signaling = start('signaling', signalingScript);
   cleanups.push(() => api.kill('SIGKILL'));
   cleanups.push(() => signaling.kill('SIGKILL'));
-  const proxy = await cuttableProxy(sigPort, sigInner);
+  const proxy = await cuttableProxy(sigPort, sigInner, certificate);
   cleanups.push(() => proxy.close());
+  const apiProxy = await cuttableProxy(apiPort, apiInner, certificate);
+  cleanups.push(() => apiProxy.close());
   const replacements = [
     [placeholder.api, urls.api],
     [placeholder.signaling, urls.signaling],
@@ -277,13 +303,15 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     ['https://signaling.lumeapp.es', urls.signaling],
     ['wss://signaling.lumeapp.es', urls.signaling.replace('http', 'ws')],
   ];
+  const site = (dir, service, port) =>
+    serveStatic(path.join(buildDir, dir), service, port, replacements, certificate);
   const servers = await Promise.all([
-    serveStatic(path.join(buildDir, 'panel'), 'lume-panel', panelPort, replacements),
-    serveStatic(path.join(buildDir, 'client'), 'lume-app', clientPort, replacements),
+    site('panel', 'lume-panel', panelPort),
+    site('client', 'lume-app', clientPort),
   ]);
   cleanups.push(() => servers.forEach((server) => server.close()));
   await Promise.all([
-    waitForHealth(urls.api + '/health', api, logs.api),
+    waitForHealth(`${apiInside}/health`, api, logs.api),
     waitForHealth(`http://127.0.0.1:${sigInner}/health`, signaling, logs.signaling),
   ]);
 
@@ -321,6 +349,7 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     cutMedia: () => execFileSync('docker', ['pause', relayName], { stdio: 'ignore' }),
     restoreMedia: () => execFileSync('docker', ['unpause', relayName], { stdio: 'ignore' }),
     relay,
+    secure,
     /** Runs statements in the database of this stack. */
     async sql(statements) {
       const running = run(
@@ -335,7 +364,7 @@ export async function startStack({ relay = false, env: extraEnv = {} } = {}) {
     /** Sign in through the API, using the message the API would have e-mailed. */
     async signIn(email = `tecnico-${randomBytes(4).toString('hex')}@example.invalid`) {
       const post = (route, body) =>
-        fetch(urls.api + '/v1' + route, {
+        fetch(apiInside + '/v1' + route, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),

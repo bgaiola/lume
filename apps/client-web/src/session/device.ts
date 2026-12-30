@@ -18,15 +18,25 @@ const onPhone = () =>
   // An iPad says it is a Mac.
   (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
 
-/** Inside another page, that page decides whether the microphone may be used. */
-function allowedHere(feature: string): boolean {
-  const policy = (document as { featurePolicy?: { allowsFeature(name: string): boolean } })
-    .featurePolicy;
-  return policy?.allowsFeature(feature) ?? true;
+/**
+ * Inside another page, that page decides whether these may be used. When it has
+ * not lent them, a browser answers as if the person had said no.
+ */
+async function allowedHere(name: 'microphone' | 'camera'): Promise<boolean> {
+  if (window.top === window.self) {
+    return true;
+  }
+  try {
+    const { state } = await navigator.permissions.query({ name });
+    return state !== 'denied';
+  } catch {
+    // Firefox could not say until 131. Better not to offer what may do nothing.
+    return false;
+  }
 }
 
 export async function describeSelf(): Promise<Device> {
-  const microphone = canListen() && allowedHere('microphone');
+  const microphone = canListen() && (await allowedHere('microphone'));
   const voice = microphone ? (['voice'] as const) : [];
   if (isDesktop) {
     const { platform, version } = await deviceInfo();
@@ -41,7 +51,7 @@ export async function describeSelf(): Promise<Device> {
     };
   }
   const phone = onPhone();
-  const camera = phone && canListen() && allowedHere('camera');
+  const camera = phone && canListen() && (await allowedHere('camera'));
   return {
     platform: phone ? 'mobile' : 'browser',
     version: '',

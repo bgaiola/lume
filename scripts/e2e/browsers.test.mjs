@@ -7,14 +7,27 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 
-import { allow, launch, meet, pictureMoves, placeOf, say, until, watchVideo } from './actors.mjs';
+import {
+  allow,
+  customer,
+  framedBy,
+  launch,
+  meet,
+  openSession,
+  pictureMoves,
+  placeOf,
+  say,
+  technician,
+  until,
+  watchVideo,
+} from './actors.mjs';
 import { startStack } from './stack.mjs';
 
 let stack, firefox, safari;
 before(
   async () => {
     [stack, firefox, safari] = await Promise.all([
-      startStack(),
+      startStack({ secure: true }),
       launch('firefox'),
       launch('webkit'),
     ]);
@@ -129,4 +142,25 @@ test('from Safari, the technician helps somebody with Firefox', async () => {
   await s.panel.getByText('Sesión finalizada').waitFor();
   await s.client.getByText('La sesión ha terminado').waitFor();
   await s.close();
+});
+
+test('from inside FABBRO, the customer gets help with Firefox and with Safari', async () => {
+  for (const [theirs, other] of [
+    [firefox, safari],
+    [safari, firefox],
+  ]) {
+    const [tech, client] = await Promise.all([technician(other, stack), customer(theirs, stack)]);
+    const { session } = await openSession(tech.page, stack, 'Desde FABBRO');
+    const inside = await framedBy('https://fabbroapp.es', client.page, stack, session.code);
+    await inside.getByLabel('He pedido yo esta ayuda').check();
+    await inside.getByRole('button', { name: 'Entrar y compartir pantalla' }).click();
+    await pictureMoves(tech.page, 'inside another program');
+    // That program does not lend the microphone, so nobody is offered to talk.
+    assert.equal(await inside.getByRole('button', { name: 'Hablar' }).count(), 0);
+    await tech.page.getByRole('button', { name: 'Finalizar' }).click();
+    await tech.page.getByRole('button', { name: 'Finalizar sesión' }).click();
+    await inside.getByText('La sesión ha terminado').waitFor();
+    assert.deepEqual([...tech.page.problems, ...client.page.problems], []);
+    await Promise.all([tech.context.close(), client.context.close()]);
+  }
 });
