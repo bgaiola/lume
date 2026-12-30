@@ -41,12 +41,17 @@ export class Safe extends Component<{ children: ReactNode }, { broken: boolean }
  * for another reason, the page says so instead of loading forever.
  */
 export function reloadWhenOutdated(): void {
+  let reloading = false;
   window.addEventListener('vite:preloadError', (event) => {
     const [visit] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
     if (visit?.type === 'reload' && performance.now() < 60_000) {
       return;
     }
     event.preventDefault();
-    window.location.reload();
+    // Several pieces can be missing at the same time.
+    if (!reloading) {
+      reloading = true;
+      window.location.reload();
+    }
   });
 }
