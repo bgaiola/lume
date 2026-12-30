@@ -235,7 +235,8 @@ impl Board {
             let edit = HWND(self.text as *mut c_void);
             SendMessageW(edit, WM_GETTEXT, Some(length), Some(place)).0
         };
-        String::from_utf16(&text[..length as usize]).unwrap()
+        // Some letters arrive in two halves.
+        String::from_utf16_lossy(&text[..length as usize])
     }
     fn writes(&self, expected: &str) {
         let limit = Instant::now() + Duration::from_secs(5);
@@ -283,7 +284,8 @@ fn screen() -> Rect {
     }
 }
 
-/// Windows only lets the program of the last click bring a window to the front.
+/// Windows only lets the program of the last click bring a window to the front. The first time there has been
+/// none, and it is done like a person would: with a click on its title.
 fn bring(window: HWND) {
     // SAFETY: only moves windows of this program.
     unsafe {
@@ -300,10 +302,22 @@ fn bring(window: HWND) {
             let _ = AttachThreadInput(own, other, false);
         }
     }
-    until("a window in front", || {
-        // SAFETY: only a question.
-        unsafe { GetForegroundWindow() == window }
-    });
+    // SAFETY: only a question.
+    let in_front = || unsafe { GetForegroundWindow() } == window;
+    let limit = Instant::now() + Duration::from_millis(500);
+    while !in_front() && Instant::now() < limit {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !in_front() {
+        let mut area = RECT::default();
+        // SAFETY: to the title of a window of this program, which is above the others.
+        unsafe {
+            GetWindowRect(window, &mut area).unwrap();
+            SetCursorPos(area.left + 60, area.top + 12).unwrap();
+        }
+        send_click();
+    }
+    until("a window in front", in_front);
 }
 
 struct Computer {
@@ -531,7 +545,7 @@ fn dialogs_and_menus_answer_too() {
     let computer = Computer::start(NOBODY);
     let board = &computer.board;
     computer.share_monitor("Monitor 1");
-    let technician = computer.control();
+    computer.control();
 
     // SAFETY: a question that waits in its own thread.
     let asked = thread::spawn(|| unsafe {
@@ -541,6 +555,8 @@ fn dialogs_and_menus_answer_too() {
     // SAFETY: only a question.
     let no = |dialog| unsafe { GetDlgItem(Some(dialog), IDNO.0) }.unwrap_or_default();
     let place = wait_for(w!("#32770"), no, (0.5, 0.5));
+    // Nobody presses on it before seeing it, and it takes a moment to be ready.
+    let technician = computer.technician();
     technician.does(click(computer.screen, place));
     until("an answer", || asked.is_finished());
     assert_eq!(asked.join().unwrap(), IDNO);
@@ -550,6 +566,7 @@ fn dialogs_and_menus_answer_too() {
     unsafe { PostMessageW(Some(board.window()), OPEN_MENU, WPARAM(0), LPARAM(0)) }.unwrap();
     // The second of two.
     let place = wait_for(w!("#32768"), |menu| menu, (0.5, 0.7));
+    let technician = computer.technician();
     technician.does(click(computer.screen, place));
     until("the choice", || {
         board.received().contains(&"chosen 2".into())
