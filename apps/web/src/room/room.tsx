@@ -686,14 +686,16 @@ function LiveRoom({
             <StageCover
               title={
                 frame === 'secure'
-                  ? t('El sistema le está preguntando algo a {peer}.', { peer })
+                  ? t('El equipo de {peer} está en una pantalla protegida.', { peer })
                   : frame === 'paused'
                     ? t('La ventana compartida está tapada o minimizada.')
                     : t('Recuperando la imagen…')
               }
               detail={
                 frame === 'secure'
-                  ? t('Es una pantalla protegida. Volverás a ver el equipo cuando responda.')
+                  ? t(
+                      'El sistema pregunta algo o el equipo está bloqueado. Volverás a verlo cuando lo conteste o lo desbloquee.',
+                    )
                   : frame === 'paused'
                     ? t('Pídele a {peer} que la vuelva a poner delante.', { peer })
                     : undefined
