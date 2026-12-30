@@ -25,9 +25,34 @@ pub fn is_ours(address: &str) -> bool {
     matches!(place.strip_prefix(HOME), Some("" | "/" | "/index.html"))
 }
 
+/// What Lume says outside the page, in the language the page speaks: the first one of the person that it knows.
+pub fn spoken<T>(languages: impl Iterator<Item = String>, words: [T; 3]) -> T {
+    let [spanish, portuguese, english] = words;
+    let mut languages = languages.map(|language| language.chars().take(2).collect::<String>());
+    let first = languages.find(|known| ["es", "pt", "en"].contains(&known.as_str()));
+    match first.as_deref() {
+        Some("pt") => portuguese,
+        Some("en") => english,
+        _ => spanish,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speaks_like_the_page() {
+        let goodbye = |languages: &[&str]| {
+            let languages = languages.iter().map(|language| language.to_string());
+            spoken(languages, ["Salir", "Encerrar", "Quit"])
+        };
+        assert_eq!(goodbye(&["es-ES", "en-ES"]), "Salir");
+        assert_eq!(goodbye(&["ca-ES", "pt-BR"]), "Encerrar");
+        assert_eq!(goodbye(&["en-GB"]), "Quit");
+        assert_eq!(goodbye(&["eu-ES", "x", ""]), "Salir");
+        assert_eq!(goodbye(&[]), "Salir");
+    }
 
     #[test]
     fn a_session_is_a_part_of_the_address_of_the_page() {

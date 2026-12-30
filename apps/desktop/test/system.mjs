@@ -33,6 +33,8 @@ export const system = {
     /** On its title or, with a place, on that point of its page. */
     press: ({ pid }, ...place) => script('press.ps1', pid, ...place),
     type: (text) => script('type.ps1', text),
+    agree: ({ pid }) => script('agree.ps1', pid),
+    takeAway: () => script('without-webview2.ps1'),
     close: ({ pid }) => run('taskkill', ['/PID', pid]),
     photograph: (file) => script('photograph.ps1', file),
     stopPage: () =>

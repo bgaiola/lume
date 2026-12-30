@@ -10,6 +10,8 @@ What a customer installs to let the technician see the computer and, with permis
 
 The web view that Tauri would use on Linux has no WebRTC, which is why the window there is another one. In a Wayland session nothing can be shared.
 
+WebView2 is part of Windows 11, and of any Windows 10 that is up to date. The installer adds it when it is missing. If it is missing later, or for another person of the same computer, Lume offers to add it when it opens: `MicrosoftEdgeWebview2Setup.exe`, from Microsoft, is installed next to it.
+
 ## How it is split
 
 ```
@@ -66,7 +68,7 @@ Two tests open the application once it is installed, and use the real mouse and 
 
 | Test                    | What it does                                                                                                      | What has to be inside                                      |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `test/window.test.mjs`  | The window: its links, its sizes, who can see it, and what it leaves when it ends                                 | A page that uses everything and writes down what it saw    |
+| `test/window.test.mjs`  | The window: its links, its sizes, who can see it, what it leaves when it ends, and Windows without WebView2       | A page that uses everything and writes down what it saw    |
 | `test/session.test.mjs` | A whole session with a technician: the screen, the chat, the control, the clipboard, files both ways, and goodbye | The page of the customer, for the servers of this computer |
 
 What is inside goes in when it is built:

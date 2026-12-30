@@ -71,6 +71,8 @@
       "wix": {
         "bannerPath": "installer/banner.bmp",
         "dialogImagePath": "installer/dialog.bmp",
+        "fragmentPaths": ["installer/webview2.wxs"],
+        "componentRefs": ["WebView2Setup"],
         "language": {
           "es-ES": {
             "localePath": "installer/es-ES.wxl"

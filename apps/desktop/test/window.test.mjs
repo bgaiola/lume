@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, version as systemVersion } from 'node:os';
 import { join } from 'node:path';
 import { kill, platform } from 'node:process';
 import { after, test as declare } from 'node:test';
@@ -201,7 +201,7 @@ async function openAgain() {
 }
 test('opens again as administrator', openAgain, platform === 'win32');
 
-// The last one, because those programs stay in front.
+// Near the end, because those programs stay in front.
 test('files and pages open in the programs of the person', async () => {
   await ready();
   await follow('lume://HANDS');
@@ -214,3 +214,17 @@ test('files and pages open in the programs of the person', async () => {
     );
   }
 });
+
+async function addWhatIsMissing() {
+  if (window) await close();
+  await system.takeAway();
+  window = open(['lume://START']);
+  const { stdout } = await system.agree(window);
+  assert.match(stdout, /WebView2/);
+  // It downloads and installs it.
+  await heard('START', 240);
+  await close();
+}
+// After the ones that could not open without it. Windows 11 always has it.
+const canBeWithout = /Windows Server/.test(systemVersion());
+test('adds what Windows needs to show its page', addWhatIsMissing, canBeWithout);

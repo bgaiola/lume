@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Installing Lume adds what shows its page, if the computer does not have it. This leaves next to Lume the
+     program that does so, for when it is missing afterwards or for another person. The packager has just
+     downloaded it from Microsoft into the folder where this is put together. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="WebView2Setup" Guid="333A994A-0A77-473D-A812-A1CB89A8EA13">
+        <File Id="WebView2Setup" Source="MicrosoftEdgeWebview2Setup.exe" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

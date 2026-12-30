@@ -74,7 +74,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub fn run() {
     let code = code_in_arguments(env::args().skip(1));
-    if !system::is_first(code.as_deref()) {
+    if !system::is_first(code.as_deref()) || !system::can_show_pages() {
         return;
     }
     let builder = tauri::Builder::default()

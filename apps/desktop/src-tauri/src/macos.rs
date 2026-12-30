@@ -1,5 +1,5 @@
 //! What the window needs from macOS.
-use crate::app;
+use crate::{app, page};
 use lume_engine::Rect;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
@@ -17,6 +17,10 @@ use tauri::{
 
 /// The system keeps only one open, and hands the links over to it.
 pub fn is_first(_: Option<&str>) -> bool {
+    true
+}
+/// What shows them comes with the system.
+pub fn can_show_pages() -> bool {
     true
 }
 pub fn is_elevated() -> bool {
@@ -100,21 +104,12 @@ const ENGLISH: Words = [
     "Minimize",
     "Close",
 ];
-/// The same rule as the page: the first language of the person that Lume speaks.
-fn words(languages: impl Iterator<Item = String>) -> Words {
-    let known = |language: String| match language.get(..2)? {
-        "es" => Some(SPANISH),
-        "pt" => Some(PORTUGUESE),
-        "en" => Some(ENGLISH),
-        _ => None,
-    };
-    languages.filter_map(known).next().unwrap_or(SPANISH)
-}
 
 /// Without it, not even copy and paste work with the keyboard.
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let languages = NSLocale::preferredLanguages();
-    let words = words(languages.iter().map(|language| language.to_string()));
+    let languages = languages.iter().map(|language| language.to_string());
+    let words = page::spoken(languages, [SPANISH, PORTUGUESE, ENGLISH]);
     let [about, hide, others, all, quit, edit, undo, redo, cut, copy, paste, everything, window, small, close] =
         words.map(Some);
     let information = AboutMetadata {
@@ -241,18 +236,4 @@ pub fn browse(url: &str) -> Result<(), String> {
 pub fn give_up(error: &tauri::Error) -> ! {
     eprintln!("{error}");
     exit(1)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_menu_speaks_like_the_page() {
-        let quit = |languages: &[&str]| words(languages.iter().map(|l| l.to_string()))[4];
-        assert_eq!(quit(&["es-ES", "en-ES"]), "Salir de Lume");
-        assert_eq!(quit(&["ca-ES", "pt-BR"]), "Encerrar Lume");
-        assert_eq!(quit(&["en-GB"]), "Quit Lume");
-        assert_eq!(quit(&["eu-ES", "x"]), "Salir de Lume");
-    }
 }

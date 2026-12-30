@@ -1,5 +1,5 @@
 //! What the window needs from Windows.
-use crate::app;
+use crate::{app, page};
 use lume_engine::{session_code, Rect};
 use std::{
     env,
@@ -22,12 +22,13 @@ use webview2_com::{
     ProcessFailedEventHandler,
 };
 use windows::{
-    core::{w, HSTRING, PCWSTR},
+    core::{w, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::{
             CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, E_ACCESSDENIED, HWND, LPARAM, LRESULT,
             RECT, WPARAM,
         },
+        Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME},
         System::{
             Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
             DataExchange::COPYDATASTRUCT,
@@ -42,8 +43,9 @@ use windows::{
                 DefWindowProcW, FindWindowExW, GetForegroundWindow, GetWindowRect,
                 GetWindowThreadProcessId, IsIconic, MessageBoxW, RegisterClassW, ReplyMessage,
                 SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_MESSAGE,
-                MB_ICONERROR, MSGFLT_ALLOW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER,
-                SW_RESTORE, SW_SHOWNORMAL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA, WNDCLASSW,
+                IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_YESNO, MESSAGEBOX_STYLE, MSGFLT_ALLOW,
+                SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, SW_SHOWNORMAL,
+                WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA, WNDCLASSW,
             },
         },
     },
@@ -329,14 +331,81 @@ pub fn browse(url: &str) -> Result<(), String> {
     opened.map(drop).map_err(|_| "Browser unavailable".into())
 }
 
-pub fn give_up(_: &tauri::Error) -> ! {
-    let why = if tauri::webview_version().is_err() {
-        w!("Lume no se ha podido abrir. Falta un componente de Windows, WebView2.\n\nInstala Lume otra vez para añadirlo.")
-    } else {
-        w!("Lume no se ha podido abrir.\n\nReinicia el ordenador. Si vuelve a pasar, instala Lume otra vez.")
+/// What this says by itself, when there is no page to say it.
+struct Words {
+    missing: &'static str,
+    not_added: &'static str,
+    broken: &'static str,
+}
+const SPANISH: Words = Words {
+    missing: "A este ordenador le falta un componente de Windows, WebView2, y Lume no se puede \
+        abrir sin él.\n\n¿Lo instalo ahora? Es de Microsoft, es gratis y tarda un par de minutos.",
+    not_added: "No se ha podido instalar. Comprueba que hay internet y abre Lume otra vez.\n\n\
+        También puedes entrar en la sesión desde el navegador, en lumeapp.es.",
+    broken: "Lume no se ha podido abrir.\n\n\
+        Reinicia el ordenador. Si vuelve a pasar, quita Lume y vuelve a instalarlo.",
+};
+const PORTUGUESE: Words = Words {
+    missing: "Falta neste computador um componente do Windows, o WebView2, e o Lume não abre sem \
+        ele.\n\nInstalar agora? É da Microsoft, é gratuito e leva uns dois minutos.",
+    not_added: "Não foi possível instalar. Verifique se há internet e abra o Lume outra vez.\n\n\
+        Você também pode entrar na sessão pelo navegador, em lumeapp.es.",
+    broken: "Não foi possível abrir o Lume.\n\n\
+        Reinicie o computador. Se acontecer de novo, remova o Lume e instale outra vez.",
+};
+const ENGLISH: Words = Words {
+    missing: "This computer is missing a component of Windows, WebView2, and Lume cannot open \
+        without it.\n\nInstall it now? It is by Microsoft, it is free and it takes a couple of \
+        minutes.",
+    not_added: "It could not be installed. Check the internet connection and open Lume \
+        again.\n\nYou can also join the session in your browser, at lumeapp.es.",
+    broken: "Lume could not open.\n\n\
+        Restart the computer. If it happens again, uninstall Lume and install it again.",
+};
+fn words() -> Words {
+    let mut names = [0; 512];
+    let (mut count, mut size) = (0, names.len() as u32);
+    let room = PWSTR(names.as_mut_ptr());
+    // SAFETY: only writes in that room, whose size it knows. If it fails, there is nothing in it.
+    let _ = unsafe {
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, Some(room), &mut size)
     };
-    // SAFETY: both texts are constants.
-    unsafe { MessageBoxW(None, why, w!("Lume"), MB_ICONERROR) };
+    let names = String::from_utf16_lossy(&names);
+    page::spoken(
+        names.split('\0').map(String::from),
+        [SPANISH, PORTUGUESE, ENGLISH],
+    )
+}
+/// Whether the person said yes, if it was a question.
+fn say(what: &str, how: MESSAGEBOX_STYLE) -> bool {
+    // SAFETY: the text outlives the call.
+    unsafe { MessageBoxW(None, &HSTRING::from(what), w!("Lume"), how) == IDYES }
+}
+
+/// What shows the pages is a component of Windows that old computers do not have, and that whoever installed
+/// Lume may have added only for themselves. What adds it is by Microsoft, and comes next to Lume.
+pub fn can_show_pages() -> bool {
+    let can = || tauri::webview_version().is_ok();
+    if can() {
+        return true;
+    }
+    let words = words();
+    if !say(words.missing, MB_YESNO | MB_ICONINFORMATION) {
+        return false;
+    }
+    let _ = env::current_exe().and_then(|lume| {
+        let its_installer = lume.with_file_name("MicrosoftEdgeWebview2Setup.exe");
+        Command::new(its_installer).arg("/install").status()
+    });
+    let added = can();
+    if !added {
+        say(words.not_added, MB_ICONERROR);
+    }
+    added
+}
+
+pub fn give_up(_: &tauri::Error) -> ! {
+    say(words().broken, MB_ICONERROR);
     exit(1)
 }
 
