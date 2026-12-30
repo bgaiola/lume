@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 
 import {
   allow,
@@ -294,6 +295,26 @@ test('in the small window of the application, whatever arrives is in sight', asy
     .getByText('Lucía Vidal quiere enviarte un archivo: plano cocina.pdf')
     .waitFor();
   await s.close();
+});
+
+test('a link that arrives while the application opens is not lost', async () => {
+  const tech = await technician(browser, stack);
+  const { context, page } = await customer(browser, stack, { desktop: true, locale: 'pt-BR' });
+  const { session } = await openSession(tech.page, stack);
+  // The system hands it over once the page has loaded, and its words can come after that.
+  await page.route('**/assets/pt-*.js', async (route) => {
+    await page.waitForLoadState('load');
+    await wait(300);
+    await route.continue();
+  });
+  await page.addInitScript((detail) => {
+    const link = new CustomEvent('lume:open-code', { detail });
+    window.addEventListener('load', () => window.dispatchEvent(link));
+  }, session.code);
+  await page.goto(stack.urls.client);
+  await page.getByLabel('Eu pedi esta ajuda').waitFor();
+  assert.deepEqual([...tech.page.problems, ...page.problems], []);
+  await Promise.all([tech.context.close(), context.close()]);
 });
 
 test('a window that has been closed is never replaced by another', async () => {

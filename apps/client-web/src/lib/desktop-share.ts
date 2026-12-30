@@ -460,13 +460,32 @@ export async function openNativeFile(name: string, size: number): Promise<Native
   };
 }
 
-/** A session link opened while Lume was already running. The shell has checked the code. */
+let receive: ((code: string) => void) | null = null;
+let unheard: string | null = null;
+
+/**
+ * Session links opened while Lume was already running, with a code that the shell has checked. It
+ * hands them over once the page has loaded, which is before there is anything on the screen.
+ */
+export function hearLinks(): void {
+  window.addEventListener('lume:open-code', (event) => {
+    const code = String((event as CustomEvent<string>).detail);
+    if (receive) {
+      receive(code);
+    } else {
+      unheard = code;
+    }
+  });
+}
+
+/** Also the last one that arrived before this. */
 export function onOpenCode(listener: (code: string) => void): () => void {
-  const receive = (event: Event) => {
-    listener(String((event as CustomEvent<string>).detail));
-  };
-  window.addEventListener('lume:open-code', receive);
+  receive = listener;
+  if (unheard) {
+    listener(unheard);
+    unheard = null;
+  }
   return () => {
-    window.removeEventListener('lume:open-code', receive);
+    receive = null;
   };
 }

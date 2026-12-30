@@ -550,7 +550,8 @@ describe('the other native commands', () => {
   });
 
   it('announces the code of a session link until told otherwise', async () => {
-    const { onOpenCode } = await load();
+    const { hearLinks, onOpenCode } = await load();
+    hearLinks();
     const listener = vi.fn();
     const silence = onOpenCode(listener);
     const link = Object.assign(new Event('lume:open-code'), { detail: 'K7M2P' });
@@ -558,6 +559,19 @@ describe('the other native commands', () => {
     silence();
     page.dispatchEvent(link);
     expect(listener.mock.calls).toEqual([['K7M2P']]);
+  });
+
+  it('keeps the link that arrived before anybody asked', async () => {
+    const { hearLinks, onOpenCode } = await load();
+    hearLinks();
+    for (const detail of ['K7M2P', 'Q4R8T']) {
+      page.dispatchEvent(Object.assign(new Event('lume:open-code'), { detail }));
+    }
+    const [first, second] = [vi.fn(), vi.fn()];
+    onOpenCode(first)();
+    onOpenCode(second);
+    expect(first.mock.calls).toEqual([['Q4R8T']]);
+    expect(second).not.toHaveBeenCalled();
   });
 });
 

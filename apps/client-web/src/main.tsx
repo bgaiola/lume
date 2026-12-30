@@ -14,13 +14,16 @@ import ReactDOM from 'react-dom/client';
 
 import { App } from './app';
 import { legalSlug } from './legal/links';
-import { isDesktop } from './lib/desktop-share';
+import { hearLinks, isDesktop } from './lib/desktop-share';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
   throw new Error('Missing #root element in index.html');
 }
 
+if (isDesktop) {
+  hearLinks();
+}
 reloadWhenOutdated();
 void clearScratch();
 
