@@ -115,6 +115,22 @@ impl Browser {
         let own = windows.into_iter().find(|window| window.id == self.window);
         own.map(|own| own.title).unwrap_or_default()
     }
+    /// Does it again if nothing at all arrives. On a Mac, a browser that is asked for the first time who has
+    /// the keyboard can take longer than Lume waits.
+    fn receives(&self, viewer: &Viewer, what: impl Fn()) {
+        let times = if cfg!(target_os = "macos") { 2 } else { 1 };
+        for _ in 0..times {
+            what();
+            let limit = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < limit {
+                if !self.title(viewer).starts_with("Escrito []") {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            println!("Nothing arrived");
+        }
+    }
     #[track_caller]
     fn has(&self, viewer: &Viewer, expected: &str) {
         let limit = Instant::now() + Duration::from_secs(10);
@@ -168,8 +184,10 @@ pub fn try_all(
             let (x, y) = (area.width / 2, area.height * part / 100);
             (area.x + x as i32, area.y + y as i32)
         };
-        technician.does(click(area, down(40)));
-        technician.types("Hola, ñandú\n¿Qué tal?");
+        browser.receives(viewer, || {
+            technician.does(click(area, down(40)));
+            technician.types("Hola, ñandú\n¿Qué tal?");
+        });
         browser.has(viewer, "Escrito [Hola, ñandú/¿Qué tal?] 0");
         then(&browser, &technician, area, [down(40), down(80)]);
 

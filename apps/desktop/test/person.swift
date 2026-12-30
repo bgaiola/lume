@@ -38,9 +38,10 @@ func place(of element: AXUIElement) -> CGRect {
     return place
 }
 
-/// Until there is something, or it has been long enough.
+/// Until there is something, or it has been long enough. The first time that a Mac opens a program, it looks at
+/// all of it before.
 func waiting<T>(_ look: () -> T?) -> T? {
-    let end = Date().addingTimeInterval(15)
+    let end = Date().addingTimeInterval(45)
     while Date() < end {
         if let found = look() { return found }
         usleep(100_000)
