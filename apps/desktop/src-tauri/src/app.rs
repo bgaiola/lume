@@ -16,6 +16,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
     },
     thread,
+    time::Duration,
 };
 use tauri::{
     async_runtime::spawn_blocking,
@@ -102,7 +103,7 @@ pub fn run() {
         | RunEvent::Exit => {
             app.state::<Lume>().stop();
             if let Some(window) = app.get_webview_window(WINDOW) {
-                system::say_goodbye(&window);
+                say_goodbye(&window);
             }
         }
         RunEvent::WindowEvent {
@@ -118,6 +119,15 @@ pub fn run() {
         RunEvent::Reopen { .. } => show(app, None),
         _ => {}
     });
+}
+
+/// A Mac does not tell the page that it is going to close, and Windows does not always leave it the time to
+/// say so. The technician would be left waiting for somebody who is gone.
+fn say_goodbye(window: &WebviewWindow) {
+    let _ = window.hide();
+    let _ = window.eval("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
+    // The page is another process. It only needs the time to send it.
+    thread::sleep(Duration::from_millis(300));
 }
 
 fn open(app: &AppHandle, code: Option<&str>) -> tauri::Result<()> {
