@@ -161,15 +161,16 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 pub fn settle(window: &WebviewWindow) -> tauri::Result<()> {
     behave(window, NSWindowCollectionBehavior::FullScreenNone)
 }
-/// Also over the programs that take the whole screen.
+/// Also over the programs that take the whole screen, and when a click on the desktop sends the rest away.
 pub fn float(window: &WebviewWindow, floats: bool) -> tauri::Result<()> {
     if !floats {
         return settle(window);
     }
-    let everywhere = NSWindowCollectionBehavior::CanJoinAllSpaces;
     behave(
         window,
-        everywhere | NSWindowCollectionBehavior::FullScreenAuxiliary,
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary,
     )
 }
 fn behave(window: &WebviewWindow, how: NSWindowCollectionBehavior) -> tauri::Result<()> {
