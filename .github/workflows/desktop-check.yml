@@ -78,8 +78,12 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
       # In the log: pictures a second, processor and size.
-      - if: github.event_name == 'workflow_dispatch'
-        run: cargo test --locked --release -p lume-engine -- --ignored --exact --nocapture measure
+      - name: How fast it goes
+        run: |
+          if [[ $RUNNER_OS == Windows ]]; then
+            powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          fi
+          cargo test --locked --release -p lume-engine -- --ignored --exact --nocapture measure
 
   # Installed with a page inside that tries the window it is in. See apps/desktop/test.
   application:
@@ -182,9 +186,9 @@ jobs:
           around=()
           if [[ $RUNNER_OS == Linux ]]; then around=(apps/desktop/test/two-monitors.sh); fi
           if [[ $RUNNER_OS == macOS ]]; then
-            swift apps/desktop/test/allow.swift 120 &
-            answering=$!
-            trap 'kill $answering' EXIT
+            swift apps/desktop/test/attend.swift 600 &
+            person=$!
+            trap 'kill $person' EXIT
           fi
           "${around[@]}" node --test --test-reporter=spec apps/desktop/test/window.test.mjs
         env:

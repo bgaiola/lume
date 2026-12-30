@@ -26,7 +26,7 @@ async function until(what, condition, limit = 10_000) {
 
 /** What it has done, and when it had the attention of the person. */
 const steps = [];
-const step = (name) => steps.push(`${Math.round(performance.now())} ${name}`);
+const step = (name) => steps.push(`${new Date().toISOString().slice(11, 23)} ${name}`);
 addEventListener('focus', () => step('comes to the front'));
 addEventListener('blur', () => step('is no longer in front'));
 
@@ -46,13 +46,11 @@ const facts = async () => ({
   device: await lume.deviceInfo(),
 });
 
-/** Sends the picture to another page the way it goes to the technician, and shows what arrives. */
-async function through(stream) {
+/** Sends the picture to somebody else, the way it goes to the technician. */
+async function connect(stream, video) {
   const [here, there] = [new RTCPeerConnection(), new RTCPeerConnection()];
   here.onicecandidate = ({ candidate }) => candidate && there.addIceCandidate(candidate);
   there.onicecandidate = ({ candidate }) => candidate && here.addIceCandidate(candidate);
-  const video = document.createElement('video');
-  video.muted = true;
   there.ontrack = ({ track }) => {
     video.srcObject = new MediaStream([track]);
     video.play().catch(() => undefined);
@@ -62,10 +60,26 @@ async function through(stream) {
   await there.setRemoteDescription(here.localDescription);
   await there.setLocalDescription();
   await here.setRemoteDescription(there.localDescription);
-  return {
-    video,
-    close: () => [here, there].forEach((peer) => peer.close()),
+  return () => [here, there].forEach((peer) => peer.close());
+}
+async function through(stream, { width, height }) {
+  const video = document.createElement('video');
+  video.muted = true;
+  const arrives = () => {
+    const { videoWidth, videoHeight } = video;
+    return videoWidth > 0 && Math.abs(videoWidth / videoHeight - width / height) < 0.05;
   };
+  // A Mac asks first whether it can use the local network, and what began before the answer never connects.
+  for (let left = 6; ; left -= 1) {
+    const close = await connect(stream, video);
+    try {
+      await until('the picture on the other side', arrives);
+      return { video, close };
+    } catch (error) {
+      close();
+      if (left === 0) throw error;
+    }
+  }
 }
 /** How many colours there are, and how much of the picture is this window. */
 function look(video) {
@@ -102,20 +116,11 @@ async function shareMonitor() {
   return { display, share };
 }
 
-async function check() {
+async function check(found) {
   const { display, share } = await shareMonitor();
-  const found = { displays: await lume.shareDisplays(), windows: await lume.shareWindows() };
-  const { video, close } = await through(share.stream);
-  const { width, height } = display;
-  // A Mac asks first whether it can use the local network.
-  await until(
-    'the picture on the other side',
-    () => {
-      const { videoWidth, videoHeight } = video;
-      return videoWidth > 0 && Math.abs(videoWidth / videoHeight - width / height) < 0.05;
-    },
-    60_000,
-  );
+  found.displays = await lume.shareDisplays();
+  found.windows = await lume.shareWindows();
+  const { video, close } = await through(share.stream, display);
   step('has connected');
   await wait(1_000);
   found.received = look(video);
@@ -152,6 +157,7 @@ async function check() {
   }
   await inFront();
   await share.allowControl(somebody);
+  step('can be controlled');
   const x = (screenX + outerWidth / 2) / screen.width;
   const y = (screenY + outerHeight / 2) / screen.height;
   found.control = [];
@@ -167,6 +173,7 @@ async function check() {
   ]) {
     found.control.push(await refusal(share.input(somebody, event)));
   }
+  step('has been touched');
   await wait(500);
   found.heard = heard;
   await share.revokeControl();
@@ -203,7 +210,6 @@ async function check() {
   found.problems = problems.splice(0);
   found.refused = await everythingElse();
   problems.length = 0;
-  return found;
 }
 
 /** What this page must not be able to do, whatever is written in it. */
@@ -234,28 +240,22 @@ async function everythingElse() {
 }
 
 /** What it hands over to other programs: a page of Lume to the browser, and a file to the folders. */
-async function handOver() {
+async function handOver(found) {
   const before = new Set((await lume.shareWindows()).map(({ id }) => id));
   const file = await lume.openNativeFile('Abierto.txt', 0);
   await file.finish();
   await file.reveal();
   await lume.openExternal('https://lumeapp.es/ayuda');
-  let opened;
-  await until(
-    'two windows of other programs',
-    async () => {
-      opened = (await lume.shareWindows()).filter(({ id }) => !before.has(id));
-      return opened.length > 1;
-    },
-    40_000,
-  ).catch(() => undefined);
+  const opened = async () => (await lume.shareWindows()).filter(({ id }) => !before.has(id));
+  const both = async () => (await opened()).length > 1;
+  await until('two windows of other programs', both, 40_000).catch(() => undefined);
   // The one that opens first can still be without its title.
   await wait(3_000);
-  return { opened: (await lume.shareWindows()).filter(({ id }) => !before.has(id)) };
+  found.opened = await opened();
 }
 
+/** What each code means. The rest only want to know what this window is. */
 const tasks = {
-  FACTS: () => ({}),
   CHECK: check,
   HANDS: handOver,
   /** Leaves everything on, for whoever wants to see how it ends. */
@@ -264,24 +264,22 @@ const tasks = {
     await inFront();
     await share.allowControl(somebody);
     await lume.setCompactWindow(true);
-    return {};
   },
   async RUNAS() {
     await inFront();
     await lume.restartElevated('AFTER');
-    return {};
   },
 };
 
 async function run(code, how) {
-  let found;
+  const found = { code, how, ...(await facts()), problems: [...problems] };
   try {
-    found = { ...(await facts()), problems: [...problems], ...(await tasks[code]?.()) };
+    await tasks[code]?.(found);
   } catch (error) {
-    found = { failed: String(error), problems };
+    Object.assign(found, { failed: String(error), problems });
   }
   found.steps = steps.splice(0);
-  const report = new TextEncoder().encode(JSON.stringify({ code, how, ...found }));
+  const report = new TextEncoder().encode(JSON.stringify(found));
   const file = await lume.openNativeFile(`lume-${code}.json`, report.length);
   await file.write(report);
   await file.finish();

@@ -3,8 +3,8 @@
 //
 //   LUME_APPLICATION=/opt/lume/lume node --test apps/desktop/test/window.test.mjs
 //
-// With LUME_TEST_PICTURES, it leaves there what the application said and, when something failed, what the
-// screen showed.
+// With LUME_TEST_PICTURES, it leaves there what the application said and what the screen showed when it opened
+// and when something failed.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -151,16 +151,19 @@ async function close() {
   window = undefined;
 }
 
-// When something failed it can still be there, and this would wait for it.
+// This would wait for it.
 after(() => window?.stop?.());
 
+const photograph = async (name) => {
+  if (pictures) await system.photograph(join(pictures, `${name}.png`)).catch(console.error);
+};
 function test(name, body, only = true) {
   const skip = !program ? 'LUME_APPLICATION does not say where the application is' : !only;
   declare(name, { skip }, async () => {
     try {
       await body();
     } catch (error) {
-      if (pictures) await system.photograph(join(pictures, `${name}.png`)).catch(console.error);
+      await photograph(name);
       throw error;
     }
   });
@@ -171,6 +174,7 @@ test('opens on the session of a link, in the language of the person', async () =
   const link = platform === 'darwin' ? [] : ['lume://FACTS'];
   await open(...link);
   const facts = await heard('FACTS');
+  await photograph('it has just opened');
   assert.equal(facts.how, 'start');
   assert.equal(new URL(facts.address).search, link.length > 0 ? '?code=FACTS' : '');
   assert.ok(facts.secure);
@@ -246,7 +250,7 @@ async function openAgain() {
   assert.ok(device.elevated);
   window = { pid: String(await running()) };
   await system.close(window);
-  await soon('the end of the second one', gone());
+  await gone();
   window = undefined;
 }
 test('opens again as administrator', openAgain, platform === 'win32');
@@ -264,7 +268,6 @@ test('files and pages open in the programs of the person', async () => {
       `${expected} in ${windows.join(', ')}`,
     );
   }
-  await close();
 });
 
 async function running() {
@@ -272,5 +275,8 @@ async function running() {
   return /^"lume-desktop\.exe","(\d+)"/m.exec(stdout)?.[1];
 }
 async function gone() {
-  while (await running()) await wait(100);
+  for (let left = 60; await running(); left -= 1) {
+    if (left === 0) throw new Error('Never happened: the end of the second one');
+    await wait(100);
+  }
 }
