@@ -65,6 +65,7 @@ jobs:
         env:
           LUME_REQUIRE_DISPLAY: 1
           LUME_TEST_PICTURES: ${{ runner.temp }}/pictures
+        timeout-minutes: 15
       - name: The pipe between the window and its helper, with the real one
         if: matrix.system == 'linux'
         run: |

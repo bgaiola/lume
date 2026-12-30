@@ -521,6 +521,7 @@ fn dialogs_and_menus_answer_too() {
     let no = |dialog| unsafe { GetDlgItem(Some(dialog), IDNO.0) }.unwrap_or_default();
     let place = wait_for(w!("#32770"), no, (0.5, 0.5));
     technician.does(click(computer.screen, place));
+    until("an answer", || asked.is_finished());
     assert_eq!(asked.join().unwrap(), IDNO);
 
     bring(board.window());

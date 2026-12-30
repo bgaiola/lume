@@ -63,8 +63,16 @@ pub struct Browser {
     window: u32,
 }
 impl Browser {
-    /// With nothing of the person who uses this computer.
+    /// Once in a while Firefox forgets the page that it was asked for.
     fn open(program: &Path, number: usize, viewer: &Viewer) -> Self {
+        let open = |time| Self::try_to_open(program, number * 2 + time, viewer);
+        (0..2).find_map(open).unwrap_or_else(|| {
+            viewer.photograph("browser");
+            panic!("The page never opened");
+        })
+    }
+    /// With nothing of the person who uses this computer.
+    fn try_to_open(program: &Path, number: usize, viewer: &Viewer) -> Option<Self> {
         let folder = env::temp_dir().join(format!("lume-browser-{}-{number}", id()));
         let profile = folder.join("profile");
         fs::create_dir_all(&profile).unwrap();
@@ -74,6 +82,10 @@ impl Browser {
         if program.to_string_lossy().to_lowercase().contains("firefox") {
             fs::write(profile.join("user.js"), FIREFOX).unwrap();
             command.arg("-no-remote").arg("-profile").arg(&profile);
+            if cfg!(windows) {
+                // There it is opened by another process. Like this, both of them end together.
+                command.arg("-wait-for-browser");
+            }
         } else {
             command.arg(format!("--user-data-dir={}", profile.display()));
             command.args([
@@ -96,18 +108,17 @@ impl Browser {
             window: 0,
         };
         // The first time in a computer it can take long.
-        let limit = Instant::now() + Duration::from_secs(150);
+        let limit = Instant::now() + Duration::from_secs(75);
         while browser.window == 0 {
             if Instant::now() > limit {
-                viewer.photograph("browser");
-                panic!("The page never opened");
+                return None;
             }
             thread::sleep(Duration::from_millis(100));
             let windows = viewer.engine.share_windows().unwrap();
             let page = windows.iter().find(|w| w.title.starts_with("Escrito []"));
             browser.window = page.map_or(0, |page| page.id);
         }
-        browser
+        Some(browser)
     }
     /// What the page says that it has received.
     pub fn title(&self, viewer: &Viewer) -> String {
