@@ -187,7 +187,7 @@ export function WelcomeScreen({
 
 export function Code({ code }: { code: string }): JSX.Element {
   return (
-    <span className="text-sm">
+    <span className="code text-sm">
       {rich('Sesión {code}', { code: <strong className="font-mono">{code}</strong> })}
     </span>
   );

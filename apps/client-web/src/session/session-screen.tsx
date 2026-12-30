@@ -85,8 +85,18 @@ export function SessionScreen({
   return (
     <Page
       aside={
-        <span className="flex items-center gap-4">
+        <span className="flex items-center gap-2 sm:gap-4">
           <Code code={info.code} />
+          {active.includes('control') && (
+            // In the bar, so that it is in front of them wherever they are looking.
+            <button
+              type="button"
+              className="action-stop take-back"
+              onClick={() => desk.stop('control')}
+            >
+              {permissions.control.stop()}
+            </button>
+          )}
           <button type="button" className="action-stop" onClick={() => session.leave()}>
             <LogOut size={17} aria-hidden />
             {t('Salir')}
@@ -108,9 +118,11 @@ export function SessionScreen({
               {active.map((kind) => (
                 <li key={kind}>
                   <span>{permissions[kind].active()}</span>
-                  <button type="button" className="action-stop" onClick={() => desk.stop(kind)}>
-                    {permissions[kind].stop()}
-                  </button>
+                  {kind !== 'control' && (
+                    <button type="button" className="action-stop" onClick={() => desk.stop(kind)}>
+                      {permissions[kind].stop()}
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

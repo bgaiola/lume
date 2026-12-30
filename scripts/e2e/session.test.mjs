@@ -267,6 +267,19 @@ test('in the small window of the application, whatever arrives is in sight', asy
   assert.deepEqual(await yes.boundingBox(), before);
   await allow(s.client, 'copie y pegue texto');
   await inSight(s.client.getByText('Ahora te paso el plano.'));
+  // Meanwhile, the way to take the control back goes with them.
+  const atHand = await s.client
+    .getByRole('button', { name: 'Quitar el control' })
+    .evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      const { scrollWidth, clientWidth } = document.documentElement;
+      return (
+        window.scrollY > 0 &&
+        scrollWidth === clientWidth &&
+        element === document.elementFromPoint(x + width / 2, y + height / 2)
+      );
+    });
+  assert.ok(atHand, 'the button to take the control back is in front of them');
 
   await s.client.evaluate(() => window.scrollTo(0, 0));
   await s.panel.getByRole('button', { name: /^Archivos/ }).click();

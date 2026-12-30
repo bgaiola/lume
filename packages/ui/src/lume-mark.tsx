@@ -9,7 +9,7 @@ export function Wordmark(): JSX.Element {
   return (
     <span className="wordmark">
       <LumeMark />
-      Lume
+      <span>Lume</span>
     </span>
   );
 }

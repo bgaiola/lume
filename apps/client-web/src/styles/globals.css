@@ -593,6 +593,10 @@
   .page .masthead-inner {
     min-height: 3.5rem;
   }
+  /* While somebody else uses the mouse, the room is for the way to stop it. */
+  .masthead:has(.take-back) :is(.wordmark > span, .code) {
+    display: none;
+  }
 }
 @media (min-width: 60rem) {
   .visit {
