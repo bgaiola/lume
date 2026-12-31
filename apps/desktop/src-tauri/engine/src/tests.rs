@@ -455,8 +455,14 @@ fn allowing_gives_the_keyboard_back() {
     allow();
     engine.grant_clipboard(true, SESSION, OTHER).unwrap();
     assert_eq!(front(), NOTES);
-    // What was not allowed changes nothing.
     allow();
+    engine.switch_display(true, SESSION, RIGHT).unwrap();
+    assert_eq!(front(), NOTES);
+    // Nobody is asked about a monitor that was already shown. The customer may be writing in the chat.
+    allow();
+    engine.switch_display(true, SESSION, LEFT).unwrap();
+    assert_eq!(front(), LUME);
+    // What was not allowed changes nothing.
     assert!(engine.grant_control(false, SESSION, GRANT).is_err());
     assert!(engine.grant_clipboard(false, SESSION, OTHER).is_err());
     assert_eq!(front(), LUME);

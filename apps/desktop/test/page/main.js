@@ -177,6 +177,9 @@ async function check(found) {
   await inFront();
   await share.allowControl(somebody);
   step('can be controlled');
+  // On Windows, that has put in front whatever else is open, until the person comes back.
+  await leave({ code: 'ALLOWED', problems });
+  await inFront();
   // Wherever it opens, it is so large that it is always in the middle of the screen.
   const [x, y] = [0.5, 0.5];
   found.control = [];
@@ -307,8 +310,11 @@ async function run(code, how) {
     Object.assign(found, { failed: String(error), problems });
   }
   found.steps = steps.splice(0);
+  await leave(found);
+}
+async function leave(found) {
   const report = new TextEncoder().encode(JSON.stringify(found));
-  const file = await lume.openNativeFile(`lume-${code}.json`, report.length);
+  const file = await lume.openNativeFile(`lume-${found.code}.json`, report.length);
   await file.write(report);
   await file.finish();
 }

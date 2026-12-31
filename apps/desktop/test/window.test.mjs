@@ -112,6 +112,8 @@ test('opens on the session of a link, in the language of the person', async () =
 test('does what the page of the customer needs, and nothing else', async () => {
   await ready();
   await follow('lume://CHECK');
+  await heard('ALLOWED', 90);
+  if (platform === 'win32') await system.press(window);
   const found = await heard('CHECK', 150);
   assert.equal(found.how, 'link');
 
@@ -137,7 +139,9 @@ test('does what the page of the customer needs, and nothing else', async () => {
     assert.ok(Math.abs(first.x - second.x) > 600, 'it stays in the monitor that is shown');
   }
 
-  assert.deepEqual(new Set(found.control), new Set(['allowed']));
+  // Clicks on it do nothing. Of what is written, which nobody would see, whoever writes is told.
+  const told = 'Error: Lume in front';
+  assert.deepEqual(found.control, [...Array(6).fill('allowed'), told, told]);
   assert.deepEqual(found.heard, []);
   assert.match(found.revoked, /Permission ended/);
   assert.ok(found.copied);

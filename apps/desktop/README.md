@@ -165,7 +165,7 @@ These messages do not change. The page looks for them inside whatever arrives.
 
 What cannot be done where it was aimed, such as a click on Lume's own window, is dropped without a message.
 
-When the customer allows control, or the clipboard while there is control, Windows puts back in front the program they were using. macOS and Linux do not, and there whoever types is told.
+When the customer allows control, or the clipboard or another monitor while there is control, Windows puts back in front the program they were using. macOS and Linux do not, and there whoever types is told.
 
 ## What others wrote
 

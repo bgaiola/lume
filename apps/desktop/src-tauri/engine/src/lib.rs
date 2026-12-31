@@ -184,7 +184,17 @@ impl Engine {
             return Err("Only a window is being shared".into());
         }
         let area = self.place_of(display)?;
-        share.change(Source::Display { id: display }, area)
+        share.change(Source::Display { id: display }, area)?;
+        if !shown {
+            self.give_way(&share);
+        }
+        Ok(())
+    }
+    /// Only while somebody else is using the keyboard.
+    fn give_way(&self, share: &Share) {
+        if share.is_controlled() {
+            self.desktop.give_way(share.source());
+        }
     }
 
     pub fn grant_control(&self, focused: bool, session: &str, id: &str) -> Result<(), String> {
@@ -192,7 +202,7 @@ impl Engine {
         let share = self.share(session)?;
         self.desktop.may_act(true)?;
         share.grant_control(id.into())?;
-        self.desktop.give_way(share.source());
+        self.give_way(&share);
         Ok(())
     }
     pub fn revoke_control(&self, session: &str) {
@@ -217,9 +227,7 @@ impl Engine {
         approve(focused, id)?;
         let share = self.share(session)?;
         share.grant_clipboard(id.into())?;
-        if share.is_controlled() {
-            self.desktop.give_way(share.source());
-        }
+        self.give_way(&share);
         Ok(())
     }
     pub fn revoke_clipboard(&self, session: &str) {
