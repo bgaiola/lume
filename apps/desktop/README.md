@@ -62,16 +62,17 @@ cargo test -p lume-engine
 - **On Linux** each test starts a computer of its own with two monitors that nobody sees, so nothing happens to yours. It needs `dbus-daemon i3lock openbox picom x11-xkb-utils xclip xsecurelock xterm xvfb`.
 - **On Windows and macOS** it takes the mouse and the keyboard while it lasts. On a Mac, the terminal needs permission for screen recording and accessibility.
 - What cannot run says that it was skipped, and why. `LUME_REQUIRE_DISPLAY=1` makes it fail instead.
+- `LUME_TEST_MONITOR` is the program that plugs a second monitor, which does not exist, while a test needs it: `test/monitor.m` on a Mac and `test/monitor.cpp` on Windows. The one of Windows needs a driver, and the computer has to trust it, so it is only for computers that are thrown away: see `test/monitor.ps1`.
 - `cargo test --release -p lume-engine -- --ignored --exact --nocapture measure` says how many pictures a second it sends, and how much processor it takes.
 
 ### The whole application
 
 Two tests open the application once it is installed, and use the real mouse and the real keyboard.
 
-| Test                    | What it does                                                                                                                                                       | What has to be inside                                      |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `test/window.test.mjs`  | The window: its links, its sizes, who can see it, what it leaves when it ends, and Windows without WebView2                                                        | A page that uses everything and writes down what it saw    |
-| `test/session.test.mjs` | A whole session with a technician: the screen, which stays on, the chat, the control, what Windows asks in the middle, the clipboard, files both ways, and goodbye | The page of the customer, for the servers of this computer |
+| Test                    | What it does                                                                                                                                                                                             | What has to be inside                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `test/window.test.mjs`  | The window: its links, its sizes, who can see it, what it leaves when it ends, and Windows without WebView2                                                                                              | A page that uses everything and writes down what it saw    |
+| `test/session.test.mjs` | A whole session with a technician: the screen, which stays on, the chat, the control, another monitor on Linux and Windows, what Windows asks in the middle, the clipboard, files both ways, and goodbye | The page of the customer, for the servers of this computer |
 
 What is inside goes in when it is built:
 

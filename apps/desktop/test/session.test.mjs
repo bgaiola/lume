@@ -199,13 +199,15 @@ test('somebody is helped with the application, from its link to closing it', opt
   const began = Date.now();
   const step = (what) => console.log(`${((Date.now() - began) / 1_000).toFixed(1)} s  ${what}`);
   const { page: tech } = await technician(browser, stack, ownClipboard(browser));
-  // On Linux it is there from the beginning: see two-monitors.sh.
-  let second = platform === 'linux' && { proportion: 1280 / 1024 };
-  if (env.LUME_TEST_MONITOR && system.plug) {
-    second = await system.plug();
-    t.after(() => second.unplug());
+  // On Linux the second one is there from the beginning: see two-monitors.sh.
+  let another = platform === 'linux' && { proportion: 1280 / 1024 };
+  if (system.plug && env.LUME_TEST_MONITOR) {
+    another = await system.plug();
+    t.after(() => another.unplug());
+  } else if (system.plug) {
+    assert.ok(!env.LUME_REQUIRE_DISPLAY, 'nobody plugs another monitor');
+    console.log('SKIPPED: going to another monitor, because there is only one');
   }
-  if (!second) console.log('SKIPPED: going to another monitor, because there is only one');
   const proportion = () =>
     tech.locator('video').evaluate((video) => video.videoWidth / video.videoHeight);
   /** The technician chooses what to look at. */
@@ -286,12 +288,12 @@ test('somebody is helped with the application, from its link to closing it', opt
 
     // Seeing another monitor takes an answer once, and then the technician comes and goes with the program they
     // are working on in front of Lume.
-    if (second) {
+    if (another) {
       const main = await proportion();
       await see(2);
       await person.sees('vea también Monitor 2');
       await person.press('Permitir');
-      await seen(2, second.proportion);
+      await seen(2, another.proportion);
       if (platform === 'win32') {
         // The document has the keyboard again, and goes to the other monitor, where everything is larger.
         await wait(1_000);
@@ -314,7 +316,7 @@ test('somebody is helped with the application, from its link to closing it', opt
       await seen(1, main);
       await tech.mouse.click(...onTheDocument);
       await see(2);
-      await seen(2, second.proportion);
+      await seen(2, another.proportion);
       await see(1);
       await seen(1, main);
       await picture('6 monitors');
@@ -401,13 +403,13 @@ test('somebody is helped with the application, from its link to closing it', opt
     await person.sees(again.session.code);
     await enter('11 another day');
     await pictureMoves(tech, 'the second session');
-    if (second?.unplug) {
+    if (another?.unplug) {
       // The monitor that is being seen is taken away. Nobody sees another one instead.
       await see(2);
       await person.sees('vea también Monitor 2');
       await person.press('Permitir');
-      await seen(2, second.proportion);
-      second.unplug();
+      await seen(2, another.proportion);
+      another.unplug();
       await person.sees('Ahora mismo no compartes nada.');
       await picture('12 without the monitor');
       console.log(await tech.locator('body').innerText());

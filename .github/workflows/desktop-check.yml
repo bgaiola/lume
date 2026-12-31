@@ -27,6 +27,7 @@ concurrency:
 jobs:
   engine:
     name: engine (${{ matrix.system }})
+    needs: monitor
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -64,6 +65,19 @@ jobs:
         run: |
           clang -fobjc-arc -framework AppKit ../test/monitor.m -o "$RUNNER_TEMP/monitor"
           echo "LUME_TEST_MONITOR=$RUNNER_TEMP/monitor" >> "$GITHUB_ENV"
+      - &monitor
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: monitor
+          path: ${{ runner.temp }}/monitor
+      - &trust
+        name: Another monitor, which does not exist
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\apps\desktop\test\monitor.ps1" -Trust "$env:RUNNER_TEMP\monitor"
+          "LUME_TEST_MONITOR=$env:RUNNER_TEMP\monitor\monitor.exe" >> $env:GITHUB_ENV
       - run: cargo fmt --check --all
       - run: cargo clippy --locked --all-targets ${{ matrix.packages }} -- -D warnings
       # Without a screen the tests would skip themselves. What is skipped for another reason says so at the end.
@@ -97,6 +111,7 @@ jobs:
   # apps/desktop/test.
   application:
     name: application (${{ matrix.system }})
+    needs: monitor
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -219,6 +234,7 @@ jobs:
       - name: Try it
         run: apps/desktop/test/attended.sh node --test --test-reporter=spec apps/desktop/test/window.test.mjs
         env: &try
+          LUME_REQUIRE_DISPLAY: 1
           LUME_TEST_PICTURES: ${{ runner.temp }}/pictures
         timeout-minutes: 10
       - name: Leave the computer as it was
@@ -233,6 +249,8 @@ jobs:
           if ((Test-Path "$env:ProgramFiles\Lume") -or (Test-Path HKLM:\Software\Classes\lume)) { exit 1 }
 
       # From here on, with the page of the customer, for the servers of this same computer.
+      - *monitor
+      - *trust
       - name: Build it for a session
         run: |
           pnpm --filter @lume/api exec prisma generate
@@ -306,4 +324,26 @@ jobs:
           name: Lume (${{ matrix.system }})
           path: installer
           retention-days: 7
+          if-no-files-found: error
+
+  # Windows needs a driver to have a monitor that does not exist, and of its two images only this one brings what
+  # makes them. See apps/desktop/test/monitor.ps1.
+  monitor:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/Windows-driver-samples
+          ref: bc620750290b6bd463a8168ade5e54255ab9cac7
+          path: samples
+          sparse-checkout: video/IndirectDisplay
+      - run: apps/desktop/test/monitor.ps1 -Build (Resolve-Path samples/video/IndirectDisplay) "$env:RUNNER_TEMP\monitor"
+        shell: pwsh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: monitor
+          path: ${{ runner.temp }}/monitor
+          retention-days: 1
           if-no-files-found: error
