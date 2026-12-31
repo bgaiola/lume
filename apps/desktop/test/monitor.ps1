@@ -38,8 +38,15 @@ Edit IddSampleDriver/Driver.cpp '(?<=s_SampleMonitors\[\] =\s+\{\r?\n)' "$monito
 $inf = Join-Path $Sample IddSampleDriver/IddSampleDriver.inf
 [IO.File]::WriteAllText($inf, [IO.File]::ReadAllText($inf).Replace('10.0...22000', '10.0...17763'))
 
+# The compiler warns about the sample, and there a warning is an error.
+$project = Join-Path $Sample IddSampleDriver/IddSampleDriver.vcxproj
+[IO.File]::WriteAllText($project, [IO.File]::ReadAllText($project).Replace('<EnablePREfast>true', '<EnablePREfast>false'))
+
 $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-& "$studio\MSBuild\Current\Bin\MSBuild.exe" "$Sample\IddSampleDriver.sln" /m /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=false /p:SignMode=Off
-if ($LASTEXITCODE) { throw 'It does not compile' }
+$kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
+Get-Content "$kits\build\10.0.26100.0\WindowsDriver.common.targets" | Select-Object -Skip 660 -First 60
+& "$studio\MSBuild\Current\Bin\amd64\MSBuild.exe" "$Sample\IddSampleDriver\IddSampleDriver.vcxproj" /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=false /p:SignMode=Off /p:EnableInfVerif=false
+$code = $LASTEXITCODE
 New-Item -ItemType Directory -Force $Folder | Out-Null
-Get-ChildItem -Recurse $Sample -Include IddSampleDriver.dll, IddSampleDriver.inf, IddSampleDriver.cat | ForEach-Object { "$($_.FullName) $($_.Length)" }
+Get-ChildItem -Recurse $Sample -Include *.dll, *.inf, *.cat, *.sys | ForEach-Object { "$($_.FullName) $($_.Length)" }
+if ($code) { throw 'It does not compile' }

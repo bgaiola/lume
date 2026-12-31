@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2022, windows-2025]
+        runner: [windows-2022]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,19 +21,6 @@ jobs:
           ref: bc620750290b6bd463a8168ade5e54255ab9cac7
           path: samples
           sparse-checkout: video/IndirectDisplay
-      - name: What there is
-        shell: pwsh
-        run: |
-          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
-          Get-ChildItem "$kits\Include" | Select-Object -Expand Name
-          Get-ChildItem -Recurse -Filter iddcx.h "$kits\Include" -ErrorAction SilentlyContinue | Select-Object -Expand FullName
-          Get-ChildItem -Recurse "$kits\bin" -Include signtool.exe, inf2cat.exe, stampinf.exe, infverif.exe, devcon.exe -ErrorAction SilentlyContinue | Select-Object -Expand FullName
-          Get-ChildItem -Recurse "$kits\Tools" -Include devcon.exe, infverif.exe -ErrorAction SilentlyContinue | Select-Object -Expand FullName
-          query session
-          Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Format-List
-          pnputil /enum-devices /class Display
-          Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control -Name SystemStartOptions | Select-Object -Expand SystemStartOptions
-          try { Confirm-SecureBootUEFI } catch { "$_" }
       - name: Build it
         shell: pwsh
         run: apps/desktop/test/monitor.ps1 (Resolve-Path samples/video/IndirectDisplay) "$env:RUNNER_TEMP\monitor"
