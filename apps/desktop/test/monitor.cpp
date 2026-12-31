@@ -62,7 +62,7 @@ int main() {
     Sleep(200);
     mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
     mode.dmPelsWidth = 1920;
-    mode.dmPelsHeight = 1200;
+    mode.dmPelsHeight = 1080;
     mode.dmPosition = {-1920, 120};
     placed = ChangeDisplaySettingsExW(name, &mode, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
   }
