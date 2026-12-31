@@ -10,8 +10,8 @@ $kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
 if ($Trust) {
   $me = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Lume test monitor' -CertStoreLocation Cert:\LocalMachine\My
   $file = Join-Path $Trust me.cer
-  Export-Certificate $me -FilePath $file | Out-Null
-  foreach ($store in 'Root', 'TrustedPublisher') { Import-Certificate $file -CertStoreLocation Cert:\LocalMachine\$store | Out-Null }
+  Export-Certificate -Cert $me -FilePath $file | Out-Null
+  foreach ($store in 'Root', 'TrustedPublisher') { Import-Certificate -FilePath $file -CertStoreLocation Cert:\LocalMachine\$store | Out-Null }
   $sign = Get-ChildItem "$kits\bin\*\x64\signtool.exe" | Select-Object -Last 1
   & $sign sign /sm /sha1 $me.Thumbprint /fd sha256 (Join-Path $Trust iddsampledriver.cat)
   if ($LASTEXITCODE) { throw 'It cannot be signed' }
