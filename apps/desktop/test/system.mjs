@@ -6,6 +6,7 @@ import { mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { env, platform } from 'node:process';
+import { createInterface } from 'node:readline';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -55,6 +56,14 @@ export const system = {
       ]),
     origin: (file) => readFileSync(`${file}:Zone.Identifier`, 'utf8'),
     opened: [/Downloads/, /Edge/],
+    /** Another monitor, which does not exist. See monitor.ps1. */
+    async plug() {
+      const cable = spawn(env.LUME_TEST_MONITOR, { stdio: ['pipe', 'pipe', 'inherit'] });
+      const [said] = await once(createInterface({ input: cable.stdout }), 'line');
+      const [ready, , , width, height] = said.split(' ');
+      if (ready !== 'ready') throw new Error(said);
+      return { proportion: width / height, unplug: () => cable.stdin.end() };
+    },
   },
   darwin: {
     name: 'macos',

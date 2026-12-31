@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { platform } from 'node:process';
+import { env, platform } from 'node:process';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -199,6 +199,25 @@ test('somebody is helped with the application, from its link to closing it', opt
   const began = Date.now();
   const step = (what) => console.log(`${((Date.now() - began) / 1_000).toFixed(1)} s  ${what}`);
   const { page: tech } = await technician(browser, stack, ownClipboard(browser));
+  // On Linux it is there from the beginning: see two-monitors.sh.
+  let second = platform === 'linux' && { proportion: 1280 / 1024 };
+  if (env.LUME_TEST_MONITOR && system.plug) {
+    second = await system.plug();
+    t.after(() => second.unplug());
+  }
+  if (!second) console.log('SKIPPED: going to another monitor, because there is only one');
+  const proportion = () =>
+    tech.locator('video').evaluate((video) => video.videoWidth / video.videoHeight);
+  /** The technician chooses what to look at. */
+  const see = async (number) => {
+    await tech.getByRole('button', { name: 'Monitor', exact: true }).click();
+    await tech.getByRole('menuitemradio', { name: `Monitor ${number}` }).click();
+  };
+  const seen = (number, expected) =>
+    until(
+      `monitor ${number} is seen`,
+      async () => Math.abs((await proportion()) - expected) < 0.02,
+    );
   const picture = async (name) => {
     step(name);
     if (!pictures) return;
@@ -261,31 +280,43 @@ test('somebody is helped with the application, from its link to closing it', opt
     }
     await tech.keyboard.type('3.450 € más IVA');
     await tech.keyboard.press('ControlOrMeta+s');
-    const first = 'Cocina de la señora Muñoz\n3.450 € más IVA';
+    let first = 'Cocina de la señora Muñoz\n3.450 € más IVA';
     await until('what the technician wrote is in the file', () => written() === first);
     await picture('5 written');
 
-    // Only here there is another monitor. Seeing it takes an answer once, and then the technician comes and
-    // goes with the program they are working on in front of Lume.
-    if (platform === 'linux') {
-      const see = async (number, proportion) => {
-        await tech.getByRole('button', { name: 'Monitor', exact: true }).click();
-        await tech.getByRole('menuitemradio', { name: `Monitor ${number}` }).click();
-        if (proportion === undefined) return;
-        await until(`monitor ${number} is seen`, () =>
-          tech.locator('video').evaluate((video, expected) => {
-            return Math.abs(video.videoWidth / video.videoHeight - expected) < 0.02;
-          }, proportion),
-        );
-      };
-      const [wide, tall] = [1600 / 900, 1280 / 1024];
+    // Seeing another monitor takes an answer once, and then the technician comes and goes with the program they
+    // are working on in front of Lume.
+    if (second) {
+      const main = await proportion();
       await see(2);
       await person.sees('vea también Monitor 2');
       await person.press('Permitir');
-      await see(1, wide);
+      await seen(2, second.proportion);
+      if (platform === 'win32') {
+        // The document has the keyboard again, and goes to the other monitor, where everything is larger.
+        await wait(1_000);
+        await tech.keyboard.press('Meta+Shift+ArrowLeft');
+        await wait(1_000);
+        await tech.mouse.click(...(await placeOf(tech, 0.29, 0.39)));
+        await tech.keyboard.press('Control+End');
+        await tech.keyboard.type(' en la señal');
+        await tech.keyboard.press('Control+s');
+        first += ' en la señal';
+        await until(
+          'what was written in the other monitor is in the file',
+          () => written() === first,
+        );
+        await picture('6 the other monitor');
+        await tech.keyboard.press('Meta+Shift+ArrowRight');
+        await wait(1_000);
+      }
+      await see(1);
+      await seen(1, main);
       await tech.mouse.click(...onTheDocument);
-      await see(2, tall);
-      await see(1, wide);
+      await see(2);
+      await seen(2, second.proportion);
+      await see(1);
+      await seen(1, main);
       await picture('6 monitors');
     }
 
@@ -370,6 +401,17 @@ test('somebody is helped with the application, from its link to closing it', opt
     await person.sees(again.session.code);
     await enter('11 another day');
     await pictureMoves(tech, 'the second session');
+    if (second?.unplug) {
+      // The monitor that is being seen is taken away. Nobody sees another one instead.
+      await see(2);
+      await person.sees('vea también Monitor 2');
+      await person.press('Permitir');
+      await seen(2, second.proportion);
+      second.unplug();
+      await person.sees('Ahora mismo no compartes nada.');
+      await picture('12 without the monitor');
+      console.log(await tech.locator('body').innerText());
+    }
     await system.close(window);
     assert.equal(await soon('the end of the application', window.ended), 0);
     step('closed');
