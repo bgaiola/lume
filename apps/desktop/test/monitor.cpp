@@ -1,0 +1,74 @@
+// Plugs a monitor that does not exist into this computer, on the left of the main one and lower. It says where,
+// and stays for as long as its input is open. The driver has to be there before: see monitor.ps1.
+#include <windows.h>
+#include <shellscalingapi.h>
+#include <swdevice.h>
+#include <cstdio>
+
+static void fail(const char *why, long code) {
+  printf("failed %s 0x%lx\n", why, code);
+  exit(1);
+}
+
+static void CALLBACK created(HSWDEVICE, HRESULT result, void *answer, PCWSTR) {
+  static_cast<HRESULT *>(answer)[0] = result;
+  SetEvent(static_cast<HANDLE *>(answer)[1]);
+}
+
+/// The name of the monitor that is not the main one, once Windows shows part of the desktop in it.
+static bool other(wchar_t (&name)[32]) {
+  DISPLAY_DEVICEW device = {sizeof(device)};
+  for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &device, 0); i++) {
+    if ((device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && !(device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)) {
+      wcscpy_s(name, device.DeviceName);
+      return true;
+    }
+  }
+  return false;
+}
+
+int main() {
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  void *answer[2] = {nullptr, CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+  SW_DEVICE_CREATE_INFO about = {sizeof(about)};
+  about.pszInstanceId = L"LumeTestMonitor";
+  about.pszzHardwareIds = L"IddSampleDriver\0";
+  about.pszzCompatibleIds = L"IddSampleDriver\0";
+  about.pszDeviceDescription = L"Lume test monitor";
+  about.CapabilityFlags = SWDeviceCapabilitiesRemovable | SWDeviceCapabilitiesSilentInstall | SWDeviceCapabilitiesDriverRequired;
+  HSWDEVICE cable;
+  HRESULT result = SwDeviceCreate(L"LumeTestMonitor", L"HTREE\\ROOT\\0", &about, 0, nullptr, created, answer, &cable);
+  if (FAILED(result)) fail("plugging it", result);
+  if (WaitForSingleObject(answer[1], 30'000)) fail("nobody answers", 0);
+  if (FAILED(*reinterpret_cast<HRESULT *>(answer))) fail("its driver", *reinterpret_cast<HRESULT *>(answer));
+
+  wchar_t name[32];
+  for (int turn = 0; !other(name); turn++) {
+    if (turn == 100) fail("Windows does not use it", 0);
+    // Windows may prefer to show the same in both.
+    if (turn % 20 == 19) SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
+    Sleep(200);
+  }
+  DEVMODEW mode = {};
+  mode.dmSize = sizeof(mode);
+  mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+  mode.dmPelsWidth = 1920;
+  mode.dmPelsHeight = 1200;
+  mode.dmPosition = {-1920, 120};
+  long placed = ChangeDisplaySettingsExW(name, &mode, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
+  if (placed) fail("its size", placed);
+  placed = ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, 0, nullptr);
+  if (placed) fail("its place", placed);
+  Sleep(2'000);
+
+  if (!EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mode)) fail("where it is", GetLastError());
+  POINT inside = {mode.dmPosition.x + 1, mode.dmPosition.y + 1};
+  UINT across = 0, down = 0;
+  GetDpiForMonitor(MonitorFromPoint(inside, MONITOR_DEFAULTTONULL), MDT_EFFECTIVE_DPI, &across, &down);
+  printf("ready %ld %ld %lu %lu %u\n", mode.dmPosition.x, mode.dmPosition.y, mode.dmPelsWidth, mode.dmPelsHeight, across);
+  fflush(stdout);
+  while (getchar() != EOF) {
+  }
+  SwDeviceClose(cable);
+  return 0;
+}
