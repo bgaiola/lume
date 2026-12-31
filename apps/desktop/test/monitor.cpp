@@ -54,14 +54,24 @@ int main() {
     if (turn % 20 == 19) SetDisplayConfig(0, nullptr, 0, nullptr, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
     Sleep(200);
   }
+  // At first Windows does not know its sizes.
   DEVMODEW mode = {};
   mode.dmSize = sizeof(mode);
-  mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
-  mode.dmPelsWidth = 1920;
-  mode.dmPelsHeight = 1200;
-  mode.dmPosition = {-1920, 120};
-  long placed = ChangeDisplaySettingsExW(name, &mode, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
-  if (placed) fail("its size", placed);
+  long placed = DISP_CHANGE_FAILED;
+  for (int turn = 0; turn < 50 && placed; turn++) {
+    Sleep(200);
+    mode.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    mode.dmPelsWidth = 1920;
+    mode.dmPelsHeight = 1200;
+    mode.dmPosition = {-1920, 120};
+    placed = ChangeDisplaySettingsExW(name, &mode, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
+  }
+  if (placed) {
+    for (DWORD i = 0; EnumDisplaySettingsW(name, i, &mode); i++) {
+      fprintf(stderr, "%ls %lux%lu %lu\n", name, mode.dmPelsWidth, mode.dmPelsHeight, mode.dmDisplayFrequency);
+    }
+    fail("its size", placed);
+  }
   placed = ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, 0, nullptr);
   if (placed) fail("its place", placed);
   Sleep(2'000);
