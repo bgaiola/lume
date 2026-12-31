@@ -133,6 +133,9 @@ impl Share {
         }
     }
 
+    pub fn is_controlled(&self) -> bool {
+        self.lock().control.is_some()
+    }
     pub fn source(&self) -> Source {
         self.lock().source
     }

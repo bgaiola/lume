@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     action::{keystrokes, together, touched, Button, Held, Key, ManualInput, Modifier, Step},
-    desktop::{Aim, Goal, Rect, Refusal, Source, Target},
+    desktop::{Aim, Goal, Rect, Refusal, Source, Target, LUME_IN_FRONT},
     share::Permit,
 };
 use std::{
@@ -30,8 +30,8 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId, SendMessageTimeoutW,
-            GUITHREADINFO, SMTO_ABORTIFHUNG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
-            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
+            SetForegroundWindow, GUITHREADINFO, SMTO_ABORTIFHUNG, SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
         },
     },
 };
@@ -153,6 +153,10 @@ impl Hands {
     /// The window that would receive the keys, when it is allowed there, and which part of it.
     fn keyboard_goes_to(&self, source: Source) -> Result<(HWND, HWND), Refusal> {
         let front = screen::in_front().ok_or(Refusal::Ignored)?;
+        // It can be in another monitor, out of what is shared.
+        if screen::is_lume(front, self.owner) {
+            return Err(LUME_IN_FRONT.into());
+        }
         // What is written has to be seen by who writes it.
         let seen = match source {
             Source::Display { id } => {
@@ -161,7 +165,7 @@ impl Hands {
             }
             Source::Window { id, .. } => front == screen::window(id) && screen::is_in_front(front),
         };
-        if !seen || screen::is_lume(front, self.owner) {
+        if !seen {
             return Err(Refusal::Ignored);
         }
         if self.is_above(front) {
@@ -178,6 +182,30 @@ impl Hands {
             return Err(Refusal::Ignored);
         }
         Ok((front, focus))
+    }
+
+    /// Puts in front what the person was using before the window of Lume. Windows only lets the program in
+    /// front do it.
+    pub fn give_way(&self, source: Source) {
+        if !screen::in_front().is_some_and(|front| screen::is_lume(front, self.owner)) {
+            return;
+        }
+        let mut windows = screen::windows(self.owner).unwrap_or_default().into_iter();
+        let before = match source {
+            // A call or a note that floats above everything is not what they were working on.
+            Source::Display { id } => self.monitor(id).and_then(|monitor| {
+                windows
+                    .filter(|window| window.bounds.touches(&monitor))
+                    .min_by_key(|window| screen::floats(screen::window(window.id)))
+            }),
+            Source::Window { id, .. } => windows.find(|window| window.id == id),
+        };
+        let before = before.map(|window| screen::window(window.id));
+        // In front of one that can go further, not even the pointer would move.
+        if let Some(window) = before.filter(|window| !self.is_above(*window)) {
+            // SAFETY: only asks for it. The system can say no, and then whoever writes is told.
+            let _ = unsafe { SetForegroundWindow(window) };
+        }
     }
 
     /// Whether a window belongs to a program that can go further than Lume.

@@ -1137,9 +1137,7 @@ fn the_windows_of_lume_are_out_of_reach() {
             .into_iter()
             .for_each(|step| technician.does(step));
     }
-    technician.presses("Enter", &[]);
-    technician.presses("a", &[Modifier::Meta]);
-    technician.types("hola");
+    technician.is_told_that_lume_is_in_front();
     own.received_nothing();
     board.hears_nothing();
     assert_eq!(system::pointer(), free);
@@ -1173,8 +1171,8 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
         board.front();
         lock(&OWN).clear();
         technician.presses("Tab", &[Modifier::Meta]);
-        technician.presses("Enter", &[]);
-        technician.types("s\n");
+        technician.tries(press_key("Enter"));
+        technician.tries(write_text("s\n"));
         own.received_nothing();
         changes += u32::from(system::front() == id() as i32);
     }

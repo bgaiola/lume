@@ -837,6 +837,8 @@ fn the_windows_of_lume_are_out_of_reach() {
     assert!(titles.iter().all(|w| w.title != TITLE));
     computer.share_monitor("Monitor 1");
     let technician = computer.control();
+    // Allowing it put in front whatever else is open.
+    bring(board.window());
     let before = pointer();
     for action in [
         computer.go(200, 100),
@@ -846,9 +848,7 @@ fn the_windows_of_lume_are_out_of_reach() {
     ] {
         technician.does(action);
     }
-    technician.presses("F5", &[]);
-    technician.presses("Meta", &[]);
-    technician.types("texto");
+    technician.is_told_that_lume_is_in_front();
     assert_eq!(pointer(), before);
     assert_eq!(board.received(), [""; 0]);
     assert_eq!(board.written(), "");
@@ -868,8 +868,8 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
         bring(other.window());
         board.received();
         technician.presses("Tab", &[Modifier::Alt]);
-        technician.presses("Enter", &[]);
-        technician.types("s\n");
+        technician.tries(press_key("Enter"));
+        technician.tries(write_text("s\n"));
         assert_eq!(board.received(), [""; 0]);
         assert_eq!(board.written(), "");
         // SAFETY: only a question.
@@ -877,6 +877,55 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
     }
     println!("{changes} changes");
     assert!(changes > 0 || is_wine());
+}
+
+/// The customer allows it with a click in the window of Lume, which is then the one that has the keyboard.
+#[test]
+fn allowing_gives_the_keyboard_back_to_what_was_being_used() {
+    let computer = Computer::start(std::process::id());
+    let lume = computer.board.window();
+    let other = Painter::start();
+    // SAFETY: only a question.
+    let in_front = || unsafe { GetForegroundWindow() };
+    computer.share_monitor("Monitor 1");
+    let engine = &computer.engine;
+    let allow: [&dyn Fn(); 2] = [
+        &|| engine.grant_control(true, SESSION, CONTROL).unwrap(),
+        &|| engine.grant_clipboard(true, SESSION, CONTROL).unwrap(),
+    ];
+    for allow in allow {
+        bring(other.window());
+        bring(lume);
+        allow();
+        until("what was being used in front", || {
+            in_front() == other.window()
+        });
+    }
+    let technician = computer.control_in_motion();
+    technician.types("texto");
+    assert_eq!(computer.board.written(), "");
+
+    // They look at Lume again, to read the chat.
+    bring(lume);
+    technician.is_told_that_lume_is_in_front();
+    assert!(in_front() == lume);
+    assert_eq!(computer.board.written(), "");
+}
+
+/// Reading what was copied is not a reason to take the customer out of the window of Lume.
+#[test]
+fn without_control_the_keyboard_stays_where_it_is() {
+    let computer = Computer::start(std::process::id());
+    let lume = computer.board.window();
+    let other = Painter::start();
+    computer.share_monitor("Monitor 1");
+    bring(other.window());
+    bring(lume);
+    let engine = &computer.engine;
+    engine.grant_clipboard(true, SESSION, CONTROL).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    // SAFETY: only a question.
+    assert!(unsafe { GetForegroundWindow() } == lume);
 }
 
 #[test]

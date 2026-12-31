@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     action::{keystrokes, together, Button, Held, Key, ManualInput, Modifier, Step, Stroke},
-    desktop::{Aim, Goal, Refusal, Source, Target},
+    desktop::{Aim, Goal, Refusal, Source, Target, LUME_IN_FRONT},
     share::Permit,
 };
 use std::{
@@ -132,7 +132,7 @@ impl Hands {
         }
         let mut goal = Goal::default();
         if action.uses_keyboard() {
-            goal.keyboard = Some(self.keyboard_goes_to(aim.source).ok_or(Refusal::Ignored)?);
+            goal.keyboard = Some(self.keyboard_goes_to(aim.source)?);
         }
         if let Some(fraction) = action.point() {
             let bounds = match aim.source {
@@ -180,8 +180,12 @@ impl Hands {
         }
     }
     /// The window that would receive the keys, when it is allowed there.
-    fn keyboard_goes_to(&self, source: Source) -> Option<Target> {
-        let focused = self.link.focused()?;
+    fn keyboard_goes_to(&self, source: Source) -> Result<Target, Refusal> {
+        let focused = self.link.focused().ok_or(Refusal::Ignored)?;
+        // It can be in another monitor, out of what is shared.
+        if self.link.is_lume(focused) {
+            return Err(LUME_IN_FRONT.into());
+        }
         // What is written has to be seen by who writes it.
         let seen = match source {
             Source::Display { id } => self.link.is_written_in(focused, id),
@@ -189,7 +193,7 @@ impl Hands {
                 self.link.in_front(id) && self.link.top(id) == Some(focused)
             }
         };
-        (seen && !self.link.is_lume(focused)).then_some(target(focused))
+        seen.then_some(target(focused)).ok_or(Refusal::Ignored)
     }
 
     fn write(&self, aim: Aim, keys: &[Key], permit: &Permit) -> Result<(), Refusal> {
@@ -203,7 +207,7 @@ impl Hands {
             if self.lock.is_locked() {
                 return Err(Refusal::Ignored);
             }
-            let keyboard = Some(self.keyboard_goes_to(aim.source).ok_or(Refusal::Ignored)?);
+            let keyboard = Some(self.keyboard_goes_to(aim.source)?);
             let goal = Goal {
                 keyboard,
                 ..Goal::default()

@@ -1,4 +1,4 @@
-import { type AssistanceKind, type ClipboardFailure } from '@lume/protocol';
+import { type ActionRefusal, type AssistanceKind, type ClipboardFailure } from '@lume/protocol';
 import { t } from '@lume/ui';
 import { type LumeDisconnectReason } from '@lume/webrtc';
 
@@ -56,6 +56,20 @@ export function endProblem(error: unknown, { scope }: RoomAccess): string {
       )
     : t('El acceso a esta sesión ha caducado.');
 }
+
+/** Why something was not done on the other computer, although control goes on. */
+export const refusalWords: Record<ActionRefusal, (peer: string) => string> = {
+  elevated: (peer) =>
+    t(
+      'Esa ventana es de un programa con permisos de administrador. {peer} tiene que pulsar «Reabrir como administrador» en Lume.',
+      { peer },
+    ),
+  application: (peer) => t('{peer} no ha permitido usar ese programa a distancia.', { peer }),
+  lume: (peer) =>
+    t('{peer} tiene delante la ventana de Lume. Haz clic en el programa donde quieres escribir.', {
+      peer,
+    }),
+};
 
 /** Why the session is over, for the technician. */
 export const endings: Record<LumeDisconnectReason, () => string> = {

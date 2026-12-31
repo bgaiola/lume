@@ -157,6 +157,19 @@ impl Technician {
     pub fn does(&self, action: ManualInput) {
         self.act(&action).unwrap();
     }
+    /// What is written while the window of Lume has the keyboard goes nowhere, and whoever writes it is told.
+    pub fn is_told_that_lume_is_in_front(&self) {
+        for action in [press_key("Enter"), press_key("F5"), write_text("sí")] {
+            let told = self.act(&action);
+            assert_eq!(told, Err("Lume in front".into()), "{action:?}");
+        }
+    }
+    /// The same when the window in front may still be changing.
+    pub fn tries(&self, action: ManualInput) {
+        let told = self.act(&action);
+        let lume = Err("Lume in front".into());
+        assert!(told == Ok(()) || told == lume, "{told:?}");
+    }
     pub fn presses(&self, key: &str, modifiers: &[Modifier]) {
         self.does(ManualInput::Press {
             key: key.into(),
@@ -166,6 +179,16 @@ impl Technician {
     pub fn types(&self, text: &str) {
         self.does(ManualInput::Text { text: text.into() });
     }
+}
+
+pub fn press_key(key: &str) -> ManualInput {
+    ManualInput::Press {
+        key: key.into(),
+        modifiers: Vec::new(),
+    }
+}
+pub fn write_text(text: &str) -> ManualInput {
+    ManualInput::Text { text: text.into() }
 }
 
 /// A place of the screen as a fraction of a monitor.

@@ -3,6 +3,7 @@ import {
   clipboardTextLimit,
   needsInputFeature,
   readAssistance,
+  type ActionRefusal,
   type AssistanceFeature,
   type AssistanceKind,
   type AssistanceMessage,
@@ -45,7 +46,7 @@ type TechnicianHappenings = {
   clipboard: { text: string };
   clipboardFailed: { reason: ClipboardFailure };
   /** The customer's computer did not accept an action. Control goes on. */
-  refused: { reason: 'elevated' | 'application' };
+  refused: { reason: ActionRefusal };
 };
 
 const none = Object.fromEntries(assistanceKind.options.map((kind) => [kind, 'none'])) as Record<

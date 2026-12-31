@@ -1,6 +1,7 @@
 import {
   assistanceKind,
   readAssistance,
+  type ActionRefusal,
   type AssistanceFeature,
   type AssistanceKind,
   type AssistanceMessage,
@@ -95,14 +96,19 @@ async function look(tools: CustomerTools, id: string): Promise<Look> {
 }
 
 /** The system refuses this one action. The next one may well be possible. */
-function refusalOf(error: unknown): 'elevated' | 'application' | null {
+function refusalOf(error: unknown): ActionRefusal | null {
   const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('Lume in front')) {
+    return 'lume';
+  }
   if (message.includes('Elevated window')) {
     return 'elevated';
   }
   return message.includes('Application not allowed') ? 'application' : null;
 }
 
+/** Whoever goes on writing into the window of Lume is told again. The notice does not stay for ever. */
+const tellAgainMs = 5_000;
 const actionLimit = 64;
 /** Far more than anybody asks in a session. */
 const questionLimit = 2_000;
@@ -147,7 +153,8 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
   private actions: Action[] = [];
   private acting = false;
   /** The last refusal told to both people. The same one is not repeated. */
-  private refusal: string | null = null;
+  private refusal: ActionRefusal | null = null;
+  private refusalToldAt = 0;
   /** Smallest difference seen between the two clocks. Anything above it is delay. */
   private clockGap = Infinity;
   /** Since when everything arrives late, and the smallest difference since then. */
@@ -606,11 +613,19 @@ export class CustomerDesk extends Observable<CustomerDeskState, CustomerHappenin
       const reason = refusalOf(error);
       if (!reason) {
         this.stop('control');
-      } else if (this.refusal === reason) {
-        return;
       } else {
+        const now = Date.now();
+        const again = reason === 'lume' && Math.abs(now - this.refusalToldAt) >= tellAgainMs;
+        if (this.refusal === reason && !again) {
+          return;
+        }
         this.refusal = reason;
+        this.refusalToldAt = now;
         this.send({ type: 'refused', reason });
+        if (reason === 'lume') {
+          // The customer is reading the chat, for example. It is no trouble of theirs.
+          return;
+        }
       }
     }
     this.emit('trouble', { kind, error });

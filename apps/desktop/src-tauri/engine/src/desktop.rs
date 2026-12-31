@@ -140,6 +140,9 @@ pub(crate) enum Refusal {
     Ignored,
     Failed(String),
 }
+/// The keyboard is in the window of Lume, where nothing is written from afar. Whoever writes cannot know it
+/// unless they are told: a click that does nothing is seen, and letters that do not arrive are not.
+pub(crate) const LUME_IN_FRONT: &str = "Lume in front";
 impl From<&str> for Refusal {
     fn from(why: &str) -> Self {
         Self::Failed(why.into())
@@ -184,6 +187,10 @@ pub(crate) trait Desktop: Send + Sync {
     fn target(&self, point: Option<(i32, i32)>) -> Option<Target>;
     /// Looks for where the action would land without hurry, and then acts inside `permit`.
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal>;
+    /// The customer has just allowed something in the window of Lume, which keeps the keyboard from then on.
+    /// Puts what they were using before in front again, if it is part of what is shared. Where it cannot be
+    /// done, whoever writes is told.
+    fn give_way(&self, _source: Source) {}
     /// Never waits for another program. False when it has to be tried again later.
     fn let_go(&self, held: &Held) -> bool;
 }

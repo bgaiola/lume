@@ -406,6 +406,7 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
         let done = engine.manual_input(SESSION, GRANT, generation, &event);
         assert_eq!(done, Ok(()));
     };
+    let lume = Err("Lume in front".into());
     // A moment later, like every system does.
     let change_to = |front| {
         let mut world = fake.world.lock().unwrap();
@@ -426,10 +427,39 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
             change_to(LUME);
             act(changes);
             assert!(!fake.log().is_empty());
-            act(follows.clone());
+            let told = engine.manual_input(SESSION, GRANT, generation, &follows);
+            // Of a click on Lume nobody has to be told. It is there, in the picture.
+            let clicks = matches!(follows, ManualInput::Click { .. });
+            assert_eq!(
+                told,
+                if clicks { Ok(()) } else { lume.clone() },
+                "{follows:?}"
+            );
             assert_eq!(fake.log(), [""; 0]);
         }
     }
+}
+
+#[test]
+fn allowing_gives_the_keyboard_back() {
+    let (fake, engine) = computer();
+    engine.begin_display_share(true, SESSION, LEFT).unwrap();
+    let front = || fake.world.lock().unwrap().front;
+    let allow = || fake.world.lock().unwrap().front = LUME;
+    // There is nobody to give it to yet.
+    allow();
+    engine.grant_clipboard(true, SESSION, OTHER).unwrap();
+    assert_eq!(front(), LUME);
+    engine.grant_control(true, SESSION, GRANT).unwrap();
+    assert_eq!(front(), NOTES);
+    allow();
+    engine.grant_clipboard(true, SESSION, OTHER).unwrap();
+    assert_eq!(front(), NOTES);
+    // What was not allowed changes nothing.
+    allow();
+    assert!(engine.grant_control(false, SESSION, GRANT).is_err());
+    assert!(engine.grant_clipboard(false, SESSION, OTHER).is_err());
+    assert_eq!(front(), LUME);
 }
 
 #[test]

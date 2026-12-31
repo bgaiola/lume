@@ -163,6 +163,7 @@
   "Portapapeles compartido: copia en un equipo y pega en el otro.": "Área de transferência compartilhada: copie em um computador e cole no outro.",
   "Esa ventana es de un programa con permisos de administrador. {peer} tiene que pulsar «Reabrir como administrador» en Lume.": "Essa janela é de um programa com permissões de administrador. {peer} precisa apertar “Reabrir como administrador” no Lume.",
   "{peer} no ha permitido usar ese programa a distancia.": "{peer} não permitiu usar esse programa a distância.",
+  "{peer} tiene delante la ventana de Lume. Haz clic en el programa donde quieres escribir.": "{peer} está com a janela do Lume na frente. Clique no programa onde quer escrever.",
   "Copiado también en tu equipo.": "Copiado também no seu computador.",
   "Hay texto copiado en el equipo de {peer}.": "Há texto copiado no computador de {peer}.",
   "Copiarlo aquí": "Copiar aqui",

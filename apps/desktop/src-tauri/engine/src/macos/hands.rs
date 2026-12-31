@@ -7,11 +7,11 @@
 use super::{
     access::{Questions, DIGESTION, PATIENCE},
     keyboard::{self, Keyboard},
-    screen::{self, Front},
+    screen::{self, Front, Standing},
 };
 use crate::{
     action::{keystrokes, together, Button, Held, Key, ManualInput, Modifier, Step, Stroke},
-    desktop::{Aim, Goal, Refusal, Source, Target},
+    desktop::{Aim, Goal, Refusal, Source, Target, LUME_IN_FRONT},
     share::Permit,
     shortcuts::Platform,
 };
@@ -162,11 +162,13 @@ impl Hands {
     /// The program that would receive the keys, when it is allowed there.
     fn keyboard_goes_to(&self, source: Source, patience: Duration) -> Result<Front, Refusal> {
         let screens = screen::screens();
-        // What is written has to be seen by who writes it.
-        let front = screen::in_front(&screens).filter(|front| front.is_seen(source, &screens));
-        let front = front.ok_or(Refusal::Ignored)?;
-        if !screen::may_be_used(front.pid, self.owner) {
-            return Err(Refusal::Ignored);
+        let front = screen::in_front(&screens).ok_or(Refusal::Ignored)?;
+        match screen::standing(front.pid, self.owner) {
+            // It can be in another monitor, out of what is shared.
+            Standing::Lume => return Err(LUME_IN_FRONT.into()),
+            // What is written has to be seen by who writes it.
+            Standing::Application if front.is_seen(source, &screens) => {}
+            _ => return Err(Refusal::Ignored),
         }
         self.questions
             .may_type(&front, source, &screens, patience)?;

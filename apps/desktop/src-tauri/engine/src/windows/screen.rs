@@ -41,7 +41,7 @@ use windows::{
                 EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindow,
                 GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
                 IsIconic, IsWindowVisible, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GW_OWNER,
-                MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW,
+                MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
             },
         },
     },
@@ -440,6 +440,12 @@ pub(super) fn windows(owner: u32) -> Result<Vec<OpenWindow>, String> {
             })
         })
         .collect())
+}
+/// Above all the others, whichever is being used.
+pub(super) fn floats(window: HWND) -> bool {
+    // SAFETY: only a question.
+    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
+    style as u32 & WS_EX_TOPMOST.0 != 0
 }
 /// The kind of window that it is, as its program calls it.
 pub(super) fn class(window: HWND) -> String {

@@ -210,11 +210,12 @@ export const assistanceMessage = z.discriminatedUnion('type', [
   /**
    * One action was not carried out, and control goes on. `elevated`: the
    * window belongs to a program started as administrator. `application`: the
-   * customer has not allowed Lume to use that program.
+   * customer has not allowed Lume to use that program. `lume`: the customer
+   * has the window of Lume in front, where nothing is written from afar.
    */
   z.object({
     type: z.literal('refused'),
-    reason: z.enum(['elevated', 'application']).catch('application'),
+    reason: z.enum(['elevated', 'application', 'lume']).catch('application'),
   }),
   /** Asks the customer to choose what to share again. Nothing changes without them. */
   z.object({ type: z.literal('reshare') }),
@@ -229,6 +230,7 @@ export const assistanceMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('voice'), on: z.boolean() }),
 ]);
 export type AssistanceMessage = z.infer<typeof assistanceMessage>;
+export type ActionRefusal = Extract<AssistanceMessage, { type: 'refused' }>['reason'];
 
 export function readAssistance(data: unknown): AssistanceMessage | null {
   return read(assistanceMessage, data, messageLimit);

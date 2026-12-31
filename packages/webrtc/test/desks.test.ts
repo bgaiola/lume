@@ -805,6 +805,37 @@ it.each([
   expect(refused).toHaveBeenCalledTimes(2);
 });
 
+it('tells only the technician that the window of Lume is in front, and goes on', async () => {
+  const { tools } = fakeTools();
+  const desks = setUp(twoMonitors(tools));
+  await settle();
+  await grant(desks, 'control');
+  const refused = vi.fn();
+  const trouble = vi.fn();
+  desks.technician.on('refused', refused);
+  desks.customer.on('trouble', trouble);
+  const type = async (text: string) => {
+    desks.technician.act({ kind: 'text', text });
+    await settle();
+  };
+  tools.input.mockRejectedValueOnce('Lume in front').mockRejectedValueOnce('Lume in front');
+  await type('h');
+  await type('o');
+  expect(refused.mock.calls).toEqual([[{ reason: 'lume' }]]);
+  await type('l');
+  tools.input.mockRejectedValueOnce('Lume in front');
+  await type('a');
+  expect(refused).toHaveBeenCalledTimes(2);
+  // The notice has gone by then, and they are still writing.
+  now += 5_000;
+  tools.input.mockRejectedValueOnce('Lume in front');
+  await type('s');
+  expect(refused).toHaveBeenCalledTimes(3);
+  // The customer is reading the chat, and there is nothing wrong with that.
+  expect(trouble).not.toHaveBeenCalled();
+  expect(desks.technician.getState().permissions.control).toBe('granted');
+});
+
 describe('with an application from before', () => {
   it('0.3 on the customer’s side: only sends what it understands', async () => {
     const technician = new TechnicianDesk([...everything]);

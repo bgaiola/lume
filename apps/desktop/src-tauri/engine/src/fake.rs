@@ -166,7 +166,11 @@ impl Desktop for Handle {
     fn act(&self, aim: Aim, action: &ManualInput, permit: &Permit) -> Result<(), Refusal> {
         let front = self.0.world.lock().unwrap().front();
         if front == LUME && !action.lets_go() {
-            return Err(Refusal::Ignored);
+            return Err(if action.uses_keyboard() {
+                LUME_IN_FRONT.into()
+            } else {
+                Refusal::Ignored
+            });
         }
         let bounds = self.0.bounds(aim.source).ok_or(Refusal::Ignored)?;
         if bounds.size() != aim.size {
@@ -220,6 +224,10 @@ impl Desktop for Handle {
             }
             Ok(())
         })
+    }
+
+    fn give_way(&self, _: Source) {
+        self.0.world.lock().unwrap().front = NOTES;
     }
 
     fn let_go(&self, held: &Held) -> bool {

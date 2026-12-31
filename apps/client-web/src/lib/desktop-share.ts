@@ -17,9 +17,11 @@ export const isDesktop = Boolean(bridge);
  *  - `Input permission required`: macOS allows the previous one but not the mouse and keyboard.
  *  - `Application not allowed`: macOS lets Lume control some applications and this is not one.
  *  - `Elevated window`: Windows, a program opened as administrator.
+ *  - `Lume in front`: Lume's window has the keyboard, and what was typed from afar went nowhere.
  *  - `No text in clipboard`, `Text too long`, `File too large`, `Disk error`.
  *
- * `Application not allowed` and `Elevated window` refuse one action. The grant survives.
+ * `Application not allowed`, `Elevated window` and `Lume in front` refuse one action. The grant
+ * survives.
  */
 async function call<T>(command: string, args?: unknown, options?: Options): Promise<T> {
   try {

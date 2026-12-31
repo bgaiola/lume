@@ -71,6 +71,10 @@ impl Desktop for System {
         let _pixels = Measure::in_pixels();
         self.hands.act(aim, action, permit)
     }
+    fn give_way(&self, source: Source) {
+        let _pixels = Measure::in_pixels();
+        self.hands.give_way(source);
+    }
     fn let_go(&self, held: &Held) -> bool {
         self.hands.let_go(held)
     }

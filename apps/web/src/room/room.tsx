@@ -23,7 +23,7 @@ import { Stage, StageCover, type PictureSize, type StageHandle } from './stage';
 import { TechnicianRoom } from './technician-room';
 import { Toolbar } from './toolbar';
 import { typedAtOnce, typedPieces } from './typed-text';
-import { clipboardWords, endProblem, permissionWords } from './words';
+import { clipboardWords, endProblem, permissionWords, refusalWords } from './words';
 
 import { LeaveGuard } from '@/components/leave-guard';
 import {
@@ -204,17 +204,7 @@ function LiveRoom({
           tell(permissionWords[kind].withdrawn(who()));
         }
       }),
-      desk.on('refused', ({ reason }) =>
-        tell(
-          reason === 'elevated'
-            ? t(
-                'Esa ventana es de un programa con permisos de administrador. {peer} tiene que pulsar «Reabrir como administrador» en Lume.',
-                { peer: who() },
-              )
-            : t('{peer} no ha permitido usar ese programa a distancia.', { peer: who() }),
-          { bad: true },
-        ),
-      ),
+      desk.on('refused', ({ reason }) => tell(refusalWords[reason](who()), { bad: true })),
       desk.on('clipboard', ({ text }) => {
         const copy = () =>
           navigator.clipboard.writeText(text).then(() => tell(t('Copiado también en tu equipo.')));

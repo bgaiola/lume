@@ -163,6 +163,7 @@
   "Portapapeles compartido: copia en un equipo y pega en el otro.": "Clipboard shared: copy on one computer and paste on the other.",
   "Esa ventana es de un programa con permisos de administrador. {peer} tiene que pulsar «Reabrir como administrador» en Lume.": "That window belongs to a program with administrator rights. {peer} has to press “Reopen as administrator” in Lume.",
   "{peer} no ha permitido usar ese programa a distancia.": "{peer} has not allowed that program to be used remotely.",
+  "{peer} tiene delante la ventana de Lume. Haz clic en el programa donde quieres escribir.": "{peer} has the Lume window in front. Click on the program where you want to type.",
   "Copiado también en tu equipo.": "Copied to your computer too.",
   "Hay texto copiado en el equipo de {peer}.": "There is text copied on the computer of {peer}.",
   "Copiarlo aquí": "Copy it here",

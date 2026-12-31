@@ -191,7 +191,9 @@ impl Engine {
         approve(focused, id)?;
         let share = self.share(session)?;
         self.desktop.may_act(true)?;
-        share.grant_control(id.into())
+        share.grant_control(id.into())?;
+        self.desktop.give_way(share.source());
+        Ok(())
     }
     pub fn revoke_control(&self, session: &str) {
         if let Ok(share) = self.share(session) {
@@ -213,7 +215,12 @@ impl Engine {
 
     pub fn grant_clipboard(&self, focused: bool, session: &str, id: &str) -> Result<(), String> {
         approve(focused, id)?;
-        self.share(session)?.grant_clipboard(id.into())
+        let share = self.share(session)?;
+        share.grant_clipboard(id.into())?;
+        if share.is_controlled() {
+            self.desktop.give_way(share.source());
+        }
+        Ok(())
     }
     pub fn revoke_clipboard(&self, session: &str) {
         if let Ok(share) = self.share(session) {

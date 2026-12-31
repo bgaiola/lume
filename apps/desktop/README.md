@@ -157,12 +157,15 @@ These messages do not change. The page looks for them inside whatever arrives.
 | `Input permission required`            | macOS gives the previous one, but not yet the mouse and the keyboard | No permission               |
 | `Application not allowed`              | macOS lets Lume use some programs, and this is not one of them       | The permission goes on      |
 | `Elevated window`                      | Windows: a program that was opened as administrator                  | The permission goes on      |
+| `Lume in front`                        | Lume's window has the keyboard, and what was typed went nowhere      | The permission goes on      |
 | `No text in clipboard`                 | It is empty, or it has a picture or files                            | The permission goes on      |
 | `Text too long`                        | More than 64,000 characters. It is never cut                         | The permission goes on      |
 | `Clipboard unavailable`                | The program that has the text does not answer                        | The permission goes on      |
 | `File too large`, `Disk error`         | The file cannot be received                                          | What had arrived is deleted |
 
 What cannot be done where it was aimed, such as a click on Lume's own window, is dropped without a message.
+
+When the customer allows control, or the clipboard while there is control, Windows puts back in front the program they were using. macOS and Linux do not, and there whoever types is told.
 
 ## What others wrote
 

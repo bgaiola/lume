@@ -672,8 +672,7 @@ fn the_windows_of_lume_are_out_of_reach() {
     technician.does(go(LEFT, inside));
     technician.does(click(LEFT, inside));
     technician.does(wheel(LEFT, inside, 0, 1));
-    technician.types("sí");
-    technician.presses("Enter", &[]);
+    technician.is_told_that_lume_is_in_front();
     // The title bar belongs to the window manager, but moving Lume or closing it is touching it.
     let title = computer.x.translate_coordinates(lume, computer.root, 0, 0);
     let title = i32::from(title.unwrap().reply().unwrap().dst_y) - 5;
@@ -682,7 +681,7 @@ fn the_windows_of_lume_are_out_of_reach() {
     assert_eq!(computer.pointer().0, outside);
 
     // The mouse is somewhere else, but the key would go to the window that has the keyboard.
-    technician.does(down(LEFT, outside, &[Modifier::Shift]));
+    technician.tries(down(LEFT, outside, &[Modifier::Shift]));
     assert_eq!(computer.pointer(), (outside, KeyButMask::from(0u16)));
 
     // Dragging does not enter either, and ends where it was the last time.
@@ -716,7 +715,7 @@ fn the_windows_of_lume_are_out_of_reach() {
     });
     computer.received();
     technician.does(click(LEFT, (850, 250)));
-    technician.types("sí");
+    technician.is_told_that_lume_is_in_front();
     assert_eq!(computer.received(), Vec::<&str>::new());
 
     // The rest of the monitor is still available.
@@ -773,8 +772,8 @@ fn what_follows_a_change_of_window_never_reaches_lume() {
         computer.focus(terminal.id);
         computer.received();
         technician.presses("Tab", &[Modifier::Meta]);
-        technician.presses("Enter", &[]);
-        technician.types("s\n");
+        technician.tries(press_key("Enter"));
+        technician.tries(write_text("s\n"));
         assert_eq!(computer.received(), [""; 0]);
         assert_eq!(computer.property(root, active), [lume]);
     }

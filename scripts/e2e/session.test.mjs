@@ -227,6 +227,13 @@ test("the technician works on the customer's computer", async () => {
   await s.panel.locator('video').click();
   await s.panel.getByText(/permisos de administrador/).waitFor();
   await s.client.getByRole('button', { name: 'Reabrir como administrador' }).waitFor();
+
+  // The window of Lume is in front. Only who writes has to know.
+  await s.client.evaluate(() => {
+    window.testRefuse = { manual_input: 'Lume in front' };
+  });
+  await s.panel.keyboard.type('hola');
+  await s.panel.getByText(/tiene delante la ventana de Lume/).waitFor();
   await s.client.evaluate(() => {
     window.testRefuse = {};
   });
