@@ -1,7 +1,7 @@
 //! What is tried, one after another.
 use crate::{
     board::{self, NAME, RED},
-    common::*,
+    common::{monitor::Second, *},
     system,
 };
 use lume_engine::{Button, ManualInput, Modifier, Rect};
@@ -820,45 +820,10 @@ fn what_no_monitor_shows_of_a_window_is_not_touched() {
     assert_eq!(system::pointer(), before);
 }
 
-/// Another monitor, with four pixels for each point like those of the Macs, until it is dropped.
-struct Second {
-    cable: Child,
-    place: Rect,
-}
-impl Second {
-    /// Nothing when these tests were not told who plugs it. See apps/desktop/test/monitor.m.
-    fn plug() -> Option<Self> {
-        let mut cable = Command::new(env::var_os("LUME_TEST_MONITOR")?)
-            .args(["960", "600", "2"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut said = String::new();
-        let mut lines = BufReader::new(cable.stdout.take().unwrap());
-        lines.read_line(&mut said).unwrap();
-        let place = said.trim().strip_prefix("ready ").expect(&said).split(' ');
-        let place: Vec<i32> = place.map(|part| part.parse().unwrap()).collect();
-        let place = Rect {
-            x: place[0],
-            y: place[1],
-            width: place[2] as u32,
-            height: place[3] as u32,
-        };
-        Some(Self { cable, place })
-    }
-}
-impl Drop for Second {
-    fn drop(&mut self) {
-        drop(self.cable.stdin.take());
-        let _ = self.cable.wait();
-    }
-}
-
 fn a_second_monitor_is_seen_and_touched_in_its_place() {
-    let Some(second) = Second::plug() else {
-        println!("SKIPPED: there is nobody here to plug another monitor");
-        return;
+    // With four pixels for each point, like those of the Macs.
+    let Some(second) = Second::plug(&["960", "600", "2"]) else {
+        return skipped("there is nobody here to plug another monitor");
     };
     let area = second.place;
     let mac = Mac::start(NOBODY);

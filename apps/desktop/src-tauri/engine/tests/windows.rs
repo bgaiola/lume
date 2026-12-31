@@ -3,7 +3,7 @@
 #![cfg(windows)]
 mod common;
 
-use common::*;
+use common::{monitor::Second, *};
 use lume_engine::{Button, ManualInput, Modifier, Rect};
 use std::{
     ffi::c_void,
@@ -23,7 +23,8 @@ use windows::{
         Foundation::{COLORREF, FILETIME, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
             BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetDC,
-            ReleaseDC, SetBkColor, TextOutW, HDC, PAINTSTRUCT,
+            MonitorFromPoint, ReleaseDC, SetBkColor, TextOutW, HDC, MONITOR_DEFAULTTONULL,
+            PAINTSTRUCT,
         },
         Security::{
             Authorization::ConvertStringSidToSidW, DuplicateTokenEx, GetLengthSid,
@@ -46,8 +47,9 @@ use windows::{
         },
         UI::{
             HiDpi::{
-                SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
+                GetDpiForMonitor, SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, DPI_AWARENESS_CONTEXT_UNAWARE,
+                MDT_EFFECTIVE_DPI,
             },
             Input::KeyboardAndMouse::{
                 GetAsyncKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, SwapMouseButton,
@@ -1018,20 +1020,40 @@ fn an_old_program_is_seen_whole_and_touched_in_its_place() {
     }
 }
 
+/// How large Windows shows things in the main monitor and in another one.
+fn letters(other: Rect) -> (u32, u32) {
+    let of = |x, y| {
+        let (mut across, mut down) = (0, 0);
+        // SAFETY: only questions.
+        unsafe {
+            let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL);
+            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut across, &mut down).unwrap();
+        }
+        across
+    };
+    (of(1, 1), of(other.x + 1, other.y + 1))
+}
+
 /// Where there are two. Each one is somewhere, and shows things as large as its owner likes.
 #[test]
 fn a_second_monitor_is_seen_and_touched_in_its_place() {
     let computer = Computer::start(NOBODY);
     let (engine, board) = (&computer.engine, &computer.board);
+    let plugged = Second::plug(&[]);
     let monitors = engine.share_displays().unwrap();
     let Some(second) = monitors.iter().find(|monitor| !monitor.primary) else {
-        println!("SKIPPED: this computer has only one monitor");
-        return;
+        return skipped("this computer has only one monitor");
     };
     computer.share_monitor("Monitor 2");
     let area = engine.shared_area().unwrap();
     println!("{monitors:?}, the second one in {area:?}");
     assert_eq!(area.size(), (second.width, second.height));
+    let (main, other) = letters(area);
+    println!("letters of {main} and {other} points");
+    if let Some(plugged) = &plugged {
+        assert_eq!(area, plugged.place);
+        assert!(main < other);
+    }
     let technician = computer.control();
     let last = |start: i32, length: u32| start + length as i32 - 1;
     let corners = [
@@ -1105,6 +1127,18 @@ fn a_second_monitor_is_seen_and_touched_in_its_place() {
                 assert_eq!(pointer(), place);
             }
         }
+    }
+
+    // The cable comes out while it is being seen.
+    if plugged.is_some() {
+        computer.share_monitor("Monitor 2");
+        computer.control();
+        drop(plugged);
+        until("the end", || {
+            let answer = engine.share_frame(SESSION, 0);
+            answer.is_err_and(|why| why == "Session ended: Monitor disconnected")
+        });
+        assert_eq!(engine.share_displays().unwrap().len(), 1);
     }
 }
 

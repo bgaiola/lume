@@ -1,5 +1,7 @@
 //! What the tests of every system share: somebody who looks at the pictures and acts on them.
 pub mod browser;
+#[cfg(not(target_os = "linux"))]
+pub mod monitor;
 
 use lume_engine::{Button, Engine, ManualInput, Modifier, Rect};
 use std::{
@@ -19,6 +21,13 @@ pub fn until(what: &str, mut ready: impl FnMut() -> bool) {
         assert!(Instant::now() < limit, "Never happened: {what}");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Something could not be tried. Where everything has to be there, that is a failure.
+#[cfg(not(target_os = "linux"))]
+pub fn skipped(why: &str) {
+    println!("SKIPPED: {why}");
+    assert!(env::var_os("LUME_REQUIRE_DISPLAY").is_none(), "{why}");
 }
 
 pub struct Viewer {

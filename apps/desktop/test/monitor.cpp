@@ -10,9 +10,14 @@ static void fail(const char *why, long code) {
   exit(1);
 }
 
-static void CALLBACK created(HSWDEVICE, HRESULT result, void *answer, PCWSTR) {
-  static_cast<HRESULT *>(answer)[0] = result;
-  SetEvent(static_cast<HANDLE *>(answer)[1]);
+struct Answer {
+  HRESULT result;
+  HANDLE given;
+};
+static void CALLBACK created(HSWDEVICE, HRESULT result, void *place, PCWSTR) {
+  auto answer = static_cast<Answer *>(place);
+  answer->result = result;
+  SetEvent(answer->given);
 }
 
 /// The name of the monitor that is not the main one, once Windows shows part of the desktop in it.
@@ -29,7 +34,7 @@ static bool other(wchar_t (&name)[32]) {
 
 int main() {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-  void *answer[2] = {nullptr, CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+  Answer answer = {S_OK, CreateEventW(nullptr, TRUE, FALSE, nullptr)};
   SW_DEVICE_CREATE_INFO about = {sizeof(about)};
   about.pszInstanceId = L"LumeTestMonitor";
   about.pszzHardwareIds = L"IddSampleDriver\0";
@@ -37,10 +42,10 @@ int main() {
   about.pszDeviceDescription = L"Lume test monitor";
   about.CapabilityFlags = SWDeviceCapabilitiesRemovable | SWDeviceCapabilitiesSilentInstall | SWDeviceCapabilitiesDriverRequired;
   HSWDEVICE cable;
-  HRESULT result = SwDeviceCreate(L"LumeTestMonitor", L"HTREE\\ROOT\\0", &about, 0, nullptr, created, answer, &cable);
+  HRESULT result = SwDeviceCreate(L"LumeTestMonitor", L"HTREE\\ROOT\\0", &about, 0, nullptr, created, &answer, &cable);
   if (FAILED(result)) fail("plugging it", result);
-  if (WaitForSingleObject(answer[1], 30'000)) fail("nobody answers", 0);
-  if (FAILED(*reinterpret_cast<HRESULT *>(answer))) fail("its driver", *reinterpret_cast<HRESULT *>(answer));
+  if (WaitForSingleObject(answer.given, 30'000)) fail("nobody answers", 0);
+  if (FAILED(answer.result)) fail("its driver", answer.result);
 
   wchar_t name[32];
   for (int turn = 0; !other(name); turn++) {

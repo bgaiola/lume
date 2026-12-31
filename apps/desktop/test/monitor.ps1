@@ -1,9 +1,25 @@
-# Prepares Windows to have a monitor that does not exist: monitor.ps1 <folder of IndirectDisplay> <where to leave it>
-# It is the sample driver of Microsoft, with one monitor instead of three. Windows only takes a driver that
-# somebody it trusts has signed, so this computer signs it and trusts itself: only for computers that are thrown
-# away afterwards.
-param([string] $Sample, [string] $Folder)
+# Prepares Windows to have a monitor that does not exist, which monitor.cpp plugs:
+#   monitor.ps1 -Build <folder of IndirectDisplay> <where to leave it>, where the kit for drivers is
+#   monitor.ps1 -Trust <where it was left>, in each computer
+# It is the sample driver of Microsoft, with one monitor instead of three. Windows only takes a driver signed by
+# somebody it trusts, so the computer signs it and trusts itself: only for computers that are thrown away.
+param([string] $Build, [string] $Trust, [Parameter(Position = 0)] [string] $Folder)
 $ErrorActionPreference = 'Stop'
+$kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
+
+if ($Trust) {
+  $me = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Lume test monitor' -CertStoreLocation Cert:\LocalMachine\My
+  $file = Join-Path $Trust me.cer
+  Export-Certificate $me -FilePath $file | Out-Null
+  foreach ($store in 'Root', 'TrustedPublisher') { Import-Certificate $file -CertStoreLocation Cert:\LocalMachine\$store | Out-Null }
+  $sign = Get-ChildItem "$kits\bin\*\x64\signtool.exe" | Select-Object -Last 1
+  & $sign sign /sm /sha1 $me.Thumbprint /fd sha256 (Join-Path $Trust iddsampledriver.cat)
+  if ($LASTEXITCODE) { throw 'It cannot be signed' }
+  pnputil /add-driver (Join-Path $Trust IddSampleDriver.inf) /install
+  # 259: there is no monitor yet to use it.
+  if ($LASTEXITCODE -notin 0, 259) { throw 'Windows does not take it' }
+  exit 0
+}
 
 # Small and with many pixels, as in a laptop: 1920 x 1200 in 26 x 16 cm. Windows makes everything larger there.
 $monitor = @'
@@ -27,7 +43,7 @@ $monitor = @'
     },
 '@
 function Edit([string] $File, [string] $Old, [string] $New) {
-  $path = Join-Path $Sample $File
+  $path = Join-Path $Build $File
   $text = [IO.File]::ReadAllText($path)
   if (([regex] $Old).Matches($text).Count -ne 1) { throw "$File has changed: $Old" }
   [IO.File]::WriteAllText($path, ([regex] $Old).Replace($text, $New.Replace('$', '$$')))
@@ -35,18 +51,21 @@ function Edit([string] $File, [string] $Old, [string] $New) {
 Edit IddSampleDriver/Driver.cpp 'IDD_SAMPLE_MONITOR_COUNT = 3' 'IDD_SAMPLE_MONITOR_COUNT = 1'
 Edit IddSampleDriver/Driver.cpp '(?<=s_SampleMonitors\[\] =\s+\{\r?\n)' "$monitor`n"
 # Windows Server 2022 is older than what the sample asks for.
-$inf = Join-Path $Sample IddSampleDriver/IddSampleDriver.inf
+$inf = Join-Path $Build IddSampleDriver/IddSampleDriver.inf
 [IO.File]::WriteAllText($inf, [IO.File]::ReadAllText($inf).Replace('10.0...22000', '10.0...17763'))
 
 # The compiler warns about the sample, and there a warning is an error.
-$project = Join-Path $Sample IddSampleDriver/IddSampleDriver.vcxproj
+$project = Join-Path $Build IddSampleDriver/IddSampleDriver.vcxproj
 [IO.File]::WriteAllText($project, [IO.File]::ReadAllText($project).Replace('<EnablePREfast>true', '<EnablePREfast>false'))
 
 $studio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-$kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
-Get-Content "$kits\build\10.0.26100.0\WindowsDriver.common.targets" | Select-Object -Skip 660 -First 60
-& "$studio\MSBuild\Current\Bin\amd64\MSBuild.exe" "$Sample\IddSampleDriver\IddSampleDriver.vcxproj" /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=false /p:SignMode=Off /p:EnableInfVerif=false
-$code = $LASTEXITCODE
+& "$studio\MSBuild\Current\Bin\amd64\MSBuild.exe" "$Build\IddSampleDriver\IddSampleDriver.vcxproj" /nologo /v:minimal /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=false /p:SignMode=Off
+if ($LASTEXITCODE) { throw 'The driver does not compile' }
 New-Item -ItemType Directory -Force $Folder | Out-Null
-Get-ChildItem -Recurse $Sample -Include *.dll, *.inf, *.cat, *.sys | ForEach-Object { "$($_.FullName) $($_.Length)" }
-if ($code) { throw 'It does not compile' }
+Copy-Item "$Build\IddSampleDriver\x64\Release\IddSampleDriver\*" $Folder
+
+$source = Join-Path $PSScriptRoot monitor.cpp
+$compile = "cl /nologo /std:c++17 /EHsc /W4 /WX /MT /DUNICODE `"$source`" /Fo`"$Folder\monitor.obj`" /Fe`"$Folder\monitor.exe`" onecoreuap.lib swdevice.lib user32.lib shcore.lib"
+cmd /c "call `"$studio\VC\Auxiliary\Build\vcvars64.bat`" && $compile"
+if ($LASTEXITCODE) { throw 'The program does not compile' }
+Remove-Item "$Folder\monitor.obj"

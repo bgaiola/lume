@@ -5,14 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
-    name: probe (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-2022]
+  driver:
+    runs-on: windows-2022
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,6 +16,74 @@ jobs:
           ref: bc620750290b6bd463a8168ade5e54255ab9cac7
           path: samples
           sparse-checkout: video/IndirectDisplay
-      - name: Build it
+      - shell: pwsh
+        run: apps/desktop/test/monitor.ps1 -Build (Resolve-Path samples/video/IndirectDisplay) "$env:RUNNER_TEMP\monitor"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: monitor
+          path: ${{ runner.temp }}/monitor
+          retention-days: 1
+          if-no-files-found: error
+  probe:
+    name: probe (${{ matrix.runner }})
+    needs: driver
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: monitor
+          path: ${{ runner.temp }}/monitor
+      - name: Trust it
         shell: pwsh
-        run: apps/desktop/test/monitor.ps1 (Resolve-Path samples/video/IndirectDisplay) "$env:RUNNER_TEMP\monitor"
+        run: |
+          apps/desktop/test/monitor.ps1 -Trust "$env:RUNNER_TEMP\monitor"
+          "LUME_TEST_MONITOR=$env:RUNNER_TEMP\monitor\monitor.exe" >> $env:GITHUB_ENV
+      - name: Plug it
+        shell: pwsh
+        run: |
+          $about = [Diagnostics.ProcessStartInfo]::new($env:LUME_TEST_MONITOR)
+          $about.RedirectStandardInput = $about.RedirectStandardOutput = $true
+          $cable = [Diagnostics.Process]::Start($about)
+          $cable.StandardOutput.ReadLine()
+          pnputil /enum-devices /class Display
+          pnputil /enum-devices /class Monitor
+          powershell -Command 'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Screen]::AllScreens | Format-List; $all = [System.Windows.Forms.SystemInformation]::VirtualScreen; $all; $p = New-Object System.Drawing.Bitmap $all.Width, $all.Height; [System.Drawing.Graphics]::FromImage($p).CopyFromScreen($all.Location, [System.Drawing.Point]::Empty, $all.Size); mkdir $env:RUNNER_TEMP\pictures | Out-Null; $p.Save("$env:RUNNER_TEMP\pictures\both.png")'
+          $cable.StandardInput.Close()
+          $cable.WaitForExit(20000)
+          Start-Sleep 2
+          powershell -Command 'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens.Count'
+      - name: Why not
+        if: failure()
+        shell: pwsh
+        run: |
+          pnputil /enum-devices /problem
+          pnputil /enum-devices /class Display
+          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 120
+          Get-WinEvent -LogName Microsoft-Windows-DriverFrameworks-UserMode/Operational -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+          Get-WinEvent -LogName System -MaxEvents 15 | Format-List TimeCreated, ProviderName, Message
+      - run: rustup toolchain install
+        working-directory: apps/desktop/src-tauri
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop/src-tauri
+      - name: The engine
+        shell: bash
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked -p lume-engine --test windows -- --show-output a_second_monitor
+        env:
+          LUME_REQUIRE_DISPLAY: 1
+          LUME_TEST_PICTURES: ${{ runner.temp }}/pictures
+        timeout-minutes: 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures (${{ matrix.runner }})
+          path: ${{ runner.temp }}/pictures
+          retention-days: 3
+          if-no-files-found: ignore
