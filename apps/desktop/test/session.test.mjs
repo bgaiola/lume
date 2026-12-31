@@ -244,7 +244,16 @@ test('somebody is helped with the application, from its link to closing it', opt
     await person.press('Permitir');
     await tech.getByRole('button', { name: 'Dejar el control' }).waitFor();
     const onTheDocument = await placeOf(tech, 0.29, 0.39);
-    await tech.mouse.click(...onTheDocument);
+    if (platform === 'win32') {
+      // The person has just clicked on Lume, and what they had open has the keyboard again.
+      await wait(1_000);
+      await tech.keyboard.press('Control+End');
+    } else {
+      // There Lume keeps the keyboard until a click, and who writes is told.
+      await tech.keyboard.type('Esto tampoco');
+      await tech.getByText('Ana Prieto tiene delante la ventana de Lume.').waitFor();
+      await tech.mouse.click(...onTheDocument);
+    }
     if (platform === 'darwin') {
       // There, the first one only brings a window to the front.
       await wait(1_000);
