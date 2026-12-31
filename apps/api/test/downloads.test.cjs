@@ -18,6 +18,12 @@ const release = (tag, names, prerelease = false) => ({
 
 /** What there was on GitHub in December of 2026. */
 const until2027 = [
+  release('desktop-v0.4.0', [
+    'Lume_0.4.0_aarch64.dmg',
+    'Lume_0.4.0_amd64.deb',
+    'Lume_0.4.0_x64_es-ES.msi',
+    'SHA256SUMS',
+  ]),
   release('windows-x64-v0.3.5', ['Lume_0.3.5_x64_es-ES.msi']),
   release('macos-arm64-v0.3.4-r2', ['Lume_0.3.4-r2_aarch64.dmg']),
   release('macos-arm64-v0.3.4', ['Lume_0.3.4_aarch64.dmg']),
@@ -33,7 +39,7 @@ const until2027 = [
 const [windows, mac, linux] = knownInstallers.map((name) => at + name);
 const today = {
   installers: { 'windows-x64': windows, 'macos-arm64': mac, 'linux-x64': linux },
-  versions: { 'windows-x64': '0.3.5', 'macos-arm64': '0.3.4', 'linux-x64': '0.3.0' },
+  versions: { 'windows-x64': '0.4.0', 'macos-arm64': '0.4.0', 'linux-x64': '0.4.0' },
 };
 
 /** The API, with GitHub answering as told. */
@@ -124,10 +130,10 @@ for (const [when, answer] of Object.entries({
     // It was working, and stops.
     const later = Date.now() + 11 * 60_000;
     t.mock.method(Date, 'now', () => later);
-    const newer = 'Lume_0.4.0_amd64.deb';
-    api.gitHubSays.answer = () => Response.json([release('desktop-v0.4.0', [newer]), ...until2027]);
+    const newer = 'Lume_0.4.1_amd64.deb';
+    api.gitHubSays.answer = () => Response.json([release('desktop-v0.4.1', [newer]), ...until2027]);
     const { installers } = await api.handsOut();
-    assert.equal(installers['linux-x64'], `${at}desktop-v0.4.0/${newer}`);
+    assert.equal(installers['linux-x64'], `${at}desktop-v0.4.1/${newer}`);
     Date.now.mock.mockImplementation(() => later + 11 * 60_000);
     api.gitHubSays.answer = answer;
     assert.deepEqual((await api.handsOut()).installers, installers);
