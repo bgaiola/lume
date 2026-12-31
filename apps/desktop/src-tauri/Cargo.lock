@@ -1699,7 +1699,7 @@ checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
 
 [[package]]
 name = "lume-desktop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "lume-engine",
  "objc2",
@@ -1714,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "lume-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arboard",
  "block2",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "lume-window-helper"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "lume-engine",
  "serde",

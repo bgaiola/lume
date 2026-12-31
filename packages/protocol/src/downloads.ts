@@ -20,9 +20,9 @@ export type DesktopVersionsResponse = z.infer<typeof desktopVersionsResponseSche
  * now: the page before its first answer, and the API while GitHub does not answer.
  */
 export const knownInstallers = [
-  'windows-x64-v0.3.5/Lume_0.3.5_x64_es-ES.msi',
-  'macos-arm64-v0.3.4-r2/Lume_0.3.4-r2_aarch64.dmg',
-  'desktop-v0.3.0/Lume_0.3.0_amd64.deb',
+  'desktop-v0.4.0/Lume_0.4.0_x64_es-ES.msi',
+  'desktop-v0.4.0/Lume_0.4.0_aarch64.dmg',
+  'desktop-v0.4.0/Lume_0.4.0_amd64.deb',
 ] as const;
 
 /** How the name of an installer ends for each system. Others are published too, and not handed out. */

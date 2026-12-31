@@ -1,6 +1,6 @@
 # The version of the desktop application on the three systems. Nothing else has to be changed.
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 authors = ["Ardis Software, S.L."]
 edition = "2021"
 rust-version = "1.92"

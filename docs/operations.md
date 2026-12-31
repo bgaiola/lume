@@ -28,17 +28,13 @@ Sessions in progress go on during step 2: picture and voice do not pass through 
 
 When the application changes too, its installers go between the server and the sites: they need what the server of today knows, and the front page talks about what they can do. They come from the same commit, by its tag, before it is in `main`.
 
-### The first version of 2027
+When what changes is something that the application tells the technician, they go last: the panel of yesterday would explain it with other words.
 
-Its installers go last. Trying them on real computers takes the panel of today too, and until they are published people receive the ones of 2026, which go on working with everything new.
-
-It gives every person a new number (`20261229200700`), so everybody signs in once more and a session in progress has to be opened again. Do it when nobody is in one. This says how many there are:
+A change that makes everybody sign in again, or open again a session in progress, is for when nobody is in one. This says how many there are:
 
 ```bash
 docker exec lume-production-db psql -U lume -d lume -tc "SELECT count(*) FROM \"Session\" WHERE status = 'ACTIVE'"
 ```
-
-Afterwards the volume `lume-production_waitlist` is used by nobody and can be deleted.
 
 ### Go back
 
