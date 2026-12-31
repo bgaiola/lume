@@ -295,10 +295,14 @@ test('somebody is helped with the application, from its link to closing it', opt
       await person.press('Permitir');
       await seen(2, another.proportion);
       if (platform === 'win32') {
-        // The document has the keyboard again, and goes to the other monitor, where everything is larger.
-        await wait(1_000);
+        // The document goes there, where everything is larger. Keys only go to what the technician sees.
+        await see(1);
+        await seen(1, main);
+        await tech.mouse.click(...onTheDocument);
         await tech.keyboard.press('Meta+Shift+ArrowLeft');
         await wait(1_000);
+        await see(2);
+        await seen(2, another.proportion);
         await tech.mouse.click(...(await placeOf(tech, 0.29, 0.39)));
         await tech.keyboard.press('Control+End');
         await tech.keyboard.type(' en la señal');
